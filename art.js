@@ -331,11 +331,10 @@ window.ART = (() => {
     }
   }
 
-  function drawElevBlock(g, col, r, zoom = 1.85) {
+function drawElevBlock(g, col, r, zoom = 1.85) {
     if (!lastTerrain || !curHeights) return;
     const z = curHeights[r]?.[col] ?? 0;
-    if (z < 3) return;
-    drawSideFacesForBlock(g, lastTerrain, col, r, z, 14);
+    if (z >= 3) drawSideFacesForBlock(g, lastTerrain, col, r, z, 14);
     paintBlockSurface(g, lastTerrain, col, r, 2, zoom, -z * ELEV_PX);
   }
 

@@ -123,7 +123,19 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
     for (let r = gyMin; r <= gyMax; r += 2) for (let col = gxMin; col <= gxMax; col += 2) {
       if (!state.land[r]?.[col]) continue;
       const bz = state.heights[r][col];
-      if (bz >= 3) items.push({ kind:'eb', x1:col, y1:r, x2:col + 2, y2:r + 2, z1:0, z2:bz, cx:col + 1, cy:r + 1, cz:bz * 0.5, col, r });
+      let needDyn = bz >= 3;
+      if (!needDyn) {
+        for (let dy = 0; dy <= 6 && !needDyn; dy += 2) {
+          for (let dx = 0; dx <= 6; dx += 2) {
+            if ((dx === 0 && dy === 0) || dx + dy > 10) continue;
+            const rx = col - dx, ry = r - dy;
+            if (rx >= 0 && ry >= 0 && state.land[ry]?.[rx] && state.heights[ry][rx] >= 3) {
+              if (!state.land[ry + 2]?.[rx] || !state.land[ry]?.[rx + 2]) { needDyn = true; break; }
+            }
+          }
+        }
+      }
+      if (needDyn) items.push({ kind:'eb', x1:col, y1:r, x2:col + 2, y2:r + 2, z1:0, z2:bz, cx:col + 1, cy:r + 1, cz:bz * 0.5, col, r });
     }
   }
 
@@ -139,7 +151,7 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
   }
   for (const ch of state.chests) {
     const gx = ch.x / TILE, gy = ch.y / TILE, cz0 = getHeight(state, Math.floor(gx), Math.floor(gy)), pt = isoPos(gx, gy, cz0);
-    if (pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1) items.push({ kind:'ch', x1:gx, y1:gy, x2:gx, y2:gy, z1:cz0, z2:cz0 + 1, cx:gx, cy:gy, cz:cz0, obj:ch, cz0 });
+    if (pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1) items.push({ kind:'ch', x1:gx - 0.25, y1:gy - 0.25, x2:gx + 0.25, y2:gy + 0.25, z1:cz0, z2:cz0 + 1, cx:gx, cy:gy, cz:cz0, obj:ch, cz0 });
   }
   for (const b of state.buildings) {
     const bz = getHeight(state, b.gx, b.gy), pt = isoPos(b.gx + b.w / 2, b.gy + b.h / 2, bz);
@@ -149,7 +161,7 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
     const gx = u.x / TILE, gy = u.y / TILE, z = getHeight(state, Math.floor(gx), Math.floor(gy)), pt = isoPos(gx, gy, z);
     if (pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1) {
       const fly = data.UNITS[u.unitId]?.flying ? 2 : 0;
-      items.push({ kind:'u', x1:gx, y1:gy, x2:gx, y2:gy, z1:z + fly, z2:z + fly + 1.5, cx:gx + (fly ? 1.5 : 0), cy:gy + (fly ? 1.5 : 0), cz:z + fly, obj:u, pt });
+      items.push({ kind:'u', x1:gx - 0.25, y1:gy - 0.25, x2:gx + 0.25, y2:gy + 0.25, z1:z + fly, z2:z + fly + 1.5, cx:gx + (fly ? 1.5 : 0), cy:gy + (fly ? 1.5 : 0), cz:z + fly, obj:u, pt });
     }
   }
 
@@ -262,7 +274,7 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
       drawPixelNum(ctx, ef.text, pt.x + ef.vx * ef.t + ((ef.scary && ef.big) ? Math.sin(ef.t * 60) * 1.1 : 0), pt.y - ef.z - (Math.sin(p * Math.PI) * 14 + p * 8), ef.big ? (ef.scary ? 1.55 : 1.45) : (ef.scary ? 1.25 : 1.1), ef.color);
     } else {
       const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
-      ctx.fillStyle = ef.color; ctx.font = 'bold 15px "Jersey 10", monospace'; ctx.textAlign = 'center'; ctx.fillText(ef.text, pt.x, pt.y - 24 - ef.t * 20);
+      ctx.fillStyle = ef.color; ctx.font = '15px "Jersey 10", monospace'; ctx.textAlign = 'center'; ctx.fillText(ef.text, pt.x, pt.y - 24 - ef.t * 20);
     }
     ctx.restore();
   }
