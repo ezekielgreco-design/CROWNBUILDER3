@@ -1,4 +1,4 @@
-// game.js — Entry Point, Input, Contextual Card Dragging, Card Burner Drop, Tooltips & Main Loop
+// game.js — Entry Point, Input, Contextual Card Dragging, Spacebar Flip/Reroll, Card Burner Drop & Main Loop
 import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, CLS_TAG, PROP_DEFS, loadGameData } from './data.js';
 import {
   getStructDef, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein,
@@ -151,7 +151,7 @@ function renderHUD() {
     div.onmousedown = (e) => {
       if (e.button !== 0 || shopOpen || chestOpen) return;
       dragCard = {
-        origIdx: idx, curIdx: idx, id,
+        origIdx: idx, curIdx: idx, id, rot: 0,
         startX: e.clientX, startY: e.clientY, curX: e.clientX, curY: e.clientY,
         started: false, mode: 'reorder', el: div
       };
@@ -212,6 +212,35 @@ function getBurnTargetBldg() {
   if (!state || mouse.gx < 0 || mouse.gx >= state.cols || mouse.gy < 0 || mouse.gy >= state.rows) return null;
   const b = getBldgAt(state, mouse.gx, mouse.gy);
   return (b && b.owner === state.myId && getStructDef(data, b.cardId)?.cardBurner) ? b : null;
+}
+
+function refreshPlayGhost() {
+  if (!dragCard || dragCard.mode !== 'play') return;
+  const c = data.CARDS[dragCard.id];
+  const g = document.getElementById('ghost');
+  const burnB = getBurnTargetBldg();
+  if (burnB) {
+    g.innerHTML = `<div style="color:#fb923c">${c?.name || dragCard.id}</div><div style="color:#fdba74;font-size:10px;font-family:var(--px-body)">Drop to REMOVE from deck</div>`;
+    g.style.borderColor = '#fb923c';
+  } else {
+    const isB = c?.kind === 'building';
+    const w = isB ? (dragCard.rot ? (c.h || 2) : (c.w || 2)) : 0;
+    const h = isB ? (dragCard.rot ? (c.w || 2) : (c.h || 2)) : 0;
+    const dims = isB ? ` (${w}×${h}${dragCard.rot ? ' ⇄' : ''})` : '';
+    const sub = isB ? 'Space: Flip • Drop on map' : 'Drop on map';
+    g.innerHTML = `<div>${c?.name || dragCard.id}${dims}</div><div style="color:var(--mut);font-size:10px;font-family:var(--px-body)">${sub}</div>`;
+    g.style.borderColor = '';
+  }
+}
+
+function rotateHeldBuilding() {
+  if (!dragCard || !dragCard.started || dragCard.mode !== 'play') return false;
+  const c = data?.CARDS[dragCard.id];
+  if (!c || c.kind !== 'building') return false;
+  dragCard.rot = dragCard.rot ? 0 : 1;
+  sfxUI('order');
+  refreshPlayGhost();
+  return true;
 }
 
 function panToMinimap(sx, sy) {
@@ -346,16 +375,8 @@ window.addEventListener('mousemove', e => {
       } else {
         dragCard.mode = 'play';
         document.getElementById('drag-card-float').style.display = 'none';
-        const g = document.getElementById('ghost');
-        const burnB = getBurnTargetBldg();
-        if (burnB) {
-          g.innerHTML = `<div style="color:#fb923c">${c?.name || dragCard.id}</div><div style="color:#fdba74;font-size:9px">Drop to REMOVE from deck</div>`;
-          g.style.borderColor = '#fb923c';
-        } else {
-          g.innerHTML = `<div>${c?.name || dragCard.id}</div><div style="color:var(--mut);font-size:9px">Drop on map</div>`;
-          g.style.borderColor = '';
-        }
-        g.style.display = 'block';
+        refreshPlayGhost();
+        document.getElementById('ghost').style.display = 'block';
         moveGhost(e.clientX, e.clientY);
       }
     }
@@ -374,7 +395,7 @@ cvs.addEventListener('mousedown', e => {
   if (!state || shopOpen || (!state.pvpMode && chestOpen)) return;
   updateCoords(e); const m = mmRect(viewW);
   if (e.button === 0 && mouse.sx >= m.x && mouse.sx <= m.x + m.w && mouse.sy >= m.y && mouse.sy <= m.y + m.h) { miniDrag = true; panToMinimap(mouse.sx, mouse.sy); return; }
-  if (e.button === 2) { rightDrag = { mx:e.clientX, my:e.clientY, cx:cam.x, cy:cam.y, moved:false }; return; }
+  if (e.button === 2) { if (dragCard) return; rightDrag = { mx:e.clientX, my:e.clientY, cx:cam.x, cy:cam.y, moved:false }; return; }
   if (e.button === 0 && !dragCard) { mouse.down = true; mouse.dragStart = { ix:mouse.ix, iy:mouse.iy }; mouse.dragging = false; }
 });
 
@@ -407,18 +428,19 @@ window.addEventListener('mouseup', e => {
           burnCardAtBldg(data, state, ui, 1, dragCard.curIdx, burnB.id);
         }
       } else if (c && state.pvpMode === 'guest') {
-        const sId = c.structure || dragCard.id, sc = getStructDef(data, sId) || c;
-        const gx = Math.floor(mouse.wx / TILE - ((sc.w || 2) - 1) / 2), gy = Math.floor(mouse.wy / TILE - ((sc.h || 2) - 1) / 2);
-        const ok = c.kind === 'building' ? canPlace(data, state, 2, sId, gx, gy).ok : (c.kind !== 'unit' || !!data.UNITS[c.unit]?.flying || !!findOpenSpot(state, mouse.wx, mouse.wy));
+        const sId = c.structure || dragCard.id, sc = getStructDef(data, sId) || c, rot = dragCard.rot ? 1 : 0;
+        const bw = (rot ? sc.h : sc.w) || 2, bh = (rot ? sc.w : sc.h) || 2;
+        const gx = Math.floor(mouse.wx / TILE - (bw - 1) / 2), gy = Math.floor(mouse.wy / TILE - (bh - 1) / 2);
+        const ok = c.kind === 'building' ? canPlace(data, state, 2, sId, gx, gy, rot).ok : (c.kind !== 'unit' || !!data.UNITS[c.unit]?.flying || !!findOpenSpot(state, mouse.wx, mouse.wy));
         if (ok) {
           if (dragCard.curIdx !== dragCard.origIdx) window.NET.send({ type:'REORDER', from: dragCard.origIdx, to: dragCard.curIdx, id: dragCard.id });
-          window.NET.send({ type:'DEPLOY', idx:dragCard.curIdx, id:dragCard.id, gx, gy, wx:Math.round(mouse.wx), wy:Math.round(mouse.wy) });
+          window.NET.send({ type:'DEPLOY', idx:dragCard.curIdx, id:dragCard.id, gx, gy, rot, wx:Math.round(mouse.wx), wy:Math.round(mouse.wy) });
           state.p[2].hand.splice(dragCard.curIdx, 1);
         } else if (dragCard.curIdx !== dragCard.origIdx) {
           reorderHandCard(state, state.myId, dragCard.curIdx, dragCard.origIdx);
         }
       } else if (c) {
-        if (!playHandCard(data, state, ui, 1, dragCard.curIdx, mouse.wx, mouse.wy) && dragCard.curIdx !== dragCard.origIdx) {
+        if (!playHandCard(data, state, ui, 1, dragCard.curIdx, mouse.wx, mouse.wy, null, null, dragCard.rot ? 1 : 0) && dragCard.curIdx !== dragCard.origIdx) {
           reorderHandCard(state, state.myId, dragCard.curIdx, dragCard.origIdx);
         }
       }
@@ -536,6 +558,14 @@ document.getElementById('b-sfx').onclick = toggleMute;
 window.addEventListener('keydown', e => {
   if (document.activeElement?.tagName === 'INPUT') return;
   keys[e.code] = true;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (!e.repeat) {
+      if (rotateHeldBuilding()) return;
+      if (shopOpen) rerollShop();
+    }
+    return;
+  }
   if ((e.code === 'AltLeft' || e.code === 'AltRight') && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     if (!e.repeat && state) {
@@ -544,9 +574,7 @@ window.addEventListener('keydown', e => {
       sfxUI('order');
     }
   }
-  if (e.code === 'KeyR' && !e.repeat && shopOpen) rerollShop();
   if (e.code === 'KeyP' && !e.repeat && state) { state.peaceful[state.myId] = !state.peaceful[state.myId]; if (state.pvpMode === 'guest') window.NET.send({ type:'PEACE', val: state.peaceful[state.myId] }); sfxUI('order'); }
-  if (e.code === 'Space' && state && !state.pvpMode) { e.preventDefault(); paused = !paused; document.getElementById('b-pause').classList.toggle('active', paused); }
   if ((e.code === 'Tab' && !e.altKey) || e.code === 'KeyB') { e.preventDefault(); if (!chestOpen) toggleShop(); }
   if (e.code === 'KeyM') toggleMute();
   if (e.code === 'Escape') { if (shopOpen) toggleShop(false); else if (state) state.selectedUnits.clear(); }

@@ -1,4 +1,4 @@
-// sim.js — Core Simulation, Terrain Modifiers, Destructible Props, Card Burner/Spawner, Combat & AI
+// sim.js — Core Simulation, Terrain Modifiers, Destructible Props, Card Burner/Spawner, Building Flip, Combat & AI
 import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, TOWER_DEFS, AI_PROFILES, parseSpellEffects } from './data.js';
 import { mulberry32, shuffle, generateProceduralMap } from './mapgen.js';
 
@@ -234,9 +234,9 @@ export function findOpenSpot(state, wx, wy) {
   return null;
 }
 
-export function canPlace(data, state, owner, structId, gx, gy) {
+export function canPlace(data, state, owner, structId, gx, gy, rot = 0) {
   const c = getStructDef(data, structId); if (!c) return { ok:false };
-  const w = c.w || 2, h = c.h || 2, foot = { gx, gy, w, h };
+  const w = (rot ? c.h : c.w) || 2, h = (rot ? c.w : c.h) || 2, foot = { gx, gy, w, h };
   let minH = Infinity, maxH = -Infinity;
   const counts = {};
 
@@ -272,16 +272,16 @@ export function flattenFootprint(state, gx, gy, w, h, targetH, netEv = true) {
   state.flow.timer = 0;
 }
 
-export function placeBuilding(data, state, owner, structId, gx, gy, free = false) {
+export function placeBuilding(data, state, owner, structId, gx, gy, free = false, rot = 0) {
   const c = getStructDef(data, structId); if (!c) return false;
-  const chk = canPlace(data, state, owner, structId, gx, gy);
+  const chk = canPlace(data, state, owner, structId, gx, gy, rot);
   if (!chk.ok) return false;
-  const w = c.w || 2, h = c.h || 2;
+  const w = (rot ? c.h : c.w) || 2, h = (rot ? c.w : c.h) || 2;
   if (chk.needsFlatten) flattenFootprint(state, gx, gy, w, h, chk.targetH, !free);
 
   const cx = (gx + w / 2) * TILE, cy = (gy + h / 2) * TILE, hp = c.hp || 200;
   const bObj = {
-    id: state.nextId++, owner, cardId: structId, gx, gy, w, h, x: cx, y: cy, lvl: 1, hp, maxHp: hp, oh: 0,
+    id: state.nextId++, owner, cardId: structId, gx, gy, w, h, rot: rot ? 1 : 0, x: cx, y: cy, lvl: 1, hp, maxHp: hp, oh: 0,
     timer: c.interval ? c.interval * 0.35 : 0, cardTimer: 0, atkCd: 0,
     dropT: free ? 1 : 0, dropDur: 0.28, landed: !!free
   };
@@ -591,13 +591,14 @@ export function applyRaise(state, wx, wy, rad, levels = 1, netEv = true) {
   state.flow.timer = 0;
 }
 
-export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = null, exactGy = null) {
+export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = null, exactGy = null, rot = 0) {
   const c = data.CARDS[cardId]; if (!c) return false;
   if (c.kind === 'building') {
     const sId = c.structure || cardId, sc = getStructDef(data, sId) || c;
-    const gx = exactGx !== null ? exactGx : Math.floor(wx / TILE - ((sc.w || 2) - 1) / 2);
-    const gy = exactGy !== null ? exactGy : Math.floor(wy / TILE - ((sc.h || 2) - 1) / 2);
-    return placeBuilding(data, state, owner, sId, gx, gy);
+    const bw = (rot ? sc.h : sc.w) || 2, bh = (rot ? sc.w : sc.h) || 2;
+    const gx = exactGx !== null ? exactGx : Math.floor(wx / TILE - (bw - 1) / 2);
+    const gy = exactGy !== null ? exactGy : Math.floor(wy / TILE - (bh - 1) / 2);
+    return placeBuilding(data, state, owner, sId, gx, gy, false, rot);
   }
   if (c.kind === 'unit') {
     if (!data.UNITS[c.unit]) return false;
@@ -688,11 +689,11 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
   return false;
 }
 
-export function playHandCard(data, state, ui, owner, idx, wx, wy, exactGx = null, exactGy = null) {
+export function playHandCard(data, state, ui, owner, idx, wx, wy, exactGx = null, exactGy = null, rot = 0) {
   const ps = state.p[owner];
   if (!ps || idx < 0 || idx >= ps.hand.length) return false;
   const playedId = ps.hand.splice(idx, 1)[0];
-  if (deployCard(data, state, ui, owner, playedId, wx, wy, exactGx, exactGy)) {
+  if (deployCard(data, state, ui, owner, playedId, wx, wy, exactGx, exactGy, rot)) {
     const c = data.CARDS[playedId];
     if (c?.exhaust) addText(state, wx, wy + 18, 'EXHAUSTED', '#fb923c');
     else ps.discardPile.push(playedId);

@@ -1,4 +1,4 @@
-// render.js — Isometric World Renderer, Elevation Sorting, Unit Drop-In, Props, Card Burner/Spawner Bars & Minimap
+// render.js — Isometric World Renderer, Elevation Sorting, Unit Drop-In, Props, Ghost Preview, Card Burner/Spawner Bars & Minimap
 import { TILE, MAX_HEIGHT } from './data.js';
 import { getStructDef, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
 
@@ -91,13 +91,18 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
       ctx.restore();
     } else if (c.kind === 'building') {
       for (const b of state.buildings) if (b.owner !== state.myId) ART.drawIsoPoly(ctx, b.gx - 4, b.gy - 4, b.w + 8, b.h + 8, 'rgba(251,113,133,0.10)', null);
-      const sId = c.structure || dragCard.id, sc = getStructDef(data, sId) || c, w = sc.w || 2, h = sc.h || 2;
+      const sId = c.structure || dragCard.id, sc = getStructDef(data, sId) || c, rot = dragCard.rot ? 1 : 0;
+      const w = (rot ? sc.h : sc.w) || 2, h = (rot ? sc.w : sc.h) || 2;
       const gx = Math.floor(mouse.wx / TILE - (w - 1) / 2), gy = Math.floor(mouse.wy / TILE - (h - 1) / 2);
-      const chk = canPlace(data, state, state.myId, sId, gx, gy);
+      const chk = canPlace(data, state, state.myId, sId, gx, gy, rot);
       const offVeinMine = chk.ok && (sc.veinHalf || sId === 'mine') && !mineOnVein(state, { gx, gy, w, h });
       const gz = chk.ok ? chk.targetH : getHeight(state, gx, gy);
       ctx.save(); if (gz) ctx.translate(0, -gz * ELEV_PX);
-      ART.drawIsoPoly(ctx, gx, gy, w, h, !chk.ok ? 'rgba(251,113,133,0.34)' : (offVeinMine ? 'rgba(245,196,81,0.28)' : 'rgba(103,232,249,0.28)'), !chk.ok ? '#fb7185' : (offVeinMine ? '#f5c451' : '#67e8f9'), 2);
+      ctx.save();
+      ctx.globalAlpha = chk.ok ? 0.58 : 0.28;
+      ART.drawBuilding(ctx, { owner: state.myId, cardId: sId, gx, gy, w, h, rot }, sc, effZoom);
+      ctx.restore();
+      ART.drawIsoPoly(ctx, gx, gy, w, h, !chk.ok ? 'rgba(251,113,133,0.34)' : (offVeinMine ? 'rgba(245,196,81,0.28)' : 'rgba(103,232,249,0.24)'), !chk.ok ? '#fb7185' : (offVeinMine ? '#f5c451' : '#67e8f9'), 2);
       if ((sc.adjGold || sc.adjDmg || sc.adjArmor || sc.adjSpawn) > 0 || ['forge','clockwork','windmill','sanctum'].includes(sId)) {
         ART.drawIsoPoly(ctx, gx - 2, gy - 2, w + 4, h + 4, null, 'rgba(74,222,128,0.65)', 1.5);
       }
@@ -303,9 +308,9 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
   ctx.strokeRect(m.x + cam.x * sx, m.y + cam.y * sy, (viewW / cam.zoom) * sx, (viewH / cam.zoom) * sy);
 
   if (paused) {
-    ctx.fillStyle = 'rgba(10,17,22,0.82)'; ctx.fillRect(viewW / 2 - 105, 18, 210, 34);
-    ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 2; ctx.strokeRect(viewW / 2 - 105, 18, 210, 34);
-    ctx.fillStyle = '#f5c451'; ctx.font = '22px "Jersey 10", monospace'; ctx.textAlign = 'center'; ctx.fillText('PAUSED (Space)', viewW / 2, 42);
+    ctx.fillStyle = 'rgba(10,17,22,0.82)'; ctx.fillRect(viewW / 2 - 90, 18, 180, 34);
+    ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 2; ctx.strokeRect(viewW / 2 - 90, 18, 180, 34);
+    ctx.fillStyle = '#f5c451'; ctx.font = '22px "Jersey 10", monospace'; ctx.textAlign = 'center'; ctx.fillText('PAUSED', viewW / 2, 42);
   }
   if (lastErr) {
     ctx.fillStyle = 'rgba(127,29,29,0.9)'; ctx.fillRect(16, 16, 540, 28);

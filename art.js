@@ -1,4 +1,4 @@
-// art.js — 3D Cubed Height Terrain, Hanging Islands, Waterfalls, Ice Cube Freeze, Burn/Charm Overlays, 2x Chunked Cache
+// art.js — 3D Cubed Height Terrain, Hanging Islands, Waterfalls, Ice Cube Freeze, Burn/Charm Overlays, Building Flip & 2x Chunked Cache
 window.ART = (() => {
   const ISO_W = 28, ISO_H = 14, ELEV_PX = 7;
   let COLS = 370, ROWS = 244, OX = ROWS * (ISO_W / 2), OY = 70;
@@ -331,7 +331,7 @@ window.ART = (() => {
     }
   }
 
-function drawElevBlock(g, col, r, zoom = 1.85) {
+  function drawElevBlock(g, col, r, zoom = 1.85) {
     if (!lastTerrain || !curHeights) return;
     const z = curHeights[r]?.[col] ?? 0;
     if (z >= 3) drawSideFacesForBlock(g, lastTerrain, col, r, z, 14);
@@ -530,7 +530,15 @@ function drawElevBlock(g, col, r, zoom = 1.85) {
     if (hasImg(spriteKey)) {
       const im = IMG[spriteKey], sPt = gridToIso(b.gx + b.w, b.gy + b.h);
       const imgW = (b.w + b.h) * (ISO_W / 2) * 1.04, imgH = imgW * (im.naturalHeight / im.naturalWidth);
-      drawImgResampled(g, im, p.x - imgW / 2, sPt.y - imgH + 2, imgW, imgH, spriteKey, zoom);
+      if (b.rot) {
+        g.save();
+        g.translate(p.x, 0);
+        g.scale(-1, 1);
+        drawImgResampled(g, im, -imgW / 2, sPt.y - imgH + 2, imgW, imgH, spriteKey, zoom);
+        g.restore();
+      } else {
+        drawImgResampled(g, im, p.x - imgW / 2, sPt.y - imgH + 2, imgW, imgH, spriteKey, zoom);
+      }
       return;
     }
 
