@@ -342,6 +342,11 @@ cvs.addEventListener('wheel', e => {
 
 window.addEventListener('mousemove', e => {
   if (!state) return;
+  if (rightDrag) {
+    const dx = e.clientX - rightDrag.mx, dy = e.clientY - rightDrag.my;
+    if (Math.hypot(dx, dy) > 5) rightDrag.moved = true;
+    cam.x = rightDrag.cx - dx / cam.zoom; cam.y = rightDrag.cy - dy / cam.zoom; clampCam();
+  }
   updateCoords(e);
   if (dragCard) {
     dragCard.curX = e.clientX; dragCard.curY = e.clientY;
@@ -381,11 +386,6 @@ window.addEventListener('mousemove', e => {
       }
     }
   }
-  if (rightDrag) {
-    const dx = e.clientX - rightDrag.mx, dy = e.clientY - rightDrag.my;
-    if (Math.hypot(dx, dy) > 5) rightDrag.moved = true;
-    cam.x = rightDrag.cx - dx / cam.zoom; cam.y = rightDrag.cy - dy / cam.zoom; clampCam();
-  }
   if (miniDrag) panToMinimap(mouse.sx, mouse.sy);
   if (mouse.down && mouse.dragStart && Math.hypot(mouse.ix - mouse.dragStart.ix, mouse.iy - mouse.dragStart.iy) > 6 / cam.zoom) mouse.dragging = true;
   showTooltip(e);
@@ -395,13 +395,13 @@ cvs.addEventListener('mousedown', e => {
   if (!state || shopOpen || (!state.pvpMode && chestOpen)) return;
   updateCoords(e); const m = mmRect(viewW);
   if (e.button === 0 && mouse.sx >= m.x && mouse.sx <= m.x + m.w && mouse.sy >= m.y && mouse.sy <= m.y + m.h) { miniDrag = true; panToMinimap(mouse.sx, mouse.sy); return; }
-  if (e.button === 2) { if (dragCard) return; rightDrag = { mx:e.clientX, my:e.clientY, cx:cam.x, cy:cam.y, moved:false }; return; }
+  if (e.button === 2) { rightDrag = { mx:e.clientX, my:e.clientY, cx:cam.x, cy:cam.y, moved:false }; return; }
   if (e.button === 0 && !dragCard) { mouse.down = true; mouse.dragStart = { ix:mouse.ix, iy:mouse.iy }; mouse.dragging = false; }
 });
 
 window.addEventListener('mouseup', e => {
   if (!state) return;
-  if (e.button === 2 && rightDrag) { if (!rightDrag.moved) state.selectedUnits.clear(); rightDrag = null; return; }
+  if (e.button === 2 && rightDrag) { if (!rightDrag.moved && !dragCard) state.selectedUnits.clear(); rightDrag = null; return; }
   miniDrag = false;
   if (dragCard && e.button === 0) {
     const g = document.getElementById('ghost'); g.style.display = 'none'; g.style.borderColor = '';
