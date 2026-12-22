@@ -79,43 +79,6 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
   ctx.scale(cam.zoom, cam.zoom); ctx.translate(-cam.x, -cam.y);
   ART.drawTerrain(ctx, cam.x, cam.y, vw, vh);
 
-  if (dragCard && dragCard.mode === 'play' && data.CARDS[dragCard.id] && mouse.gx >= 0 && mouse.gx < state.cols && mouse.gy >= 0 && mouse.gy < state.rows) {
-    const c = data.CARDS[dragCard.id];
-    const hovB = getBldgAt(state, mouse.gx, mouse.gy);
-    const burnB = (hovB && hovB.owner === state.myId && getStructDef(data, hovB.cardId)?.cardBurner) ? hovB : null;
-
-    if (burnB) {
-      const bz = getHeight(state, burnB.gx, burnB.gy);
-      ctx.save(); if (bz) ctx.translate(0, -bz * ELEV_PX);
-      ART.drawIsoPoly(ctx, burnB.gx, burnB.gy, burnB.w, burnB.h, 'rgba(251, 146, 60, 0.38)', '#fb923c', 2.5);
-      ctx.restore();
-    } else if (c.kind === 'building') {
-      for (const b of state.buildings) if (b.owner !== state.myId) ART.drawIsoPoly(ctx, b.gx - 4, b.gy - 4, b.w + 8, b.h + 8, 'rgba(251,113,133,0.10)', null);
-      const sId = c.structure || dragCard.id, sc = getStructDef(data, sId) || c, rot = dragCard.rot ? 1 : 0;
-      const w = (rot ? sc.h : sc.w) || 2, h = (rot ? sc.w : sc.h) || 2;
-      const gx = Math.floor(mouse.wx / TILE - (w - 1) / 2), gy = Math.floor(mouse.wy / TILE - (h - 1) / 2);
-      const chk = canPlace(data, state, state.myId, sId, gx, gy, rot);
-      const offVeinMine = chk.ok && (sc.veinHalf || sId === 'mine') && !mineOnVein(state, { gx, gy, w, h });
-      const gz = chk.ok ? chk.targetH : getHeight(state, gx, gy);
-      ctx.save(); if (gz) ctx.translate(0, -gz * ELEV_PX);
-      ctx.save();
-      ctx.globalAlpha = chk.ok ? 0.58 : 0.28;
-      ART.drawBuilding(ctx, { owner: state.myId, cardId: sId, gx, gy, w, h, rot }, sc, effZoom);
-      ctx.restore();
-      ART.drawIsoPoly(ctx, gx, gy, w, h, !chk.ok ? 'rgba(251,113,133,0.34)' : (offVeinMine ? 'rgba(245,196,81,0.28)' : 'rgba(103,232,249,0.24)'), !chk.ok ? '#fb7185' : (offVeinMine ? '#f5c451' : '#67e8f9'), 2);
-      if ((sc.adjGold || sc.adjDmg || sc.adjArmor || sc.adjSpawn) > 0 || ['forge','clockwork','windmill','sanctum'].includes(sId)) {
-        ART.drawIsoPoly(ctx, gx - 2, gy - 2, w + 4, h + 4, null, 'rgba(74,222,128,0.65)', 1.5);
-      }
-      ctx.restore();
-    } else {
-      const badUnit = c.kind === 'unit' && !data.UNITS[c.unit]?.flying && !findOpenSpot(state, mouse.wx, mouse.wy);
-      const gz = getHeight(state, mouse.gx, mouse.gy);
-      ctx.save(); if (gz) ctx.translate(0, -gz * ELEV_PX);
-      ART.drawIsoEllipse(ctx, mouse.wx / TILE, mouse.wy / TILE, (c.radius || 28) / TILE, badUnit || c.kind === 'spell' ? 'rgba(251,113,133,0.18)' : 'rgba(103,232,249,0.16)', badUnit || c.kind === 'spell' ? '#fb7185' : '#67e8f9');
-      ctx.restore();
-    }
-  }
-
   const x0 = cam.x - 110, x1 = cam.x + vw + 110, y0 = cam.y - 90, y1 = cam.y + vh + 140;
   const items = [];
 
@@ -238,6 +201,48 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
           if (u.oh > 0) { ctx.fillStyle = '#67e8f9'; ctx.fillRect(p.x - w / 2, hpY - 2.5, w * Math.min(1, u.oh / 25), 2); }
         }
       }
+    }
+  }
+
+  if (dragCard && dragCard.mode === 'play' && data.CARDS[dragCard.id] && mouse.gx >= 0 && mouse.gx < state.cols && mouse.gy >= 0 && mouse.gy < state.rows) {
+    const c = data.CARDS[dragCard.id];
+    const hovB = getBldgAt(state, mouse.gx, mouse.gy);
+    const burnB = (hovB && hovB.owner === state.myId && getStructDef(data, hovB.cardId)?.cardBurner) ? hovB : null;
+
+    if (burnB) {
+      const bz = getHeight(state, burnB.gx, burnB.gy);
+      ctx.save(); if (bz) ctx.translate(0, -bz * ELEV_PX);
+      ART.drawIsoPoly(ctx, burnB.gx, burnB.gy, burnB.w, burnB.h, 'rgba(251, 146, 60, 0.38)', '#fb923c', 2.5);
+      ctx.restore();
+    } else if (c.kind === 'building') {
+      for (const b of state.buildings) if (b.owner !== state.myId) {
+        const bz = getHeight(state, b.gx, b.gy);
+        ctx.save(); if (bz) ctx.translate(0, -bz * ELEV_PX);
+        ART.drawIsoPoly(ctx, b.gx - 4, b.gy - 4, b.w + 8, b.h + 8, 'rgba(251,113,133,0.10)', null);
+        ctx.restore();
+      }
+      const sId = c.structure || dragCard.id, sc = getStructDef(data, sId) || c, rot = dragCard.rot ? 1 : 0;
+      const w = (rot ? sc.h : sc.w) || 2, h = (rot ? sc.w : sc.h) || 2;
+      const gx = Math.floor(mouse.wx / TILE - (w - 1) / 2), gy = Math.floor(mouse.wy / TILE - (h - 1) / 2);
+      const chk = canPlace(data, state, state.myId, sId, gx, gy, rot);
+      const offVeinMine = chk.ok && (sc.veinHalf || sId === 'mine') && !mineOnVein(state, { gx, gy, w, h });
+      const gz = chk.ok ? chk.targetH : (state.land[gy]?.[gx] ? getHeight(state, gx, gy) : getHeight(state, mouse.gx, mouse.gy));
+      ctx.save(); if (gz) ctx.translate(0, -gz * ELEV_PX);
+      ctx.save();
+      ctx.globalAlpha = chk.ok ? 0.58 : 0.28;
+      ART.drawBuilding(ctx, { owner: state.myId, cardId: sId, gx, gy, w, h, rot }, sc, effZoom);
+      ctx.restore();
+      ART.drawIsoPoly(ctx, gx, gy, w, h, !chk.ok ? 'rgba(251,113,133,0.34)' : (offVeinMine ? 'rgba(245,196,81,0.28)' : 'rgba(103,232,249,0.24)'), !chk.ok ? '#fb7185' : (offVeinMine ? '#f5c451' : '#67e8f9'), 2);
+      if ((sc.adjGold || sc.adjDmg || sc.adjArmor || sc.adjSpawn) > 0 || ['forge','clockwork','windmill','sanctum'].includes(sId)) {
+        ART.drawIsoPoly(ctx, gx - 2, gy - 2, w + 4, h + 4, null, 'rgba(74,222,128,0.65)', 1.5);
+      }
+      ctx.restore();
+    } else {
+      const badUnit = c.kind === 'unit' && !data.UNITS[c.unit]?.flying && !findOpenSpot(state, mouse.wx, mouse.wy);
+      const gz = getHeight(state, mouse.gx, mouse.gy);
+      ctx.save(); if (gz) ctx.translate(0, -gz * ELEV_PX);
+      ART.drawIsoEllipse(ctx, mouse.wx / TILE, mouse.wy / TILE, (c.radius || 28) / TILE, badUnit || c.kind === 'spell' ? 'rgba(251,113,133,0.18)' : 'rgba(103,232,249,0.16)', badUnit || c.kind === 'spell' ? '#fb7185' : '#67e8f9');
+      ctx.restore();
     }
   }
 
