@@ -273,6 +273,11 @@ window.ART = (() => {
     }
     if (!subs.length) return false;
 
+    const bz = curHeights?.[r]?.[col] ?? 2;
+    const elevTint = bz > 2
+      ? `rgba(255,255,255,${Math.min(0.10, (bz - 2) * 0.01)})`
+      : (bz < 2 ? `rgba(0,0,0,${Math.min(0.06, (2 - bz) * 0.015)})` : null);
+
     g.save();
     if (yOff) g.translate(0, yOff);
     for (const [sx, sy] of subs) {
@@ -289,6 +294,7 @@ window.ART = (() => {
         drawIsoPoly(g, sx, sy, 1, 1, sh < 0.33 ? '#2c5343' : (sh < 0.66 ? '#325d4b' : '#386652'), 'rgba(255,255,255,0.025)', 1);
         if (sh > 0.88) { g.fillStyle = sh > 0.95 ? '#f9a8d4' : '#fef08a'; g.fillRect(Math.round(p.x), Math.round(p.y), 2, 2); }
       }
+      if (elevTint) drawIsoPoly(g, sx, sy, 1, 1, elevTint, null);
       drawIsoPoly(g, sx + 0.14, sy + 0.14, 0.72, 0.72, 'rgba(245, 196, 81, 0.05)', 'rgba(245, 196, 81, 0.16)', 0.75);
       if (rocks[sy][sx]) drawIsoPoly(g, sx, sy, 1, 1, 'rgba(28,44,44,0.45)', null);
     }
