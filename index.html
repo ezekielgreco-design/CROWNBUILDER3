@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CROWNBREAK — Isometric RTS × Deckbuilder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:#091015; --panel:#121c24; --p2:#192731; --bd:#344e5c; --bd-hi:#4d7082;
+    --txt:#eef6f2; --mut:#8ea8a1; --gold:#f5c451; --blue:#5eead4; --red:#fb7185;
+    --grn:#4ade80; --pur:#c4b5fd; --cyn:#67e8f9;
+    --px-head:'Silkscreen', monospace;
+    --px-body:'Pixelify Sans', monospace;
+  }
+  * { box-sizing:border-box; user-select:none; -webkit-user-drag:none; border-radius:0; }
+  body {
+    margin:0; background:var(--bg); color:var(--txt); font-family:var(--px-body);
+    height:100vh; overflow:hidden; display:flex; flex-direction:column;
+    -webkit-font-smoothing:none; font-smooth:never;
+  }
+
+  #topbar {
+    display:flex; align-items:center; justify-content:space-between; padding:6px 10px;
+    background:#0e171e; border-bottom:3px solid var(--bd);
+    box-shadow:inset 0 -2px 0 #060a0d, 0 3px 0 rgba(0,0,0,0.45);
+    font-family:var(--px-head); font-size:10px; gap:8px; z-index:20;
+  }
+  .grp { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .pill {
+    background:var(--p2); border:2px solid var(--bd); padding:4px 8px; font-weight:700;
+    box-shadow:inset 2px 2px 0 rgba(255,255,255,0.07), inset -2px -2px 0 rgba(0,0,0,0.45);
+  }
+  .btn, select.btn {
+    font-family:var(--px-head); background:var(--p2); color:var(--txt);
+    border:2px solid var(--bd); padding:5px 9px; cursor:pointer; font-weight:700; font-size:10px;
+    box-shadow:inset 2px 2px 0 rgba(255,255,255,0.12), inset -2px -2px 0 rgba(0,0,0,0.5), 0 3px 0 #060b0e;
+  }
+  .btn:hover { border-color:var(--cyn); background:#233744; }
+  .btn:active { transform:translateY(2px); box-shadow:inset 2px 2px 0 rgba(0,0,0,0.4), 0 1px 0 #060b0e; }
+  .btn.active {
+    background:#1b4854; border-color:var(--cyn); color:#fff;
+    box-shadow:inset 2px 2px 0 rgba(103,232,249,0.25), inset -2px -2px 0 rgba(0,0,0,0.5), 0 3px 0 #060b0e;
+  }
+
+  #wrap { flex:1; position:relative; overflow:hidden; background:#091116; }
+  canvas#game { width:100%; height:100%; display:block; cursor:crosshair; }
+
+  #tip {
+    position:absolute; pointer-events:none; background:#0e171d; border:2px solid var(--bd-hi);
+    padding:8px 10px; font-family:var(--px-body); font-size:13px; max-width:265px;
+    display:none; z-index:35; line-height:1.3;
+    box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), 4px 4px 0 rgba(0,0,0,0.75);
+  }
+  #guide {
+    position:absolute; top:12px; right:14px; background:#0f1920; border:3px solid var(--bd-hi);
+    padding:12px 14px; font-family:var(--px-body); font-size:13px; max-width:390px;
+    display:none; z-index:40; line-height:1.4;
+    box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), 6px 6px 0 rgba(0,0,0,0.8);
+  }
+  code { background:#1d2e38; border:1px solid var(--bd); padding:0 4px; font-family:var(--px-head); font-size:10px; color:var(--cyn); }
+
+  #hud-float {
+    position:fixed; bottom:10px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:flex-end; gap:12px; z-index:25; pointer-events:none; max-width:96vw;
+  }
+  #hud-side {
+    pointer-events:auto; display:flex; flex-direction:column; gap:8px; align-items:stretch;
+    background:#0f181f; border:3px solid var(--bd); padding:9px 10px; min-width:154px; flex-shrink:0;
+    font-family:var(--px-head);
+    box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), inset -2px -2px 0 rgba(0,0,0,0.55), 5px 5px 0 rgba(0,0,0,0.7);
+  }
+  #draw-bar-wrap {
+    width:100%; height:10px; background:#091015; border:2px solid var(--bd); padding:1px; overflow:hidden;
+  }
+  #draw-bar {
+    height:100%; width:0%;
+    background:repeating-linear-gradient(90deg, var(--cyn) 0px, var(--cyn) 6px, #38bdf8 6px, #38bdf8 8px);
+  }
+  #b-shop {
+    font-family:var(--px-head); background:#382a10; border:2px solid #d4a338; color:var(--gold);
+    padding:8px 10px; font-weight:700; font-size:11px; cursor:pointer;
+    box-shadow:inset 2px 2px 0 rgba(253,224,71,0.22), inset -2px -2px 0 rgba(0,0,0,0.55), 0 3px 0 #070b0e;
+  }
+  #b-shop:hover { filter:brightness(1.16); transform:translateY(-1px); }
+  #b-shop:active { transform:translateY(2px); box-shadow:inset 2px 2px 0 rgba(0,0,0,0.45), 0 1px 0 #070b0e; }
+
+  #hand-row {
+    display:flex; gap:10px; align-items:flex-end; pointer-events:auto;
+    overflow-x:auto; max-width:calc(96vw - 175px); padding:16px 6px 4px; scrollbar-width:thin;
+  }
+  .card {
+    pointer-events:auto; width:140px; height:196px; flex-shrink:0;
+    background:#17232c; border:3px solid #3c5868; padding:7px;
+    display:flex; flex-direction:column; justify-content:space-between; cursor:grab;
+    box-shadow:inset 2px 2px 0 rgba(255,255,255,0.10), inset -2px -2px 0 rgba(0,0,0,0.55), 4px 4px 0 rgba(0,0,0,0.75);
+    transition:transform 0.08s steps(3), border-color 0.08s;
+  }
+  .card:hover { transform:translateY(-10px); border-color:var(--cyn); z-index:5; }
+  .card.dim { opacity:0.45; cursor:not-allowed; }
+  .card.src { opacity:0.25; border-style:dashed; border-color:var(--cyn); transform:none; }
+  .t-econ { border-top:5px solid var(--gold); }
+  .t-barracks { border-top:5px solid var(--blue); }
+  .t-support { border-top:5px solid var(--grn); }
+  .t-unit { border-top:5px solid var(--cyn); }
+  .t-titan { border-top:5px solid var(--pur); background:#241836; }
+  .t-spell { border-top:5px solid var(--red); }
+  .t-rare { border-color:#f5c451; box-shadow:inset 2px 2px 0 rgba(245,196,81,0.25), 0 0 0 2px rgba(245,196,81,0.35), 4px 4px 0 rgba(0,0,0,0.8); }
+
+  .ctop { display:flex; justify-content:space-between; align-items:center; gap:4px; }
+  .cname { font-family:var(--px-head); font-weight:700; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ccost {
+    font-family:var(--px-head); background:#2d2410; color:var(--gold);
+    border:2px solid #a8822a; padding:1px 4px; font-weight:700; font-size:9.5px;
+  }
+  canvas.art {
+    width:100%; height:76px; border:2px solid #0b1116; pointer-events:none; margin:4px 0;
+    image-rendering:pixelated; image-rendering:crisp-edges;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,0.12);
+  }
+  .ctag { font-family:var(--px-head); font-size:8.5px; color:var(--mut); text-transform:uppercase; font-weight:700; letter-spacing:0.03em; display:flex; justify-content:space-between; gap:4px; }
+  .cexhaust { color:#fb923c; }
+  .cdesc { font-family:var(--px-body); font-size:11.5px; color:#d7e8e2; line-height:1.15; pointer-events:none; flex:1; display:flex; align-items:center; }
+
+  .modal { position:fixed; inset:0; background:rgba(6,10,14,0.84); display:none; align-items:center; justify-content:center; z-index:60; }
+  .mbox {
+    background:var(--panel); border:3px solid var(--bd-hi); padding:20px 24px; text-align:center; max-width:740px;
+    box-shadow:inset 3px 3px 0 rgba(255,255,255,0.08), inset -3px -3px 0 rgba(0,0,0,0.55), 8px 8px 0 rgba(0,0,0,0.85);
+  }
+  .mbox h1, .mbox h2 { font-family:var(--px-head); letter-spacing:0.03em; }
+  .mrow { display:flex; gap:14px; justify-content:center; margin:16px 0; flex-wrap:wrap; }
+  .mbox .card { cursor:pointer; }
+  .mbox .card:hover { transform:translateY(-6px); }
+
+  #ghost {
+    position:fixed; pointer-events:none; z-index:100; display:none;
+    background:#101c22; border:2px solid var(--cyn); padding:6px 8px; width:130px;
+    text-align:center; font-family:var(--px-head); font-size:10px; font-weight:700;
+    box-shadow:4px 4px 0 rgba(0,0,0,0.75);
+  }
+  #ghost.map { opacity:0.65; transform:scale(0.9); }
+  #drag-card-float {
+    position:fixed; pointer-events:none; z-index:101; display:none;
+    opacity:0.92; transform:translate(-50%, -62%) scale(1.04);
+    box-shadow:8px 10px 0 rgba(0,0,0,0.85);
+  }
+  .fly-card {
+    position:fixed; pointer-events:none; z-index:95; width:76px; height:98px;
+    background:#172b36; border:3px solid var(--cyn);
+    box-shadow:4px 4px 0 rgba(0,0,0,0.75);
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    font-family:var(--px-head); font-size:9px; font-weight:700; color:#fff;
+    transition:transform 0.55s steps(14), opacity 0.55s linear;
+  }
+  input { font-family:var(--px-head) !important; }
+</style>
+</head>
+<body>
+<div id="topbar">
+  <div class="grp">
+    <strong style="font-size:12px;color:var(--gold);text-shadow:2px 2px 0 #050a0d">CROWNBREAK</strong>
+    <div class="pill">Gold: <span id="u-g" style="color:var(--gold)">0</span> <span id="u-inc" style="color:var(--mut);font-size:9px">(+0/s)</span></div>
+    <div class="pill" id="pill-wheat" style="display:none" title="Wheat (Farms/Estates) — auto-boosts next unit spawn">Wheat: <span id="u-wh" style="color:#fde047">0</span> <span id="u-wh-inc" style="color:var(--mut);font-size:9px">(+0/s)</span></div>
+    <div class="pill" id="pill-stone" style="display:none" title="Stone (Quarries/Rocks/Ruins) — auto-repairs damaged buildings">Stone: <span id="u-st" style="color:#cbd5e1">0</span> <span id="u-st-inc" style="color:var(--mut);font-size:9px">(+0/s)</span></div>
+    <div class="pill" id="pill-lumber" style="display:none" title="Lumber (from Trees) — boosts Airship Yard production after Wheat">Lumber: <span id="u-lb" style="color:#a3e635">0</span></div>
+    <div class="pill">Yours: <span id="u-pb" style="color:var(--blue)">0</span></div>
+    <div class="pill">Enemy: <span id="u-eb" style="color:var(--red)">0</span></div>
+    <div class="pill" title="Neutral Map Monuments you are currently tapping">Monuments: <span id="u-tw" style="color:var(--cyn)">0/12</span></div>
+    <span style="font-family:var(--px-body);font-size:12px;color:var(--mut)">L-Drag/Click: Direct • R-Drag: Pan • Scroll: Zoom</span>
+  </div>
+  <div class="grp">
+    <button class="btn" id="b-pvp" style="border-color:#a8822a;color:var(--gold)">⚔ PvP</button>
+    <select id="ai-diff" class="btn"><option value="chill" selected>AI: Chill</option><option value="normal">AI: Normal</option><option value="hard">AI: Hard</option></select>
+    <button class="btn active" id="b-sfx">🔊 SFX</button>
+    <button class="btn" id="b-guide">Guide</button>
+    <button class="btn" id="b-pause">Pause</button>
+    <button class="btn active" id="b-1x">1x</button>
+    <button class="btn" id="b-2x">2x</button>
+    <button class="btn" id="b-reset">New</button>
+  </div>
+</div>
+
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div id="tip"></div>
+  <div id="guide">
+    <b style="font-family:var(--px-head);color:var(--gold);font-size:11px">Controls &amp; Rules</b><br>
+    • <b>Camera:</b> Right-click &amp; drag to pan (or WASD / Arrows / Minimap). Mouse wheel zooms.<br>
+    • <b>Units:</b> Left-drag to box-select, <code>Alt</code> selects all combat units, Left-click ground/enemy/tree/rock to direct or a friendly building to Patrol (+25 OH). <code>P</code> toggles Peaceful stance.<br>
+    • <b>Deck:</b> Drag horizontally in hand to rearrange; drag up onto map to play (0 Gold). Draw 1 every 4s (max 15). Right-click a card to cycle it. <code>Exhaust</code> cards are removed after use.<br>
+    • <b>Shop:</b> Click Shop (or <code>Tab</code> / <code>B</code>) to buy cards permanently into your deck.<br>
+    • <b>Resources:</b> Farms make Wheat (speeds troop spawners). Quarries, Rocks &amp; Ruins yield Stone (auto-repairs buildings). Chop Trees for Lumber (gives Airship Yards a second speed boost).<br>
+    • <b>Placement &amp; Water:</b> Buildings flatten 1-level height differences automatically. Water slows ground troops by 50% (flyers ignore it).
+  </div>
+</div>
+
+<div id="hud-float">
+  <div id="hud-side">
+    <div style="font-size:9.5px;font-weight:700;color:var(--mut);display:flex;justify-content:space-between;gap:6px">
+      <span id="u-hc">Hand 0/15</span><span id="u-deck" style="color:var(--txt)">-- | 0</span>
+    </div>
+    <div id="draw-bar-wrap"><div id="draw-bar"></div></div>
+    <button id="b-shop">🛒 Shop</button>
+  </div>
+  <div id="hand-row"></div>
+</div>
+
+<div class="modal" id="shop-modal">
+  <div class="mbox">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+      <h2 style="margin:0;color:var(--gold);font-size:16px">Royal Card Shop <span id="shop-gold" style="font-size:12px;color:var(--txt)"></span></h2>
+      <div class="grp">
+        <button class="btn" id="b-reroll" style="color:var(--gold);border-color:#a8822a">Reroll (8g)</button>
+        <button class="btn" id="b-shop-close">Close</button>
+      </div>
+    </div>
+    <p style="margin:8px 0 0;color:var(--mut);font-size:13px">Bought cards go straight into your Hand (or Discard if at 15 max) and cycle permanently in your deck.</p>
+    <div class="mrow" id="shop-row"></div>
+  </div>
+</div>
+
+<div class="modal" id="chest-modal">
+  <div class="mbox" style="border-color:var(--gold)">
+    <h2 style="margin:0;color:var(--gold);font-size:16px">✨ Treasure Chest Claimed!</h2>
+    <p style="margin:8px 0 0;color:var(--mut);font-size:13px">Choose 1 rare card to add to your Hand &amp; cycling deck—or Skip.</p>
+    <div class="mrow" id="chest-row"></div>
+    <button class="btn" id="b-chest-skip" style="padding:7px 20px">Skip</button>
+  </div>
+</div>
+
+<div class="modal" id="pvp-modal">
+  <div class="mbox" style="max-width:460px">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:0;color:var(--gold);font-size:14px">⚔ Friend PvP (Room Code)</h2>
+      <button class="btn" id="b-pvp-close">Close</button>
+    </div>
+    <p style="color:var(--mut);font-size:13px;margin:10px 0 14px">Host creates a 4-digit code. Send it to a friend to connect directly.</p>
+    <div style="display:flex;gap:8px;justify-content:center;margin-bottom:12px">
+      <button class="btn active" id="b-pvp-host" style="padding:8px 16px">Host Match</button>
+      <button class="btn" id="b-pvp-leave" style="display:none;border-color:var(--red);color:var(--red)">Leave PvP</button>
+    </div>
+    <div id="pvp-code-box" style="display:none;background:var(--p2);border:2px solid var(--bd);padding:10px;margin-bottom:12px">
+      <div style="font-family:var(--px-head);font-size:10px;color:var(--mut)">ROOM CODE</div>
+      <div id="pvp-code" style="font-family:var(--px-head);font-size:26px;font-weight:700;letter-spacing:4px;color:var(--cyn)">----</div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:center;align-items:center">
+      <input id="pvp-join-in" type="text" placeholder="CODE" maxlength="8" style="background:var(--p2);color:var(--txt);border:2px solid var(--bd);padding:7px 10px;width:130px;text-align:center;font-weight:700;font-size:13px" />
+      <button class="btn" id="b-pvp-join" style="padding:8px 14px">Join Match</button>
+    </div>
+    <div id="pvp-status" style="margin-top:12px;font-size:13px;color:var(--cyn);min-height:18px"></div>
+  </div>
+</div>
+
+<div class="modal" id="overlay">
+  <div class="mbox"><h1 id="otitle" style="margin:0 0 10px;font-size:24px">VICTORY</h1><p id="omsg" style="color:var(--mut);font-size:14px"></p><button class="btn active" id="b-again" style="padding:9px 22px">Play Again</button></div>
+</div>
+
+<div id="ghost"></div>
+<div id="drag-card-float"></div>
+<script src="art.js"></script>
+<script src="sfx.js"></script>
+<script src="net.js"></script>
+<script type="module" src="game.js"></script>
+</body>
+</html>

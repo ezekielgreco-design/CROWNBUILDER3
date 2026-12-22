@@ -1,0 +1,618 @@
+// game.js — Entry Point, Input, Contextual Card Dragging, Tooltips & Main Loop
+import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, CLS_TAG, PROP_DEFS, loadGameData } from './data.js';
+import {
+  getStructDef, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein,
+  findOpenSpot, canPlace, initMatch, giveCardToHand, playHandCard, reorderHandCard,
+  rollShop, addRing, stepSimulation
+} from './sim.js';
+import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
+import { isoToGridH, mmRect, draw } from './render.js';
+
+const cvs = document.getElementById('game'), ctx = cvs.getContext('2d');
+const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
+
+let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 };
+let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:1.85 }, speedMult = 1, paused = false;
+let snapTimer = 0, chestAutoTimer = 0, rematch = { me:false, op:false }, pingT = 0;
+let keys = {}, dragCard = null, rightDrag = null, miniDrag = false, shopOpen = false, chestOpen = false;
+let mouse = { sx:0, sy:0, ix:0, iy:0, wx:0, wy:0, gx:-1, gy:-1, down:false, dragStart:null, dragging:false };
+let lastErr = '';
+
+function resizeCanvas() {
+  const wrap = document.getElementById('wrap');
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  viewW = wrap.clientWidth || 1200; viewH = wrap.clientHeight || 600;
+  const pw = Math.round(viewW * dpr), ph = Math.round(viewH * dpr);
+  if (cvs.width !== pw || cvs.height !== ph) { cvs.width = pw; cvs.height = ph; return true; }
+  return false;
+}
+
+function clampCam() {
+  if (!worldSz.w) return;
+  const vw = viewW / cam.zoom, vh = viewH / cam.zoom;
+  cam.x = Math.max(-140, Math.min(Math.max(0, worldSz.w - vw + 140), cam.x));
+  cam.y = Math.max(-120, Math.min(Math.max(0, worldSz.h - vh + 120), cam.y));
+}
+
+function flyDrawAnim(cid) {
+  const c = data?.CARDS[cid]; if (!c || !state) return;
+  const side = document.getElementById('hud-side').getBoundingClientRect();
+  const rowEl = document.getElementById('hand-row').getBoundingClientRect();
+  const tx = Math.min(window.innerWidth - 150, rowEl.left + (state.p[state.myId].hand.length - 1) * 144);
+  const el = document.createElement('div');
+  el.className = 'fly-card';
+  el.innerHTML = `<div style="color:var(--cyn)">DRAW</div><div>${c.name}</div>`;
+  el.style.left = side.left + 'px'; el.style.top = (side.top - 30) + 'px';
+  document.body.appendChild(el);
+  requestAnimationFrame(() => { el.style.transform = `translate(${tx - side.left}px, ${rowEl.top - (side.top - 30) + 20}px) scale(0.95)`; el.style.opacity = '0.2'; });
+  setTimeout(() => el.remove(), 560);
+}
+
+function openChestModal(choices) {
+  if (!choices || !choices.length) return;
+  chestOpen = true; chestAutoTimer = state.pvpMode ? 12 : 0; sfxUI('chest');
+  const row = document.getElementById('chest-row'); row.innerHTML = '';
+  for (const id of choices) {
+    const c = data.CARDS[id]; if (!c) continue;
+    const div = document.createElement('div');
+    div.className = `card t-${c.bType} t-rare`;
+    div.innerHTML = `<div class="ctop"><span class="cname">${c.name}</span></div>`;
+    const art = document.createElement('canvas'); art.className = 'art'; art.width = 124; art.height = 76; window.ART.paintCardArt(art, c);
+    const tag = document.createElement('div'); tag.className = 'ctag';
+    tag.innerHTML = `<span>${c.kind === 'building' ? `${c.w}×${c.h} Rare` : 'Rare Card'}</span>${c.exhaust ? '<span class="cexhaust">EXHAUST</span>' : ''}`;
+    const desc = document.createElement('div'); desc.className = 'cdesc'; desc.textContent = c.desc;
+    div.append(art, tag, desc);
+    div.onclick = () => {
+      sfxUI('buy');
+      if (state.pvpMode === 'guest') window.NET.send({ type:'CHEST_PICK', id }); else giveCardToHand(data, state, ui, 1, id);
+      chestOpen = false; document.getElementById('chest-modal').style.display = 'none';
+    };
+    row.appendChild(div);
+  }
+  document.getElementById('chest-modal').style.display = 'flex';
+}
+
+const ui = {
+  onHudDirty: () => renderHUD(),
+  onDrawAnim: (cid) => flyDrawAnim(cid),
+  onSfxUI: (k) => sfxUI(k),
+  onChestOpen: (choices) => openChestModal(choices),
+  onReseedGuest: (seed) => initGame('guest', seed),
+  onGameOver: (won) => {
+    shopOpen = false; chestOpen = false;
+    document.getElementById('shop-modal').style.display = 'none';
+    document.getElementById('chest-modal').style.display = 'none';
+    sfxUI(won ? 'win' : 'lose');
+    document.getElementById('otitle').textContent = won ? 'VICTORY!' : 'DEFEAT';
+    document.getElementById('otitle').style.color = won ? '#4ade80' : '#fb7185';
+    document.getElementById('omsg').textContent = won ? 'All enemy buildings destroyed!' : 'Your buildings were destroyed.';
+    document.getElementById('overlay').style.display = 'flex';
+    if (state?.pvpMode === 'host') sendHostSnapshot(data, state, true);
+  }
+};
+
+function initGame(mode = null, seedOverride = null) {
+  const diff = document.getElementById('ai-diff').value || 'chill';
+  dragCard = null; shopOpen = false; chestOpen = false; paused = false; speedMult = 1;
+  rematch = { me:false, op:false };
+  const againBtn = document.getElementById('b-again');
+  againBtn.disabled = false;
+  againBtn.textContent = mode ? 'Play Again (Rematch)' : 'Play Again';
+
+  ['b-pause','b-1x','b-2x','ai-diff'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !!mode; });
+  document.getElementById('b-pause').classList.remove('active');
+  document.getElementById('b-1x').classList.add('active');
+  document.getElementById('b-2x').classList.remove('active');
+  document.getElementById('b-pvp').textContent = mode ? `⚔ PvP (${window.NET.getCode()})` : '⚔ PvP';
+  document.getElementById('b-pvp-leave').style.display = mode ? 'inline-block' : 'none';
+  ['ghost','drag-card-float','shop-modal','chest-modal','overlay'].forEach(id => document.getElementById(id).style.display = 'none');
+
+  const res = initMatch(data, ui, { mode, diff, seedOverride });
+  state = res.state;
+  terrainCvs = res.terrainCvs;
+  if (mode === 'host') window.NET.send({ type:'SEED', seed: state.seed });
+
+  worldSz = window.ART.getWorldSize(state.cols, state.rows);
+  resizeCanvas(); cam.zoom = 1.85;
+  const anchor = state.myId === 1 ? state.p1Start : state.p2Start;
+  const p0 = isoPos(anchor.gx + 2, anchor.gy + 2, getHeight(state, anchor.gx + 2, anchor.gy + 2));
+  cam.x = p0.x - (viewW / cam.zoom) * (state.myId === 1 ? 0.35 : 0.65);
+  cam.y = p0.y - (viewH / cam.zoom) * 0.5;
+  clampCam();
+  renderHUD();
+}
+
+function buildCardEl(c, isShop = false) {
+  const div = document.createElement('div');
+  div.className = `card t-${c.bType}${c.rare ? ' t-rare' : ''}`;
+  div.innerHTML = `<div class="ctop"><span class="cname">${c.name}</span>${isShop ? `<span class="ccost">${c.cost}g</span>` : ''}</div>`;
+  const art = document.createElement('canvas'); art.className = 'art'; art.width = 124; art.height = 76; window.ART.paintCardArt(art, c);
+  const tag = document.createElement('div'); tag.className = 'ctag';
+  const baseTag = c.kind === 'building' ? `${c.w}×${c.h} Bldg` : (!isShop && c.rare ? 'Rare' : c.kind);
+  tag.innerHTML = `<span>${baseTag}</span>${c.exhaust ? '<span class="cexhaust">EXHAUST</span>' : ''}`;
+  const desc = document.createElement('div'); desc.className = 'cdesc'; desc.textContent = c.desc;
+  div.append(art, tag, desc);
+  return div;
+}
+
+function renderHUD() {
+  if (!state) return;
+  const hr = document.getElementById('hand-row'), sr = document.getElementById('shop-row'), ps = state.p[state.myId];
+  hr.innerHTML = ''; sr.innerHTML = '';
+  document.getElementById('u-hc').textContent = `Hand ${ps.hand.length}/${MAX_HAND}`;
+  const dc = state.pvpMode === 'guest' ? (ps.drawCount ?? 15) : ps.drawPile.length;
+  const ds = state.pvpMode === 'guest' ? (ps.discCount ?? 0) : ps.discardPile.length;
+  document.getElementById('u-deck').textContent = `${dc} | ${ds}`;
+  document.getElementById('shop-gold').textContent = `(${Math.floor(state.gold[state.myId])}g)`;
+
+  ps.hand.forEach((id, idx) => {
+    const c = data.CARDS[id]; if (!c) return;
+    const div = buildCardEl(c, false);
+    div.onmousedown = (e) => {
+      if (e.button !== 0 || shopOpen || chestOpen) return;
+      dragCard = {
+        origIdx: idx, curIdx: idx, id,
+        startX: e.clientX, startY: e.clientY, curX: e.clientX, curY: e.clientY,
+        started: false, mode: 'reorder', el: div
+      };
+    };
+    div.oncontextmenu = (e) => {
+      e.preventDefault(); if (dragCard?.started) return;
+      sfxUI('draw');
+      if (state.pvpMode === 'guest') window.NET.send({ type:'CYCLE', idx, id });
+      else { ps.discardPile.push(ps.hand.splice(idx, 1)[0]); renderHUD(); }
+    };
+    hr.appendChild(div);
+  });
+
+  ps.shop.forEach((id, idx) => {
+    const c = data.CARDS[id]; if (!c) return;
+    const ok = state.gold[state.myId] >= c.cost, div = buildCardEl(c, true);
+    if (!ok) div.classList.add('dim');
+    div.onclick = () => {
+      if (state.gold[state.myId] < c.cost) return;
+      sfxUI('buy');
+      if (state.pvpMode === 'guest') window.NET.send({ type:'BUY', idx });
+      else { state.gold[state.myId] -= c.cost; giveCardToHand(data, state, ui, state.myId, id); ps.shop[idx] = rollShop(data, state); renderHUD(); }
+    };
+    sr.appendChild(div);
+  });
+}
+
+function showFloatingReorderCard(c, cx, cy) {
+  const fl = document.getElementById('drag-card-float');
+  if (!fl.dataset.cid || fl.dataset.cid !== c.id) {
+    fl.innerHTML = '';
+    fl.className = '';
+    const clone = buildCardEl(c, false);
+    clone.style.transform = 'none';
+    fl.appendChild(clone);
+    fl.dataset.cid = c.id;
+  }
+  fl.style.display = 'block';
+  fl.style.left = cx + 'px';
+  fl.style.top = cy + 'px';
+}
+
+function moveGhost(cx, cy) {
+  const g = document.getElementById('ghost'); g.style.left = (cx - 65) + 'px'; g.style.top = (cy - 24) + 'px';
+  const r = cvs.getBoundingClientRect();
+  g.classList.toggle('map', cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom);
+}
+
+function updateCoords(e) {
+  const r = cvs.getBoundingClientRect();
+  mouse.sx = e.clientX - r.left; mouse.sy = e.clientY - r.top;
+  mouse.ix = mouse.sx / cam.zoom + cam.x; mouse.iy = mouse.sy / cam.zoom + cam.y;
+  const g = isoToGridH(state, mouse.ix, mouse.iy);
+  mouse.wx = g.gx * TILE; mouse.wy = g.gy * TILE; mouse.gx = Math.floor(g.gx); mouse.gy = Math.floor(g.gy);
+}
+
+function panToMinimap(sx, sy) {
+  const m = mmRect(viewW);
+  cam.x = ((sx - m.x) / m.w) * worldSz.w - (viewW / cam.zoom) / 2;
+  cam.y = ((sy - m.y) / m.h) * worldSz.h - (viewH / cam.zoom) / 2;
+  clampCam();
+}
+
+function hitProp(pr) {
+  if (getPropAt(state, mouse.gx, mouse.gy) === pr) return true;
+  const py = pr.sy - getHeight(state, pr.col, pr.r) * ((window.ART && window.ART.ELEV_PX) || 7);
+  return Math.abs(mouse.ix - pr.ix) <= 24 && mouse.iy >= py - 44 && mouse.iy <= py + 8;
+}
+
+function showTooltip(e) {
+  const tip = document.getElementById('tip');
+  if (!state || e.target !== cvs || dragCard || mouse.dragging || rightDrag?.moved || shopOpen || chestOpen) { tip.style.display = 'none'; return; }
+
+  let hovU = null, bestUD = 18;
+  for (const u of state.units) {
+    const def = data.UNITS[u.unitId]; if (!def) continue;
+    const pt = isoPos(u.x / TILE, u.y / TILE, getHeight(state, Math.floor(u.x / TILE), Math.floor(u.y / TILE)));
+    const cy = pt.y - (def.flying ? def.sz * 0.42 : def.sz * 0.25);
+    const d = Math.hypot(pt.x - mouse.ix, cy - mouse.iy);
+    if (d <= Math.max(14, def.r + 6) && d < bestUD) { bestUD = d; hovU = u; }
+  }
+  if (hovU) {
+    const def = data.UNITS[hovU.unitId], bns = state.bonuses[hovU.owner] || { dmg:1, move:1 };
+    const own = hovU.owner === 3 ? '<span style="color:var(--gold)">Neutral</span>' : (hovU.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : '<span style="color:var(--red)">Enemy</span>');
+    const dmg = Math.round((hovU.dmg ?? def.dmg) * bns.dmg * (hovU.bannerTimer > 0 ? 1.45 : 1));
+    const arm = hovU.armor ?? def.armor;
+    const spd = hovU.slowTimer > 0 ? 0 : Math.round(def.spd * bns.move * (hovU.inWater ? 0.5 : (hovU.onRoad ? 1.12 : 1)) * (hovU.bannerTimer > 0 ? 1.5 : 1));
+    const tags = [];
+    if (def.ap) tags.push('AP'); if (def.splash > 0) tags.push('Splash');
+    if (def.flying) tags.push('<span style="color:var(--cyn)">Flying</span>');
+    if (hovU.unitId === 'blacksmith') tags.push('<span style="color:var(--gold)">Repairs & +50 OH</span>');
+    if (hovU.order?.type === 'patrol') tags.push('<span style="color:var(--cyn)">Patrolling</span>');
+    if (hovU.bannerTimer > 0) tags.push('<span style="color:var(--gold)">Banner!</span>');
+    if (hovU.charmTimer > 0) tags.push('<span style="color:var(--pur)">Charmed</span>');
+    if (hovU.burnTimer > 0) tags.push('<span style="color:#fb923c">Burning</span>');
+    if (hovU.slowTimer > 0) tags.push('<span style="color:var(--cyn)">Frozen Solid</span>');
+    if (hovU.inWater) tags.push('<span style="color:var(--cyn)">Water -50% Spd</span>');
+    else if (hovU.onRoad) tags.push('<span style="color:#d6b37c">Road +12% Spd</span>');
+    const ohStr = hovU.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(hovU.oh)} OH)</span>` : '';
+
+    tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY - 10) + 'px';
+    tip.innerHTML = `<b>${data.UNIT_NAMES[hovU.unitId] || hovU.unitId}</b> — ${own}<br><span style="color:var(--mut);font-size:11px">${CLS_TAG[def.cls] || def.cls}</span><br>HP: <b>${Math.ceil(hovU.hp)}/${hovU.maxHp}</b>${ohStr} • DMG: <b>${dmg}</b><br>Armor: <b>${arm}</b> • Spd: <b>${spd}</b>` + (tags.length ? `<br><span style="font-size:11px">${tags.join(' • ')}</span>` : '');
+    return;
+  }
+
+  const mt = getTowerAt(state, mouse.gx, mouse.gy);
+  if (mt) {
+    const me = state.myId === 1 ? mt.p1 : mt.p2, op = state.myId === 1 ? mt.p2 : mt.p1;
+    const st = (me && op) ? '<span style="color:var(--pur)">Both Active</span>' : (me ? '<span style="color:var(--blue)">You Active</span>' : (op ? '<span style="color:var(--red)">Enemy Active</span>' : '<span style="color:var(--gold)">Neutral</span>'));
+    tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY - 10) + 'px';
+    tip.innerHTML = `<b>${mt.name}</b> (${st})<br><span style="color:var(--cyn)">${mt.desc}</span><br><span style="color:var(--mut);font-size:11px">Neutral monument—both sides can share its 4-tile ring.</span>`;
+    return;
+  }
+
+  const b = getBldgAt(state, mouse.gx, mouse.gy);
+  if (b) {
+    const sDef = data.STRUCTURES[b.cardId], cDef = data.CARDS[b.cardId], name = sDef?.name || cDef?.name || b.cardId, desc = cDef?.desc || '';
+    const own = b.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : '<span style="color:var(--red)">Enemy</span>';
+    const ohStr = b.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(b.oh)} OH)</span>` : '';
+    let extra = '';
+    if (sDef?.veinHalf || b.cardId === 'mine') extra = mineOnVein(state, b) ? '<br><span style="color:var(--gold)">On Vein (100% yield)</span>' : '<br><span style="color:var(--mut)">Off Vein (50% yield)</span>';
+    tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY - 10) + 'px';
+    tip.innerHTML = `<b>${name}</b> — ${own}<br>HP: ${Math.ceil(b.hp)}/${b.maxHp}${ohStr}` + (desc ? `<br><span style="color:#d0e0da">${desc}</span>` : '') + extra;
+    return;
+  }
+
+  const pr = state.props.find(hitProp);
+  if (pr) {
+    const pd = PROP_DEFS[pr.pk] || { name:'Terrain Prop' };
+    const yStr = pr.lumber > 0 ? `<span style="color:#a3e635">+${pr.lumber} Lumber</span>` : `<span style="color:#cbd5e1">+${pr.stone} Stone</span>`;
+    tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY - 10) + 'px';
+    tip.innerHTML = `<b>${pd.name}</b> — <span style="color:var(--gold)">Destructible</span><br>HP: <b>${Math.ceil(pr.hp)}/${pr.maxHp}</b>${pr.armor ? ` • Armor: <b>${pr.armor}</b>` : ''}<br>Yield: ${yStr}<br><span style="color:var(--mut);font-size:11px">Select units &amp; left-click to harvest.</span>`;
+    return;
+  }
+
+  tip.style.display = 'none';
+}
+
+cvs.addEventListener('wheel', e => {
+  if (!state) return;
+  e.preventDefault(); updateCoords(e);
+  const ixB = mouse.ix, iyB = mouse.iy;
+  cam.zoom = Math.max(1, Math.min(3.8, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
+  cam.x = ixB - mouse.sx / cam.zoom; cam.y = iyB - mouse.sy / cam.zoom; clampCam();
+}, { passive: false });
+
+window.addEventListener('mousemove', e => {
+  if (!state) return;
+  updateCoords(e);
+  if (dragCard) {
+    dragCard.curX = e.clientX; dragCard.curY = e.clientY;
+    if (!dragCard.started && Math.hypot(e.clientX - dragCard.startX, e.clientY - dragCard.startY) >= 6) {
+      dragCard.started = true;
+      dragCard.el.classList.add('src');
+    }
+    if (dragCard.started) {
+      const hr = document.getElementById('hand-row'), hrRect = hr.getBoundingClientRect();
+      const inHandZone = e.clientY >= hrRect.top - 24 && e.clientX >= hrRect.left - 45 && e.clientX <= hrRect.right + 45;
+      const c = data.CARDS[dragCard.id];
+      if (inHandZone) {
+        dragCard.mode = 'reorder';
+        document.getElementById('ghost').style.display = 'none';
+        if (c) showFloatingReorderCard(c, e.clientX, e.clientY);
+
+        const cards = [...hr.children];
+        let targetIdx = dragCard.curIdx;
+        for (let i = 0; i < cards.length; i++) {
+          const r = cards[i].getBoundingClientRect(), mid = r.left + r.width / 2;
+          if (i < dragCard.curIdx && e.clientX < mid) { targetIdx = i; break; }
+          if (i > dragCard.curIdx && e.clientX > mid) targetIdx = i;
+        }
+        if (targetIdx !== dragCard.curIdx) {
+          reorderHandCard(state, state.myId, dragCard.curIdx, targetIdx);
+          const refNode = cards[targetIdx];
+          if (targetIdx < dragCard.curIdx) hr.insertBefore(dragCard.el, refNode);
+          else hr.insertBefore(dragCard.el, refNode.nextSibling);
+          dragCard.curIdx = targetIdx;
+        }
+      } else {
+        dragCard.mode = 'play';
+        document.getElementById('drag-card-float').style.display = 'none';
+        const g = document.getElementById('ghost');
+        g.innerHTML = `<div>${c?.name || dragCard.id}</div><div style="color:var(--mut);font-size:9px">Drop on map</div>`;
+        g.style.display = 'block';
+        moveGhost(e.clientX, e.clientY);
+      }
+    }
+  }
+  if (rightDrag) {
+    const dx = e.clientX - rightDrag.mx, dy = e.clientY - rightDrag.my;
+    if (Math.hypot(dx, dy) > 5) rightDrag.moved = true;
+    cam.x = rightDrag.cx - dx / cam.zoom; cam.y = rightDrag.cy - dy / cam.zoom; clampCam();
+  }
+  if (miniDrag) panToMinimap(mouse.sx, mouse.sy);
+  if (mouse.down && mouse.dragStart && Math.hypot(mouse.ix - mouse.dragStart.ix, mouse.iy - mouse.dragStart.iy) > 6 / cam.zoom) mouse.dragging = true;
+  showTooltip(e);
+});
+
+cvs.addEventListener('mousedown', e => {
+  if (!state || shopOpen || (!state.pvpMode && chestOpen)) return;
+  updateCoords(e); const m = mmRect(viewW);
+  if (e.button === 0 && mouse.sx >= m.x && mouse.sx <= m.x + m.w && mouse.sy >= m.y && mouse.sy <= m.y + m.h) { miniDrag = true; panToMinimap(mouse.sx, mouse.sy); return; }
+  if (e.button === 2) { rightDrag = { mx:e.clientX, my:e.clientY, cx:cam.x, cy:cam.y, moved:false }; return; }
+  if (e.button === 0 && !dragCard) { mouse.down = true; mouse.dragStart = { ix:mouse.ix, iy:mouse.iy }; mouse.dragging = false; }
+});
+
+window.addEventListener('mouseup', e => {
+  if (!state) return;
+  if (e.button === 2 && rightDrag) { if (!rightDrag.moved) state.selectedUnits.clear(); rightDrag = null; return; }
+  miniDrag = false;
+  if (dragCard && e.button === 0) {
+    document.getElementById('ghost').style.display = 'none';
+    const fl = document.getElementById('drag-card-float');
+    fl.style.display = 'none'; delete fl.dataset.cid;
+
+    if (!dragCard.started) {
+      dragCard = null; renderHUD(); return;
+    }
+
+    const onHud = e.target.closest && e.target.closest('#hud-float'), r = cvs.getBoundingClientRect();
+    const onMap = !onHud && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    if (dragCard.mode === 'play' && onMap) {
+      updateCoords(e);
+      const c = data.CARDS[dragCard.id];
+      if (c && state.pvpMode === 'guest') {
+        const sId = c.structure || dragCard.id, sc = getStructDef(data, sId) || c;
+        const gx = Math.floor(mouse.wx / TILE - ((sc.w || 2) - 1) / 2), gy = Math.floor(mouse.wy / TILE - ((sc.h || 2) - 1) / 2);
+        const ok = c.kind === 'building' ? canPlace(data, state, 2, sId, gx, gy).ok : (c.kind !== 'unit' || !!data.UNITS[c.unit]?.flying || !!findOpenSpot(state, mouse.wx, mouse.wy));
+        if (ok) {
+          if (dragCard.curIdx !== dragCard.origIdx) window.NET.send({ type:'REORDER', from: dragCard.origIdx, to: dragCard.curIdx, id: dragCard.id });
+          window.NET.send({ type:'DEPLOY', idx:dragCard.curIdx, id:dragCard.id, gx, gy, wx:Math.round(mouse.wx), wy:Math.round(mouse.wy) });
+          state.p[2].hand.splice(dragCard.curIdx, 1);
+        } else if (dragCard.curIdx !== dragCard.origIdx) {
+          reorderHandCard(state, state.myId, dragCard.curIdx, dragCard.origIdx);
+        }
+      } else if (c) {
+        if (!playHandCard(data, state, ui, 1, dragCard.curIdx, mouse.wx, mouse.wy) && dragCard.curIdx !== dragCard.origIdx) {
+          reorderHandCard(state, state.myId, dragCard.curIdx, dragCard.origIdx);
+        }
+      }
+    } else if (dragCard.mode === 'reorder') {
+      if (dragCard.curIdx !== dragCard.origIdx) {
+        if (state.pvpMode === 'guest') window.NET.send({ type:'REORDER', from: dragCard.origIdx, to: dragCard.curIdx, id: dragCard.id });
+        sfxUI('draw');
+      }
+    } else if (dragCard.curIdx !== dragCard.origIdx) {
+      reorderHandCard(state, state.myId, dragCard.curIdx, dragCard.origIdx);
+    }
+    dragCard = null; renderHUD(); return;
+  }
+
+  if (e.button === 0 && mouse.down) {
+    const hitUnit = (u) => {
+      const pt = isoPos(u.x / TILE, u.y / TILE, getHeight(state, Math.floor(u.x / TILE), Math.floor(u.y / TILE))), def = data.UNITS[u.unitId] || { r:9, sz:22 };
+      const lift = def.flying ? def.sz * 0.42 : 4;
+      return Math.min(Math.hypot(pt.x - mouse.ix, pt.y - mouse.iy), Math.hypot(pt.x - mouse.ix, (pt.y - lift) - mouse.iy)) <= def.r + 12;
+    };
+    if (mouse.dragging && mouse.dragStart) {
+      const x1 = Math.min(mouse.dragStart.ix, mouse.ix), x2 = Math.max(mouse.dragStart.ix, mouse.ix);
+      const y1 = Math.min(mouse.dragStart.iy, mouse.iy), y2 = Math.max(mouse.dragStart.iy, mouse.iy);
+      state.selectedUnits.clear();
+      for (const u of state.units) if (u.owner === state.myId) {
+        const pt = isoPos(u.x / TILE, u.y / TILE, getHeight(state, Math.floor(u.x / TILE), Math.floor(u.y / TILE))), def = data.UNITS[u.unitId] || { sz:22 };
+        const cy = pt.y - (def.flying ? def.sz * 0.42 : 0);
+        if (pt.x >= x1 && pt.x <= x2 && ((pt.y >= y1 && pt.y <= y2) || (cy >= y1 && cy <= y2))) state.selectedUnits.add(u.id);
+      }
+    } else if (e.target === cvs) {
+      if (state.selectedUnits.size > 0) {
+        const eu = state.units.find(u => (u.owner === state.opId || u.owner === 3) && hitUnit(u));
+        const eb = !eu ? getBldgAt(state, mouse.gx, mouse.gy) : null;
+        const ep = (!eu && !eb) ? state.props.find(hitProp) : null;
+        const tgt = eu || (eb && eb.owner === state.opId ? eb : null);
+        const patrol = (!eu && eb && eb.owner === state.myId) ? eb : null;
+        if (state.pvpMode === 'guest') {
+          window.NET.send({ type:'ORDER', ids:[...state.selectedUnits], tgtId:tgt ? tgt.id : null, patrolId:patrol ? patrol.id : null, propId:ep ? ep.id : null, x:Math.round(mouse.wx), y:Math.round(mouse.wy) });
+        } else {
+          let idx = 0, total = state.selectedUnits.size || 1;
+          for (const u of state.units) if (state.selectedUnits.has(u.id)) {
+            if (patrol) { u.order = { type:'patrol', bldgId:patrol.id, angle:(idx++ / total) * Math.PI * 2 }; if (!data.UNITS[u.unitId]?.worker) u.oh = Math.max(u.oh, 25); }
+            else if (ep) u.order = { type:'attackProp', id:ep.id };
+            else u.order = tgt ? { type:'attack', id:tgt.id } : { type:'move', x:mouse.wx + (Math.random() - 0.5) * 16, y:mouse.wy + (Math.random() - 0.5) * 16 };
+          }
+        }
+        if (patrol) addRing(state, patrol.x, patrol.y, Math.max(patrol.w, patrol.h) * 0.75, '#38bdf8', false);
+        else if (ep) addRing(state, ep.x, ep.y, 1.3, '#f5c451', false);
+        else addRing(state, mouse.wx, mouse.wy, 0.8, tgt ? '#fb7185' : '#4ade80', false);
+        sfxUI('order');
+      } else {
+        for (const u of state.units) if (u.owner === state.myId && hitUnit(u)) { state.selectedUnits.add(u.id); break; }
+      }
+    }
+    mouse.down = false; mouse.dragging = false; mouse.dragStart = null;
+  }
+});
+
+cvs.addEventListener('contextmenu', e => e.preventDefault());
+
+if (window.NET) {
+  window.NET.setHandlers({
+    onCode: (code) => { document.getElementById('pvp-code-box').style.display = 'block'; document.getElementById('pvp-code').textContent = code; },
+    onStatus: (s) => { document.getElementById('pvp-status').textContent = s; },
+    onConnected: (role) => { document.getElementById('pvp-modal').style.display = 'none'; initGame(role); },
+    onData: (msg) => {
+      if (!state) return;
+      if (msg.type === 'SEED' && state.pvpMode === 'guest') { initGame('guest', msg.seed); return; }
+      if (msg.type === 'REMATCH_REQ') {
+        rematch.op = true;
+        if (rematch.me && state.pvpMode === 'host') { initGame('host'); sendHostSnapshot(data, state, true); }
+        else document.getElementById('omsg').textContent = 'Opponent wants a rematch! Click Play Again to continue.';
+        return;
+      }
+      if (msg.type === 'REMATCH_START' && state.pvpMode === 'guest') { initGame('guest'); return; }
+      if (state.pvpMode === 'host') handleHostAction(data, state, ui, msg);
+      else if (state.pvpMode === 'guest' && msg.type === 'SNAP') applyGuestSnapshot(data, state, ui, msg, !!(dragCard && dragCard.started));
+    },
+    onClose: (reason) => {
+      document.getElementById('pvp-status').textContent = reason;
+      document.getElementById('pvp-code-box').style.display = 'none';
+      if (state?.pvpMode) { alert(reason); initGame(null); }
+    }
+  });
+}
+
+const togglePvp = (force) => { const m = document.getElementById('pvp-modal'); m.style.display = (force !== undefined ? force : m.style.display !== 'flex') ? 'flex' : 'none'; };
+document.getElementById('b-pvp').onclick = () => togglePvp();
+document.getElementById('b-pvp-close').onclick = () => togglePvp(false);
+document.getElementById('b-pvp-host').onclick = () => window.NET.host();
+document.getElementById('b-pvp-join').onclick = () => window.NET.join(document.getElementById('pvp-join-in').value);
+document.getElementById('pvp-join-in').onkeydown = (e) => { if (e.key === 'Enter') window.NET.join(e.target.value); };
+document.getElementById('b-pvp-leave').onclick = () => { window.NET.close(); togglePvp(false); initGame(null); };
+
+const toggleShop = (force) => { shopOpen = force !== undefined ? force : !shopOpen; document.getElementById('shop-modal').style.display = shopOpen ? 'flex' : 'none'; if (shopOpen && state) renderHUD(); };
+const toggleMute = () => { if (!window.SFX) return; const m = window.SFX.toggleMute(), b = document.getElementById('b-sfx'); if (b) { b.textContent = m ? '🔇 Muted' : '🔊 SFX'; b.classList.toggle('active', !m); } };
+
+function rerollShop() {
+  if (!state || state.gold[state.myId] < 8) return;
+  sfxUI('reroll');
+  if (state.pvpMode === 'guest') window.NET.send({ type:'REROLL' });
+  else { state.gold[state.myId] -= 8; state.p[state.myId].shop = [rollShop(data, state), rollShop(data, state), rollShop(data, state), rollShop(data, state)].filter(Boolean); renderHUD(); }
+}
+
+document.getElementById('b-shop').onclick = () => toggleShop();
+document.getElementById('b-shop-close').onclick = () => toggleShop(false);
+document.getElementById('shop-modal').onclick = e => { if (e.target.id === 'shop-modal') toggleShop(false); };
+document.getElementById('b-chest-skip').onclick = () => {
+  if (state?.pvpMode === 'guest') window.NET.send({ type:'CHEST_PICK', id:null });
+  else if (state?.pvpMode === 'host') state.p[1].pendingChest = null;
+  chestOpen = false; document.getElementById('chest-modal').style.display = 'none';
+};
+document.getElementById('b-sfx').onclick = toggleMute;
+
+window.addEventListener('keydown', e => {
+  if (document.activeElement?.tagName === 'INPUT') return;
+  keys[e.code] = true;
+  if ((e.code === 'AltLeft' || e.code === 'AltRight') && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    if (!e.repeat && state) {
+      state.selectedUnits.clear();
+      for (const u of state.units) if (u.owner === state.myId && !data.UNITS[u.unitId]?.worker) state.selectedUnits.add(u.id);
+      sfxUI('order');
+    }
+  }
+  if (e.code === 'KeyR' && !e.repeat && shopOpen) rerollShop();
+  if (e.code === 'KeyP' && !e.repeat && state) { state.peaceful[state.myId] = !state.peaceful[state.myId]; if (state.pvpMode === 'guest') window.NET.send({ type:'PEACE', val: state.peaceful[state.myId] }); sfxUI('order'); }
+  if (e.code === 'Space' && state && !state.pvpMode) { e.preventDefault(); paused = !paused; document.getElementById('b-pause').classList.toggle('active', paused); }
+  if ((e.code === 'Tab' && !e.altKey) || e.code === 'KeyB') { e.preventDefault(); if (!chestOpen) toggleShop(); }
+  if (e.code === 'KeyM') toggleMute();
+  if (e.code === 'Escape') { if (shopOpen) toggleShop(false); else if (state) state.selectedUnits.clear(); }
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'AltLeft' || e.code === 'AltRight') e.preventDefault(); });
+window.addEventListener('blur', () => { keys = {}; });
+
+document.getElementById('b-reroll').onclick = rerollShop;
+document.getElementById('b-pause').onclick = () => { if (state && !state.pvpMode) { paused = !paused; document.getElementById('b-pause').classList.toggle('active', paused); } };
+document.getElementById('b-1x').onclick = () => { if (state && !state.pvpMode) { speedMult = 1; document.getElementById('b-1x').classList.add('active'); document.getElementById('b-2x').classList.remove('active'); } };
+document.getElementById('b-2x').onclick = () => { if (state && !state.pvpMode) { speedMult = 2; document.getElementById('b-2x').classList.add('active'); document.getElementById('b-1x').classList.remove('active'); } };
+document.getElementById('b-guide').onclick = () => { const g = document.getElementById('guide'); g.style.display = g.style.display === 'block' ? 'none' : 'block'; };
+document.getElementById('ai-diff').onchange = () => { if (state && !state.pvpMode) initGame(null); };
+document.getElementById('b-reset').onclick = () => { if (state?.pvpMode) window.NET.close(); initGame(null); };
+document.getElementById('b-again').onclick = () => {
+  if (!state?.pvpMode) { initGame(null); return; }
+  rematch.me = true; document.getElementById('b-again').disabled = true;
+  if (state.pvpMode === 'host' && rematch.op) { initGame('host'); sendHostSnapshot(data, state, true); }
+  else { window.NET.send({ type:'REMATCH_REQ' }); document.getElementById('omsg').textContent = 'Rematch requested — waiting for opponent...'; }
+};
+
+function stepCam(rawDt) {
+  const sp = (680 / cam.zoom) * rawDt;
+  if (keys['ArrowUp'] || keys['KeyW']) cam.y -= sp;
+  if (keys['ArrowDown'] || keys['KeyS']) cam.y += sp;
+  if (keys['ArrowLeft'] || keys['KeyA']) cam.x -= sp;
+  if (keys['ArrowRight'] || keys['KeyD']) cam.x += sp;
+  clampCam();
+}
+
+function tickFrame(dt) {
+  try {
+    stepCam(dt);
+    if (state.pvpMode === 'host' && state.over && (pingT += dt) >= 3.0) { pingT = 0; window.NET.send({ type:'PING' }); }
+    if (chestOpen && state.pvpMode && (chestAutoTimer -= dt) <= 0) { chestOpen = false; document.getElementById('chest-modal').style.display = 'none'; }
+    if (paused || (!state.pvpMode && chestOpen) || state.over) return;
+    stepSimulation(data, state, ui, dt, speedMult);
+    if (state.pvpMode === 'host' && !state.over && (snapTimer -= dt) <= 0) { snapTimer = 0.09; sendHostSnapshot(data, state, false); }
+  } catch (err) {
+    if (!lastErr) { lastErr = String(err?.message || err); console.error(err); }
+  }
+}
+
+function drawFrame() {
+  if (resizeCanvas()) clampCam();
+  try {
+    draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH, dragCard, mouse, paused, lastErr });
+  } catch (err) {
+    if (!lastErr) { lastErr = String(err?.message || err); console.error(err); }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = 'rgba(127,29,29,0.92)'; ctx.fillRect(16, 16, 560, 30);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left';
+    ctx.fillText('DRAW ERR: ' + lastErr, 24, 35);
+  }
+}
+
+let last = performance.now(), uiT = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  if (!state) return;
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  tickFrame(dt); drawFrame();
+  if ((uiT += dt) > 0.12) {
+    uiT = 0;
+    const myId = state.myId, ps = state.p[myId];
+    document.getElementById('u-g').textContent = Math.floor(state.gold[myId]);
+    document.getElementById('u-inc').textContent = `(+${state.income[myId].toFixed(1)}/s)`;
+    const wh = state.wheat[myId], whi = state.wheatInc[myId], pwEl = document.getElementById('pill-wheat');
+    if (pwEl) { pwEl.style.display = (wh > 0 || whi > 0) ? '' : 'none'; document.getElementById('u-wh').textContent = Math.floor(wh); document.getElementById('u-wh-inc').textContent = `(+${whi.toFixed(1)}/s)`; }
+    const st = state.stone[myId], sti = state.stoneInc[myId], psEl = document.getElementById('pill-stone');
+    if (psEl) { psEl.style.display = (st > 0 || sti > 0) ? '' : 'none'; document.getElementById('u-st').textContent = Math.floor(st); document.getElementById('u-st-inc').textContent = `(+${sti.toFixed(1)}/s)`; }
+    const lb = state.lumber[myId], plEl = document.getElementById('pill-lumber');
+    if (plEl) { plEl.style.display = lb > 0 ? '' : 'none'; document.getElementById('u-lb').textContent = Math.floor(lb); }
+    document.getElementById('u-pb').textContent = state.buildings.filter(b => b.owner === myId).length;
+    document.getElementById('u-eb').textContent = state.buildings.filter(b => b.owner === state.opId).length;
+    document.getElementById('u-tw').textContent = `${state.towerBonus[myId]}/${state.mapTowers.length}${state.peaceful[myId] ? ' 🕊' : ''}`;
+    document.getElementById('shop-gold').textContent = `(${Math.floor(state.gold[myId])}g)`;
+    document.getElementById('draw-bar').style.width = ps.hand.length >= SOFT_HAND ? '100%' : `${Math.min(100, (ps.drawTimer / DRAW_INT) * 100)}%`;
+    const sc = document.getElementById('shop-row').children;
+    ps.shop.forEach((id, i) => { if (sc[i] && data.CARDS[id]) sc[i].classList.toggle('dim', state.gold[myId] < data.CARDS[id].cost); });
+  }
+}
+
+setInterval(() => {
+  if (document.hidden && state?.pvpMode === 'host' && !state.over) {
+    const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000);
+    last = now; tickFrame(dt);
+  }
+}, 50);
+
+loadGameData()
+  .then((loaded) => { data = loaded; initGame(null); last = performance.now(); requestAnimationFrame(loop); })
+  .catch((err) => {
+    console.error(err);
+    document.getElementById('otitle').textContent = 'STARTUP ERROR';
+    document.getElementById('otitle').style.color = '#fb7185';
+    document.getElementById('omsg').textContent = String(err?.message || err);
+    document.getElementById('overlay').style.display = 'flex';
+  });

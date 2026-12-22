@@ -1,0 +1,805 @@
+// art.js — 3D Cubed Height Terrain, Hanging Islands, Waterfalls, Ice Cube Freeze, Burn/Charm Overlays, 2x Chunked Cache
+window.ART = (() => {
+  const ISO_W = 28, ISO_H = 14, ELEV_PX = 7;
+  let COLS = 370, ROWS = 244, OX = ROWS * (ISO_W / 2), OY = 70;
+  let LOCAL_OWNER = 1;
+
+  const TERRAIN_KEYS = [
+    'grass1','grass2','grass3','grass4','road1','road2','water1','water2',
+    'rock1','rock2','tree1','tree2','ruin1','ruin2'
+  ];
+  const KEYS = [
+    ...TERRAIN_KEYS,
+    'militia','crossbow','knight','catapult','assassin','colossus','wyvern','paladin','ranger','eclipse',
+    'airship','blacksmith','farmer','miner','deer','bear','dryad','wizard','ghost','shadowdragon',
+    'farm','mine','quarry','windmill','wall','barracks','range','stable','siegeworks','airship_yard',
+    'forge','clockwork','watchtower','shrine','estate','spire','maptower','sanctum','monolith','midas','chest',
+    'wizardhome','hauntedtree','barrage','banner','repair','frost_nova','chronomancer','pot_of_greed','change'
+  ];
+
+  const IMG = {}, MASK_CACHE = {}, MIP_CACHE = {};
+  const chunkCache = new Map();
+  const CHUNK_TILES = 20, CHUNK_SCALE = 2, CHUNK_PAD = 88, MAX_CHUNKS = 56;
+  let lastTerrain = null, curHeights = null, curDepths = null, rebuildTimer = null;
+
+  function scheduleRebuild() {
+    chunkCache.clear();
+    if (!lastTerrain || rebuildTimer) return;
+    rebuildTimer = setTimeout(() => {
+      rebuildTimer = null;
+      if (lastTerrain) paintMinimap(lastTerrain);
+    }, 60);
+  }
+
+  const TERRAIN_SET = new Set(TERRAIN_KEYS);
+  function ensureSprite(k) {
+    if (!k) return null;
+    if (IMG[k]) return IMG[k];
+    const im = new Image(); im.ok = false;
+    im.onload = () => {
+      im.ok = im.naturalWidth > 0;
+      if (im.ok && TERRAIN_SET.has(k)) scheduleRebuild();
+    };
+    im.src = `assets/${k}.png`;
+    IMG[k] = im;
+    return im;
+  }
+
+  function registerSprites(list) {
+    if (!Array.isArray(list)) return;
+    for (const k of list) if (k) ensureSprite(String(k).trim());
+  }
+
+  for (const k of KEYS) ensureSprite(k);
+  const hasImg = k => { const im = ensureSprite(k); return !!(im && im.ok); };
+
+  function setLocalOwner(id) { LOCAL_OWNER = id; }
+  function setHeights(heights, depths = null) { curHeights = heights; curDepths = depths; }
+
+  function getGlowMask(key, owner) {
+    if (owner !== 1 && owner !== 2) return null;
+    const side = owner === LOCAL_OWNER ? 1 : 2;
+    const ck = `${key}_${side}`;
+    if (MASK_CACHE[ck]) return MASK_CACHE[ck];
+    const im = ensureSprite(key);
+    if (!im || !im.ok) return null;
+    const c = document.createElement('canvas');
+    c.width = im.naturalWidth; c.height = im.naturalHeight;
+    const mg = c.getContext('2d');
+    mg.drawImage(im, 0, 0);
+    mg.globalCompositeOperation = 'source-in';
+    mg.fillStyle = side === 1 ? '#38bdf8' : '#ff4d6d';
+    mg.fillRect(0, 0, c.width, c.height);
+    MASK_CACHE[ck] = c;
+    return c;
+  }
+
+  function getMipSrc(key, im, targetPxW) {
+    if (!key || im.naturalWidth <= targetPxW * 2.1) return im;
+    let src = im, level = 0;
+    while (src.width > targetPxW * 2.1 && src.width >= 32 && level < 4) {
+      level++;
+      const ck = `${key}_m${level}`;
+      if (!MIP_CACHE[ck]) {
+        const c = document.createElement('canvas');
+        c.width = Math.max(16, Math.round(src.width / 2));
+        c.height = Math.max(16, Math.round(src.height / 2));
+        const mg = c.getContext('2d');
+        mg.imageSmoothingEnabled = true;
+        mg.imageSmoothingQuality = 'high';
+        mg.drawImage(src, 0, 0, c.width, c.height);
+        MIP_CACHE[ck] = c;
+      }
+      src = MIP_CACHE[ck];
+    }
+    return src;
+  }
+
+  function setGrid(cols, rows) { COLS = cols; ROWS = rows; OX = rows * (ISO_W / 2); OY = 70; }
+  function getWorldSize(cols, rows) {
+    return { w: (cols + rows) * (ISO_W / 2), h: (cols + rows) * (ISO_H / 2) + OY + 40 };
+  }
+  function gridToIso(gx, gy) { return { x: OX + (gx - gy) * (ISO_W / 2), y: OY + (gx + gy) * (ISO_H / 2) }; }
+  function isoToGrid(ix, iy) {
+    const dx = (ix - OX) / (ISO_W / 2), dy = (iy - OY) / (ISO_H / 2);
+    return { gx: (dx + dy) / 2, gy: (dy - dx) / 2 };
+  }
+  function hash(x, y) { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); }
+
+  function teamCols(owner) {
+    if (owner === LOCAL_OWNER) return { main:'#38bdf8', glow:'#a5f3fc', dark:'#0e7490' };
+    if (owner === 1 || owner === 2) return { main:'#fb7185', glow:'#fecdd3', dark:'#9f1239' };
+    return { main:'#d97706', glow:'#fde68a', dark:'#78350f' };
+  }
+
+  function drawIsoPoly(g, gx, gy, w, h, fill, stroke, lw = 1) {
+    const n = gridToIso(gx, gy), e = gridToIso(gx + w, gy);
+    const s = gridToIso(gx + w, gy + h), wPt = gridToIso(gx, gy + h);
+    g.beginPath(); g.moveTo(n.x, n.y); g.lineTo(e.x, e.y); g.lineTo(s.x, s.y); g.lineTo(wPt.x, wPt.y); g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); }
+  }
+
+  function drawIsoBox(g, gx, gy, w, h, zPx, topCol, leftCol, rightCol, strokeCol) {
+    const n = gridToIso(gx, gy), e = gridToIso(gx + w, gy);
+    const s = gridToIso(gx + w, gy + h), wPt = gridToIso(gx, gy + h);
+    g.beginPath(); g.moveTo(wPt.x, wPt.y); g.lineTo(s.x, s.y); g.lineTo(s.x, s.y - zPx); g.lineTo(wPt.x, wPt.y - zPx); g.closePath();
+    g.fillStyle = leftCol; g.fill(); if (strokeCol) { g.strokeStyle = strokeCol; g.lineWidth = 1; g.stroke(); }
+    g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(e.x, e.y); g.lineTo(e.x, e.y - zPx); g.lineTo(s.x, s.y - zPx); g.closePath();
+    g.fillStyle = rightCol; g.fill(); if (strokeCol) { g.strokeStyle = strokeCol; g.stroke(); }
+    g.beginPath(); g.moveTo(n.x, n.y - zPx); g.lineTo(e.x, e.y - zPx); g.lineTo(s.x, s.y - zPx); g.lineTo(wPt.x, wPt.y - zPx); g.closePath();
+    g.fillStyle = topCol; g.fill(); if (strokeCol) { g.strokeStyle = strokeCol; g.stroke(); }
+  }
+
+  function drawIsoEllipse(g, gx, gy, radTiles, fill, stroke) {
+    const p = gridToIso(gx, gy);
+    g.beginPath(); g.ellipse(p.x, p.y, radTiles * (ISO_W * 0.7), radTiles * (ISO_H * 0.7), 0, 0, Math.PI * 2);
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); }
+  }
+
+  function drawImgResampled(g, im, dx, dy, dw, dh, key = null, ctxScale = 1) {
+    const targetPx = dw * ctxScale;
+    const src = getMipSrc(key, im, targetPx);
+    const prevS = g.imageSmoothingEnabled, prevQ = g.imageSmoothingQuality;
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(src, dx, dy, dw, dh);
+    g.imageSmoothingEnabled = prevS;
+    g.imageSmoothingQuality = prevQ;
+  }
+
+  function drawGroundTile(g, key, gx, gy, span, ctxScale = 1, yOff = 0) {
+    const im = IMG[key];
+    const nPt = gridToIso(gx, gy), p = gridToIso(gx + span / 2, gy + span / 2);
+    const w = span * ISO_W + 0.8, h = w * (im.naturalHeight / im.naturalWidth);
+    drawImgResampled(g, im, p.x - w / 2, nPt.y + yOff, w, h, key, ctxScale);
+  }
+
+  const PROP_WEIGHTS = ['rock1','rock1','rock2','rock2','tree1','tree1','tree2','ruin1','ruin2'];
+
+  function buildProps(cols, rows, land, rocks) {
+    setGrid(cols, rows);
+    const props = [];
+    for (let r = 0; r < rows; r += 2) {
+      for (let col = 0; col < cols; col += 2) {
+        const subs = [[col, r], [col + 1, r], [col, r + 1], [col + 1, r + 1]]
+          .filter(([x, y]) => x < cols && y < rows && land[y][x] && rocks[y][x]);
+        if (subs.length < 2) continue;
+        const pk = PROP_WEIGHTS[Math.floor(hash(col * 7 + 11, r * 13 + 3) * PROP_WEIGHTS.length)];
+        const p = gridToIso(col + 1, r + 1), sPt = gridToIso(col + 2, r + 2);
+        props.push({ col, r, pk, subs, ix: p.x, iy: p.y, sy: sPt.y });
+      }
+    }
+    return props;
+  }
+
+  function drawProp(g, pr, zoom = 1.85) {
+    if (hasImg(pr.pk)) {
+      const im = IMG[pr.pk];
+      const w = 2 * ISO_W * 1.12, h = w * (im.naturalHeight / im.naturalWidth);
+      drawImgResampled(g, im, pr.ix - w / 2, pr.sy - h + 3, w, h, pr.pk, zoom);
+    } else if (pr.pk && pr.pk.startsWith('tree')) {
+      drawIsoBox(g, pr.col + 0.65, pr.r + 0.65, 0.7, 0.7, 10, '#78350f', '#451a03', '#5c280a', '#290f02');
+      drawIsoBox(g, pr.col + 0.25, pr.r + 0.25, 1.5, 1.5, 14, '#22c55e', '#15803d', '#166534', '#052e16');
+      g.save(); g.translate(0, -14);
+      drawIsoBox(g, pr.col + 0.45, pr.r + 0.45, 1.1, 1.1, 8, '#4ade80', '#16a34a', '#15803d', '#052e16');
+      g.restore();
+    } else {
+      for (const [rx, ry] of pr.subs) {
+        const h = hash(rx, ry), p = gridToIso(rx + 0.5, ry + 0.5), z = 8 + Math.floor(h * 7);
+        drawIsoBox(g, rx + 0.06, ry + 0.06, 0.88, 0.88, z, pr.pk?.startsWith('ruin') ? '#94a3b8' : '#4c6a6b', '#2d3f4f', '#3b5163', '#1d2936');
+        g.fillStyle = pr.pk?.startsWith('ruin') ? '#cbd5e1' : '#4d8262';
+        g.fillRect(Math.round(p.x - 5), Math.round(p.y - z - 2), 10, 3);
+      }
+    }
+  }
+
+  const laneYs = [52, 122, 192], roadXs = [38, 75, 118, 152, 185, 218, 252, 295, 332];
+  function isRoadTile(cols, rows, land, rocks, water, gx, gy) {
+    if (gx < 0 || gx >= cols || gy < 0 || gy >= rows || !land[gy][gx] || rocks[gy][gx] || water[gy][gx]) return false;
+    for (const ly of laneYs) if (Math.abs(gy - ly) <= 2 && gx >= 36 && gx <= 334) return true;
+    for (const rx of roadXs) if (Math.abs(gx - rx) <= 2 && gy >= 50 && gy <= 194) return true;
+    return false;
+  }
+
+  function isRoadAt(t, gx, gy) {
+    const { cols, rows, land, rocks, water, roads } = t;
+    if (gx < 0 || gx >= cols || gy < 0 || gy >= rows || !land[gy][gx] || rocks[gy][gx] || water[gy][gx]) return false;
+    if (roads) return !!roads[gy]?.[gx];
+    return isRoadTile(cols, rows, land, rocks, water, gx, gy);
+  }
+
+  function drawCubeWalls(g, gx, gy, span, topYOff, wallH, isWaterEdge) {
+    if (wallH <= 0) return null;
+    const e = gridToIso(gx + span, gy), s = gridToIso(gx + span, gy + span), wPt = gridToIso(gx, gy + span);
+    const ty = topYOff;
+    const drawLeft = (colL, colEdge, lipCol) => {
+      g.beginPath();
+      g.moveTo(wPt.x, wPt.y + ty); g.lineTo(s.x, s.y + ty);
+      g.lineTo(s.x, s.y + ty + wallH); g.lineTo(wPt.x, wPt.y + ty + wallH);
+      g.closePath();
+      g.fillStyle = colL; g.fill();
+      g.strokeStyle = colEdge; g.lineWidth = 1; g.stroke();
+      if (lipCol && wallH >= 6) {
+        g.fillStyle = lipCol;
+        g.beginPath();
+        g.moveTo(wPt.x, wPt.y + ty); g.lineTo(s.x, s.y + ty);
+        g.lineTo(s.x, s.y + ty + 3.5); g.lineTo(wPt.x, wPt.y + ty + 3.5);
+        g.closePath(); g.fill();
+      }
+      if (isWaterEdge) {
+        g.fillStyle = 'rgba(186,230,253,0.55)';
+        const midX = (wPt.x + s.x) * 0.5, midY = (wPt.y + s.y) * 0.5 + ty;
+        g.fillRect(Math.round(midX - 4), Math.round(midY + 3), 2, Math.max(4, wallH - 5));
+        g.fillRect(Math.round(midX + 3), Math.round(midY + 5), 2, Math.max(4, wallH - 8));
+      }
+    };
+    const drawRight = (colR, colEdge, lipCol) => {
+      g.beginPath();
+      g.moveTo(s.x, s.y + ty); g.lineTo(e.x, e.y + ty);
+      g.lineTo(e.x, e.y + ty + wallH); g.lineTo(s.x, s.y + ty + wallH);
+      g.closePath();
+      g.fillStyle = colR; g.fill();
+      g.strokeStyle = colEdge; g.lineWidth = 1; g.stroke();
+      if (lipCol && wallH >= 6) {
+        g.fillStyle = lipCol;
+        g.beginPath();
+        g.moveTo(s.x, s.y + ty); g.lineTo(e.x, e.y + ty);
+        g.lineTo(e.x, e.y + ty + 3.5); g.lineTo(s.x, s.y + ty + 3.5);
+        g.closePath(); g.fill();
+      }
+      if (isWaterEdge) {
+        g.fillStyle = 'rgba(186,230,253,0.55)';
+        const midX = (s.x + e.x) * 0.5, midY = (s.y + e.y) * 0.5 + ty;
+        g.fillRect(Math.round(midX - 3), Math.round(midY + 3), 2, Math.max(4, wallH - 5));
+        g.fillRect(Math.round(midX + 3), Math.round(midY + 4), 2, Math.max(4, wallH - 7));
+      }
+    };
+    return { drawLeft, drawRight };
+  }
+
+  function paintBlockSurface(g, t, col, r, span, ctxScale, yOff) {
+    const { cols, rows, land, rocks, water } = t;
+    const hasGrass = hasImg('grass1') || hasImg('grass2') || hasImg('grass3') || hasImg('grass4');
+    const grassPool = ['grass1','grass1','grass2','grass3','grass4'].filter(hasImg);
+    const roadPool = ['road1','road1','road2'].filter(hasImg);
+    const waterPool = ['water1','water1','water2'].filter(hasImg);
+
+    const subs = [];
+    for (let dy = 0; dy < span; dy++) for (let dx = 0; dx < span; dx++) {
+      const sx = col + dx, sy = r + dy;
+      if (sx < cols && sy < rows && land[sy][sx]) subs.push([sx, sy]);
+    }
+    if (!subs.length) return false;
+
+    g.save();
+    if (yOff) g.translate(0, yOff);
+    for (const [sx, sy] of subs) {
+      const sh = hash(sx, sy), p = gridToIso(sx + 0.5, sy + 0.5);
+      if (water[sy][sx]) {
+        if (waterPool.length) drawGroundTile(g, waterPool[Math.floor(sh * waterPool.length)], sx, sy, 1, ctxScale, 0);
+        else drawIsoPoly(g, sx, sy, 1, 1, sh < 0.5 ? '#236470' : '#29727f', 'rgba(103,232,249,0.12)', 1);
+      } else if (isRoadAt(t, sx, sy)) {
+        if (roadPool.length) drawGroundTile(g, roadPool[Math.floor(sh * roadPool.length)], sx, sy, 1, ctxScale, 0);
+        else drawIsoPoly(g, sx, sy, 1, 1, sh < 0.5 ? '#545a4d' : '#5e6354', null);
+      } else if (hasGrass) {
+        drawGroundTile(g, grassPool[Math.floor(sh * grassPool.length)], sx, sy, 1, ctxScale, 0);
+      } else {
+        drawIsoPoly(g, sx, sy, 1, 1, sh < 0.33 ? '#2c5343' : (sh < 0.66 ? '#325d4b' : '#386652'), 'rgba(255,255,255,0.025)', 1);
+        if (sh > 0.88) { g.fillStyle = sh > 0.95 ? '#f9a8d4' : '#fef08a'; g.fillRect(Math.round(p.x), Math.round(p.y), 2, 2); }
+      }
+      drawIsoPoly(g, sx + 0.14, sy + 0.14, 0.72, 0.72, 'rgba(245, 196, 81, 0.05)', 'rgba(245, 196, 81, 0.16)', 0.75);
+      if (rocks[sy][sx]) drawIsoPoly(g, sx, sy, 1, 1, 'rgba(28,44,44,0.45)', null);
+    }
+    g.restore();
+    return true;
+  }
+
+  function drawSideFacesForBlock(g, t, col, r, z, minWallPx = 0) {
+    const { cols, rows, land, water, depths } = t;
+    const yOff = -z * ELEV_PX;
+    const southVoid = r + 2 >= rows || !land[r + 2]?.[col];
+    const eastVoid = col + 2 >= cols || !land[r]?.[col + 2];
+    const southZ = southVoid ? -1 : (curHeights?.[r + 2]?.[col] ?? 0);
+    const eastZ = eastVoid ? -1 : (curHeights?.[r]?.[col + 2] ?? 0);
+    const hangD = (depths?.[r]?.[col] ?? 2) * 10 + Math.floor(hash(col * 3.1, r * 5.7) * 12);
+    const sw = water[r + 1]?.[col] || water[r + 1]?.[col + 1] || water[r]?.[col];
+    const ew = water[r]?.[col + 1] || water[r + 1]?.[col + 1] || water[r]?.[col];
+
+    if (southVoid || z > southZ) {
+      const hPx = southVoid ? Math.max(minWallPx, hangD + z * ELEV_PX) : (z - southZ) * ELEV_PX;
+      const w = drawCubeWalls(g, col, r, 2, yOff, hPx, sw && (southVoid || z - southZ >= 1));
+      if (w) {
+        if (sw && (southVoid || z - southZ >= 1)) w.drawLeft('#5c93a2', '#143c4a', '#67e8f9');
+        else w.drawLeft('#b18783', '#221712', '#467a57');
+      }
+    }
+    if (eastVoid || z > eastZ) {
+      const hPx = eastVoid ? Math.max(minWallPx, hangD + z * ELEV_PX) : (z - eastZ) * ELEV_PX;
+      const w = drawCubeWalls(g, col, r, 2, yOff, hPx, ew && (eastVoid || z - eastZ >= 1));
+      if (w) {
+        if (ew && (eastVoid || z - eastZ >= 1)) w.drawRight('#358ca3', '#194959', '#a5f3fc');
+        else w.drawRight('#634736', '#2b1d16', '#569168');
+      }
+    }
+  }
+
+  function drawElevBlock(g, col, r, zoom = 1.85) {
+    if (!lastTerrain || !curHeights) return;
+    const z = curHeights[r]?.[col] ?? 0;
+    if (z < 3) return;
+    drawSideFacesForBlock(g, lastTerrain, col, r, z, 14);
+    paintBlockSurface(g, lastTerrain, col, r, 2, zoom, -z * ELEV_PX);
+  }
+
+  function getChunk(cx, cy) {
+    const key = `${cx}_${cy}`;
+    if (chunkCache.has(key)) {
+      const hit = chunkCache.get(key);
+      chunkCache.delete(key);
+      chunkCache.set(key, hit);
+      return hit;
+    }
+    if (!lastTerrain) return null;
+    const { cols, rows, land, veins } = lastTerrain;
+    const cStart = cx * CHUNK_TILES, cEnd = Math.min(cols, cStart + CHUNK_TILES);
+    const rStart = cy * CHUNK_TILES, rEnd = Math.min(rows, rStart + CHUNK_TILES);
+
+    let hasAny = false;
+    for (let y = rStart; y < rEnd && !hasAny; y++)
+      for (let x = cStart; x < cEnd; x++) if (land[y][x] || (y >= 4 && land[y - 4]?.[x]) || (x >= 4 && land[y]?.[x - 4])) { hasAny = true; break; }
+    if (!hasAny) {
+      const empty = { empty: true };
+      chunkCache.set(key, empty);
+      return empty;
+    }
+
+    setGrid(cols, rows);
+    const nIso = gridToIso(cStart, rStart), eIso = gridToIso(cStart + CHUNK_TILES, rStart);
+    const sIso = gridToIso(cStart + CHUNK_TILES, rStart + CHUNK_TILES), wIso = gridToIso(cStart, rStart + CHUNK_TILES);
+    const wx0 = wIso.x - CHUNK_PAD, wy0 = nIso.y - CHUNK_PAD;
+    const ww = (eIso.x - wIso.x) + CHUNK_PAD * 2, wh = (sIso.y - nIso.y) + CHUNK_PAD * 2;
+
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(ww * CHUNK_SCALE);
+    c.height = Math.ceil(wh * CHUNK_SCALE);
+    const g = c.getContext('2d');
+    g.save();
+    g.scale(CHUNK_SCALE, CHUNK_SCALE);
+    g.translate(-wx0, -wy0);
+
+    for (let r = rStart; r < rEnd; r += 2) {
+      for (let col = cStart; col < cEnd; col += 2) {
+        if (!land[r]?.[col] && !land[r + 1]?.[col + 1] && !land[r]?.[col + 1] && !land[r + 1]?.[col]) {
+          const nearLand = (land[r]?.[col - 4] || land[r]?.[col + 4] || land[r - 4]?.[col] || land[r + 4]?.[col]);
+          if (nearLand && hash(col * 17.3, r * 11.9) > 0.945) {
+            const dz = 10 + Math.floor(hash(col, r) * 14);
+            drawIsoBox(g, col + 0.35, r + 0.35, 1.3, 1.3, dz, '#55938f', '#b08983', '#634736', '#221712');
+          }
+          continue;
+        }
+        const z = curHeights?.[r]?.[col] ?? 0;
+        if (z >= 3) continue;
+        drawSideFacesForBlock(g, lastTerrain, col, r, z, 20);
+        paintBlockSurface(g, lastTerrain, col, r, 2, CHUNK_SCALE, -z * ELEV_PX);
+      }
+    }
+
+    for (const v of veins) {
+      if (v.gx + v.w >= cStart && v.gx < cEnd && v.gy + v.h >= rStart && v.gy < rEnd) {
+        const vz = curHeights?.[v.gy]?.[v.gx] ?? 0;
+        g.save(); if (vz) g.translate(0, -vz * ELEV_PX);
+        drawIsoPoly(g, v.gx, v.gy, v.w, v.h, 'rgba(245,196,81,0.69)', '#f5c451', 1.2);
+        drawIsoBox(g, v.gx + 0.6, v.gy + 0.6, 1.1, 1.1, 8, '#fde047', '#b45309', '#f5c451', '#451a03');
+        drawIsoBox(g, v.gx + 1.5, v.gy + 1.3, 0.9, 0.9, 6, '#f5c451', '#92400e', '#d97706', '#451a03');
+        g.restore();
+      }
+    }
+
+    g.restore();
+    const entry = { cvs: c, wx0, wy0, ww, wh };
+    chunkCache.set(key, entry);
+    if (chunkCache.size > MAX_CHUNKS) {
+      const oldest = chunkCache.keys().next().value;
+      chunkCache.delete(oldest);
+    }
+    return entry;
+  }
+
+  function drawTerrain(g, camX, camY, vw, vh) {
+    if (!lastTerrain) return;
+    const { cols, rows } = lastTerrain;
+    const cxMax = Math.ceil(cols / CHUNK_TILES), cyMax = Math.ceil(rows / CHUNK_TILES);
+    const prevS = g.imageSmoothingEnabled, prevQ = g.imageSmoothingQuality;
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+
+    for (let cy = 0; cy < cyMax; cy++) {
+      for (let cx = 0; cx < cxMax; cx++) {
+        const cStart = cx * CHUNK_TILES, rStart = cy * CHUNK_TILES;
+        const nIso = gridToIso(cStart, rStart), eIso = gridToIso(cStart + CHUNK_TILES, rStart);
+        const sIso = gridToIso(cStart + CHUNK_TILES, rStart + CHUNK_TILES), wIso = gridToIso(cStart, rStart + CHUNK_TILES);
+        const wx0 = wIso.x - CHUNK_PAD, wy0 = nIso.y - CHUNK_PAD;
+        const ww = (eIso.x - wIso.x) + CHUNK_PAD * 2, wh = (sIso.y - nIso.y) + CHUNK_PAD * 2;
+        if (wx0 + ww < camX || wx0 > camX + vw || wy0 + wh < camY || wy0 > camY + vh) continue;
+
+        const ch = getChunk(cx, cy);
+        if (ch && !ch.empty) g.drawImage(ch.cvs, ch.wx0, ch.wy0, ch.ww, ch.wh);
+      }
+    }
+
+    g.imageSmoothingEnabled = prevS;
+    g.imageSmoothingQuality = prevQ;
+  }
+
+  function paintMinimap(t) {
+    const { c, cols, rows, land, rocks, water, veins, scale, heights } = t;
+    setGrid(cols, rows);
+    const g = c.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, c.width, c.height);
+    g.save();
+    g.scale(scale, scale);
+
+    for (let r = 0; r < rows; r += 2) {
+      for (let col = 0; col < cols; col += 2) {
+        if (!land[r]?.[col] && !land[r + 1]?.[col + 1]) continue;
+        const z = heights?.[r]?.[col] ?? 2;
+        let colFill = z >= 4 ? '#3d735b' : (z === 3 ? '#356550' : '#2f5947');
+        if (rocks[r]?.[col]) colFill = '#3b5163';
+        else if (water[r]?.[col]) colFill = '#266c78';
+        else if (isRoadAt(t, col, r)) colFill = '#5c5f4e';
+        drawIsoPoly(g, col, r, 2, 2, colFill, null);
+      }
+    }
+    for (const v of veins) drawIsoPoly(g, v.gx, v.gy, v.w, v.h, '#f5c451', null);
+    g.restore();
+  }
+
+  function buildTerrain(cols, rows, land, rocks, water, veins, roads = null, heights = null, depths = null) {
+    setGrid(cols, rows);
+    if (heights) curHeights = heights;
+    if (depths) curDepths = depths;
+    chunkCache.clear();
+    const ws = getWorldSize(cols, rows), scale = 0.25;
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(ws.w * scale);
+    c.height = Math.ceil(ws.h * scale);
+    lastTerrain = { c, cols, rows, land, rocks, water, veins, roads, heights: curHeights, depths: curDepths, scale };
+    paintMinimap(lastTerrain);
+    return c;
+  }
+
+  function invalidateArea(gx0, gy0, gx1, gy1) {
+    const cx0 = Math.max(0, Math.floor((gx0 - 4) / CHUNK_TILES));
+    const cy0 = Math.max(0, Math.floor((gy0 - 4) / CHUNK_TILES));
+    const cx1 = Math.floor((gx1 + 6) / CHUNK_TILES);
+    const cy1 = Math.floor((gy1 + 6) / CHUNK_TILES);
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) chunkCache.delete(`${cx}_${cy}`);
+    if (lastTerrain) paintMinimap(lastTerrain);
+  }
+
+  function drawMapTower(g, mt, zoom = 1.85) {
+    const me = LOCAL_OWNER === 1 ? mt.p1 : mt.p2;
+    const op = LOCAL_OWNER === 1 ? mt.p2 : mt.p1;
+    const rad = mt.rad || 4, both = me && op;
+    const fill = both ? 'rgba(196,181,253,0.14)' : (me ? 'rgba(56,189,248,0.14)' : (op ? 'rgba(251,113,133,0.14)' : 'rgba(245,196,81,0.08)'));
+    const stroke = both ? '#c4b5fd' : (me ? '#38bdf8' : (op ? '#fb7185' : 'rgba(245,196,81,0.45)'));
+    drawIsoPoly(g, mt.gx - rad, mt.gy - rad, mt.w + rad * 2, mt.h + rad * 2, fill, stroke, 1.5);
+
+    const p = gridToIso(mt.gx + mt.w / 2, mt.gy + mt.h / 2);
+    if (hasImg('maptower')) {
+      const im = IMG.maptower, sPt = gridToIso(mt.gx + mt.w, mt.gy + mt.h);
+      const w = (mt.w + mt.h) * (ISO_W / 2) * 1.04, h = w * (im.naturalHeight / im.naturalWidth);
+      drawImgResampled(g, im, p.x - w / 2, sPt.y - h + 2, w, h, 'maptower', zoom);
+      return;
+    }
+    drawIsoBox(g, mt.gx + 0.7, mt.gy + 0.7, mt.w - 1.4, mt.h - 1.4, 48, '#647d99', '#314257', '#445973', '#1d2836');
+    g.strokeStyle = stroke; g.lineWidth = 2; g.beginPath(); g.arc(p.x, p.y - 46, 18, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = me ? '#38bdf8' : '#334155'; g.fillRect(Math.round(p.x - 8), Math.round(p.y - 50), 6, 6);
+    g.fillStyle = op ? '#fb7185' : '#334155'; g.fillRect(Math.round(p.x + 2), Math.round(p.y - 50), 6, 6);
+    g.fillStyle = '#497d60'; g.fillRect(Math.round(p.x - 12), Math.round(p.y - 10), 9, 6);
+  }
+
+  function drawChest(g, ch, t, tile = 20, zoom = 1.85) {
+    const p = gridToIso(ch.x / tile, ch.y / tile), bob = Math.sin(t * 4 + ch.id) * 2;
+    drawIsoEllipse(g, ch.x / tile, ch.y / tile, 1.1, 'rgba(245,196,81,0.18)', 'rgba(245,196,81,0.65)');
+    if (hasImg('chest')) {
+      const im = IMG.chest, scale = 28 / im.naturalHeight;
+      const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
+      drawImgResampled(g, im, p.x - w / 2, p.y - h + 4 + bob, w, h, 'chest', zoom);
+      return;
+    }
+    g.fillStyle = '#78350f'; g.fillRect(Math.round(p.x - 9), Math.round(p.y - 12 + bob), 18, 12);
+    g.fillStyle = '#f5c451'; g.fillRect(Math.round(p.x - 10), Math.round(p.y - 13 + bob), 20, 4);
+    g.fillStyle = '#fef08a'; g.fillRect(Math.round(p.x - 2), Math.round(p.y - 9 + bob), 4, 5);
+  }
+
+  function drawBuilding(g, b, cardDef = null, zoom = 1.85) {
+    const tc = teamCols(b.owner);
+    drawIsoPoly(g, b.gx, b.gy, b.w, b.h, b.owner === LOCAL_OWNER ? 'rgba(56,189,248,0.14)' : 'rgba(251,113,133,0.14)', tc.main, 1.4);
+    const p = gridToIso(b.gx + b.w / 2, b.gy + b.h / 2);
+    const spriteKey = (cardDef && cardDef.sprite) ? cardDef.sprite : b.cardId;
+
+    if (hasImg(spriteKey)) {
+      const im = IMG[spriteKey], sPt = gridToIso(b.gx + b.w, b.gy + b.h);
+      const imgW = (b.w + b.h) * (ISO_W / 2) * 1.04, imgH = imgW * (im.naturalHeight / im.naturalWidth);
+      drawImgResampled(g, im, p.x - imgW / 2, sPt.y - imgH + 2, imgW, imgH, spriteKey, zoom);
+      return;
+    }
+
+    if (b.cardId === 'farm' || b.cardId === 'estate') {
+      drawIsoPoly(g, b.gx + 0.15, b.gy + 0.15, b.w - 0.3, b.h - 0.3, '#3d7055', null);
+      drawIsoPoly(g, b.gx + 0.35, b.gy + 0.35, b.w - 0.7, b.h - 0.7, b.cardId === 'estate' ? '#f472b6' : '#eab308', '#254735', 1);
+      drawIsoBox(g, b.gx + 0.4, b.gy + 0.4, 1.4, 1.4, 16, tc.main, '#36485e', '#4b627d', '#1c2633');
+    } else if (b.cardId === 'mine' || b.cardId === 'midas') {
+      drawIsoBox(g, b.gx + 0.3, b.gy + 0.3, b.w - 0.6, b.h - 0.6, 15, b.cardId === 'midas' ? '#fde047' : '#785038', '#473022', '#5c3d2c', '#261810');
+      g.fillStyle = '#f5c451'; g.fillRect(Math.round(p.x - 5), Math.round(p.y - 9), 10, 6);
+    } else if (b.cardId === 'quarry') {
+      drawIsoPoly(g, b.gx + 0.15, b.gy + 0.15, b.w - 0.3, b.h - 0.3, '#334155', '#1e293b', 1);
+      drawIsoBox(g, b.gx + 0.35, b.gy + 0.35, 1.2, 1.2, 16, '#94a3b8', '#475569', '#64748b', '#1e293b');
+      drawIsoBox(g, b.gx + 1.5, b.gy + 1.2, 1.1, 1.1, 10, '#cbd5e1', '#64748b', '#94a3b8', '#1e293b');
+      g.fillStyle = '#78350f'; g.fillRect(Math.round(p.x - 2), Math.round(p.y - 26), 4, 16);
+      g.fillStyle = tc.main; g.fillRect(Math.round(p.x - 4), Math.round(p.y - 27), 10, 3);
+    } else if (b.cardId === 'airship_yard') {
+      drawIsoBox(g, b.gx + 0.3, b.gy + 0.3, b.w - 0.6, b.h - 0.6, 16, '#7c5836', '#473022', '#5e4028', '#261810');
+      drawIsoBox(g, b.gx + 0.5, b.gy + 0.5, 1.2, 1.2, 34, tc.main, '#334155', '#475569', '#1e293b');
+      g.fillStyle = '#e2e8f0'; g.beginPath(); g.ellipse(p.x + 6, p.y - 34, 16, 8, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = tc.main; g.fillRect(Math.round(p.x - 6), Math.round(p.y - 36), 24, 4);
+      g.fillStyle = '#78350f'; g.fillRect(Math.round(p.x - 1), Math.round(p.y - 26), 14, 5);
+    } else if (b.cardId === 'wall') {
+      drawIsoBox(g, b.gx + 0.1, b.gy + 0.1, b.w - 0.2, b.h - 0.2, 20, '#738ca6', '#3a4b5e', '#526880', '#1e2833');
+      g.fillStyle = tc.main; g.fillRect(Math.round(p.x - 3), Math.round(p.y - 12), 6, 6);
+    } else if (b.cardId === 'shrine' || b.cardId === 'sanctum') {
+      drawIsoBox(g, b.gx + 0.3, b.gy + 0.3, b.w - 0.6, b.h - 0.6, b.w > 3 ? 22 : 14, '#647d99', '#3b4e66', '#4f6885', '#1d2836');
+      g.fillStyle = b.cardId === 'sanctum' ? '#f472b6' : '#4ade80';
+      g.fillRect(Math.round(p.x - 6), Math.round(p.y - (b.w > 3 ? 30 : 22)), 12, 10);
+    } else if (b.cardId === 'wizardhome') {
+      drawIsoBox(g, b.gx + 0.35, b.gy + 0.35, b.w - 0.7, b.h - 0.7, 34, '#6d28d9', '#3b0764', '#4c1d95', '#1e1b4b');
+      g.fillStyle = '#67e8f9'; g.fillRect(Math.round(p.x - 4), Math.round(p.y - 40), 8, 8);
+    } else if (b.cardId === 'hauntedtree') {
+      drawIsoBox(g, b.gx + 0.5, b.gy + 0.5, b.w - 1, b.h - 1, 22, '#3b2f4a', '#241b2f', '#2e233b', '#140f1a');
+      g.fillStyle = '#a7f3d0'; g.fillRect(Math.round(p.x - 5), Math.round(p.y - 24), 4, 4); g.fillRect(Math.round(p.x + 2), Math.round(p.y - 24), 4, 4);
+    } else {
+      const tall = ['watchtower','spire','monolith','clockwork'].includes(b.cardId) || (cardDef && cardDef.range) ? 38 : (b.w >= 4 ? 26 : 20);
+      drawIsoBox(g, b.gx + 0.25, b.gy + 0.25, b.w - 0.5, b.h - 0.5, tall, b.cardId === 'monolith' ? '#7c3aed' : '#5b7594', '#2d3e52', '#435a75', '#1a2430');
+      drawIsoPoly(g, b.gx + b.w * 0.35, b.gy + b.h * 0.35, b.w * 0.3, b.h * 0.3, tc.main, tc.glow, 1);
+      g.fillStyle = tc.glow; g.fillRect(Math.round(p.x - 4), Math.round(p.y - tall - 4), 8, 8);
+    }
+  }
+
+  function drawUnitOverlays(g, u, def, ix, iy, bob) {
+    const t = performance.now() * 0.012 + (u.id || 0);
+    if (u.slowTimer > 0) {
+      const isAir = u.unitId === 'airship';
+      const w = Math.max(12, def.r * 1.45), h = w * 0.5, z = Math.max(18, (def.sz || 22) * (isAir ? 0.92 : 0.76));
+      const lift = isAir ? 7 : 0, by = iy + 3 - lift;
+      g.save();
+      g.fillStyle = 'rgba(56, 189, 248, 0.34)';
+      g.beginPath(); g.moveTo(ix - w, by - h); g.lineTo(ix, by); g.lineTo(ix, by - z); g.lineTo(ix - w, by - h - z); g.closePath(); g.fill();
+      g.fillStyle = 'rgba(14, 165, 233, 0.42)';
+      g.beginPath(); g.moveTo(ix, by); g.lineTo(ix + w, by - h); g.lineTo(ix + w, by - h - z); g.lineTo(ix, by - z); g.closePath(); g.fill();
+      g.fillStyle = 'rgba(186, 230, 253, 0.46)';
+      g.beginPath(); g.moveTo(ix, by - h * 2 - z); g.lineTo(ix + w, by - h - z); g.lineTo(ix, by - z); g.lineTo(ix - w, by - h - z); g.closePath(); g.fill();
+      g.strokeStyle = 'rgba(224, 242, 254, 0.85)'; g.lineWidth = 1.1;
+      g.beginPath();
+      g.moveTo(ix, by - h * 2 - z); g.lineTo(ix + w, by - h - z); g.lineTo(ix, by - z); g.lineTo(ix - w, by - h - z); g.closePath();
+      g.moveTo(ix - w, by - h - z); g.lineTo(ix - w, by - h); g.lineTo(ix, by); g.lineTo(ix + w, by - h); g.lineTo(ix + w, by - h - z);
+      g.moveTo(ix, by - z); g.lineTo(ix, by);
+      g.stroke();
+      g.restore();
+    }
+    if (u.burnTimer > 0) {
+      const h = Math.max(12, (def.sz || 22) * 0.65);
+      for (let i = 0; i < 4; i++) {
+        const ox = Math.sin(t * 1.3 + i * 1.9) * (def.r * 0.55);
+        const oy = -((t * 1.8 + i * 5) % h);
+        g.fillStyle = i % 2 === 0 ? '#fb923c' : '#fde047';
+        g.fillRect(Math.round(ix + ox - 1), Math.round(iy + bob + oy - 2), 2.5, 3);
+      }
+    }
+    if (u.charmTimer > 0) {
+      const topY = iy + bob - Math.max(18, (def.sz || 22) * 0.85);
+      const ox = Math.cos(t * 0.9) * 5;
+      g.fillStyle = '#c084fc'; g.fillRect(Math.round(ix + ox - 1.5), Math.round(topY), 3, 3);
+      g.fillStyle = '#f5d0fe'; g.fillRect(Math.round(ix - ox - 1), Math.round(topY - 3), 2, 2);
+    }
+  }
+
+  function drawUnit(g, u, def, ix, iy, shadowY = iy) {
+    const tc = teamCols(u.owner), bob = u.slowTimer > 0 ? 0 : Math.sin(u.walkPhase) * 1.1;
+    const isAir = u.unitId === 'airship';
+    const spriteKey = def.sprite || u.unitId;
+    const prevS = g.imageSmoothingEnabled;
+    g.imageSmoothingEnabled = false;
+
+    if (u.inWater && shadowY === iy) {
+      g.strokeStyle = 'rgba(165,243,252,0.75)'; g.lineWidth = 1.4;
+      g.beginPath(); g.ellipse(ix, shadowY + 2, def.r * 0.75, def.r * 0.38, 0, 0, Math.PI * 2); g.stroke();
+    } else {
+      g.fillStyle = isAir ? 'rgba(8,14,16,0.32)' : 'rgba(8,14,16,0.45)';
+      g.beginPath(); g.ellipse(ix, shadowY + 2, def.r * (isAir ? 0.85 : 0.65), def.r * (isAir ? 0.42 : 0.32), 0, 0, Math.PI * 2); g.fill();
+    }
+
+    if (hasImg(spriteKey)) {
+      const im = IMG[spriteKey];
+      const mult = isAir ? 0.90 : ((def.sz >= 35) ? 0.68 : 0.58);
+      const scale = (def.sz * mult) / im.naturalHeight;
+      const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
+      const lift = isAir ? 7 : 0;
+      const dx = Math.round(-w / 2), dy = Math.round(-h + 3 - lift), dw = Math.round(w), dh = Math.round(h);
+      const mask = (u.owner === 1 || u.owner === 2) ? getGlowMask(spriteKey, u.owner) : null;
+
+      g.save();
+      g.translate(Math.round(ix), Math.round(iy + bob));
+      g.scale(u.facing, 1);
+      if (mask) {
+        g.globalAlpha = 0.28;
+        for (const [ox, oy] of [[-1.1,-1.1],[1.1,-1.1],[-1.1,1.1],[1.1,1.1]]) g.drawImage(mask, dx + ox, dy + oy, dw, dh);
+        g.globalAlpha = 0.75;
+        for (const [ox, oy] of [[-0.6,0],[0.6,0],[0,-0.6],[0,0.6]]) g.drawImage(mask, dx + ox, dy + oy, dw, dh);
+        g.globalAlpha = 1;
+      }
+      g.drawImage(im, dx, dy, dw, dh);
+      g.restore();
+      drawUnitOverlays(g, u, def, ix, iy, bob);
+      g.imageSmoothingEnabled = prevS;
+      return;
+    }
+
+    g.save();
+    g.translate(Math.round(ix), Math.round(iy - def.sz * 0.22 + bob));
+    g.scale(u.facing * 0.62, 0.62);
+    if (u.owner === 1 || u.owner === 2) { g.shadowColor = u.owner === LOCAL_OWNER ? '#38bdf8' : '#ff4d6d'; g.shadowBlur = 4; }
+
+    if (u.unitId === 'militia') {
+      g.fillStyle = '#1e293b'; g.fillRect(-4, -3, 8, 10); g.fillStyle = tc.main; g.fillRect(-5, -1, 4, 6);
+      g.fillStyle = '#94a3b8'; g.fillRect(-4, -9, 8, 5); g.fillStyle = tc.glow; g.fillRect(1, -6, 3, 2);
+      g.fillStyle = '#92400e'; g.beginPath(); g.arc(4, 1, 4, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#cbd5e1'; g.lineWidth = 2; g.beginPath(); g.moveTo(-2, 4); g.lineTo(10, -10); g.stroke();
+    } else if (u.unitId === 'crossbow' || u.unitId === 'ranger') {
+      g.fillStyle = u.unitId === 'ranger' ? '#0f172a' : '#141a24'; g.fillRect(-4, -3, 7, 10);
+      g.fillStyle = u.unitId === 'ranger' ? '#67e8f9' : tc.dark; g.fillRect(-8, -2, 5, 7);
+      g.fillStyle = tc.main; g.beginPath(); g.moveTo(-5, -4); g.lineTo(4, -4); g.lineTo(-2, -12); g.closePath(); g.fill();
+      g.fillStyle = '#fde047'; g.fillRect(1, -6, 3, 2);
+      g.strokeStyle = u.unitId === 'ranger' ? '#67e8f9' : '#b45309'; g.lineWidth = 2;
+      g.beginPath(); g.arc(4, -1, 6, -Math.PI * 0.45, Math.PI * 0.45); g.stroke();
+      g.fillStyle = '#67e8f9'; g.fillRect(2, -2, 9, 2);
+    } else if (u.unitId === 'knight' || u.unitId === 'paladin') {
+      g.fillStyle = u.unitId === 'paladin' ? '#f5c451' : '#475569'; g.fillRect(-7, -5, 14, 13);
+      g.fillStyle = u.unitId === 'paladin' ? '#fef08a' : '#94a3b8'; g.fillRect(-6, -12, 11, 7);
+      g.fillStyle = tc.main; g.fillRect(-4, -16, 6, 4);
+      g.fillStyle = '#e2e8f0'; g.fillRect(2, -3, 7, 9); g.fillStyle = tc.main; g.fillRect(4, -2, 3, 7);
+      g.fillStyle = '#f8fafc'; g.fillRect(-8, -14, 3, 11);
+    } else if (u.unitId === 'assassin') {
+      g.fillStyle = '#0f172a'; g.fillRect(-6, -3, 12, 9); g.fillStyle = tc.main; g.fillRect(-9, -4, 5, 4);
+      g.fillStyle = '#1e293b'; g.fillRect(-3, -9, 7, 6);
+      g.fillStyle = '#67e8f9'; g.fillRect(1, -7, 2, 1); g.fillRect(3, -6, 2, 1); g.fillRect(1, -5, 2, 1);
+      g.fillStyle = '#c084fc'; g.fillRect(5, -3, 7, 2); g.fillRect(-10, 1, 6, 2);
+    } else if (u.unitId === 'catapult') {
+      g.fillStyle = '#5c4033'; g.fillRect(-10, 0, 20, 7);
+      g.fillStyle = '#334155'; g.fillRect(-8, 6, 5, 5); g.fillRect(3, 6, 5, 5);
+      g.strokeStyle = '#92400e'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(-4, 2); g.lineTo(5, -9); g.stroke();
+      g.fillStyle = tc.glow; g.fillRect(3, -12, 6, 6);
+    } else if (u.unitId === 'colossus' || u.unitId === 'eclipse') {
+      const dark = u.unitId === 'eclipse';
+      g.fillStyle = dark ? '#1e1b2e' : '#334155'; g.fillRect(-12, -12, 24, 24);
+      g.fillStyle = dark ? '#f5c451' : '#475569'; g.fillRect(-15, -10, 6, 9); g.fillRect(9, -10, 6, 9);
+      g.fillStyle = dark ? '#312e81' : '#64748b'; g.fillRect(-6, -18, 12, 8);
+      g.fillStyle = dark ? '#c084fc' : tc.glow; g.fillRect(-3, -4, 6, 6);
+      g.fillStyle = '#94a3b8'; g.fillRect(12, -14, 4, 22); g.fillStyle = dark ? '#f5c451' : tc.main; g.fillRect(8, -18, 11, 7);
+    } else if (u.unitId === 'wyvern' || u.unitId === 'shadowdragon') {
+      const sd = u.unitId === 'shadowdragon', flap = Math.sin(u.walkPhase * 1.4) * 5;
+      g.fillStyle = sd ? '#2e1065' : tc.dark;
+      g.beginPath(); g.moveTo(-4,-2); g.lineTo(-16,-10+flap); g.lineTo(-10,4); g.closePath(); g.fill();
+      g.beginPath(); g.moveTo(4,-2); g.lineTo(15,-10+flap); g.lineTo(10,4); g.closePath(); g.fill();
+      g.fillStyle = sd ? '#581c87' : tc.main; g.fillRect(-5, -8, 10, 14);
+      g.fillStyle = '#1e293b'; g.fillRect(-4, -14, 9, 7); g.fillStyle = sd ? '#c084fc' : '#fb923c'; g.fillRect(4, -11, 4, 3);
+    } else if (u.unitId === 'wizard') {
+      g.fillStyle = '#4c1d95'; g.fillRect(-5, -4, 10, 11);
+      g.fillStyle = '#7c3aed'; g.beginPath(); g.moveTo(-7,-9); g.lineTo(7,-9); g.lineTo(0,-19); g.closePath(); g.fill();
+      g.fillStyle = '#f0abfc'; g.fillRect(6, -12, 3, 14);
+    } else if (u.unitId === 'ghost') {
+      g.fillStyle = 'rgba(167,243,208,0.85)'; g.fillRect(-5, -10, 10, 13);
+      g.fillStyle = '#064e3b'; g.fillRect(-2, -7, 2, 2); g.fillRect(2, -7, 2, 2);
+    } else if (u.unitId === 'airship') {
+      const hover = u.slowTimer > 0 ? 0 : Math.sin(u.walkPhase * 0.9) * 2.5;
+      g.scale(1.85, 1.85); g.translate(0, -14 + hover);
+      g.fillStyle = tc.dark; g.fillRect(-16, -10, 5, 8);
+      g.fillStyle = '#cbd5e1'; g.beginPath(); g.ellipse(0, -7, 15, 9, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = tc.main; g.fillRect(-11, -9, 22, 4);
+      g.fillStyle = '#78350f'; g.fillRect(-7, 2, 14, 6);
+      g.fillStyle = '#f5c451'; g.fillRect(5, 3, 5, 3);
+      g.fillStyle = '#94a3b8'; g.fillRect(-11, 2, 3, 6);
+    } else if (u.unitId === 'blacksmith') {
+      g.fillStyle = '#334155'; g.fillRect(-5, -3, 10, 10); g.fillStyle = '#92400e'; g.fillRect(-4, -1, 8, 8);
+      g.fillStyle = '#f1c27d'; g.fillRect(-3, -9, 6, 6); g.fillStyle = tc.main; g.fillRect(-4, -10, 8, 3);
+      g.fillStyle = '#cbd5e1'; g.fillRect(5, -10, 3, 10); g.fillStyle = '#fb923c'; g.fillRect(4, -13, 6, 4);
+    } else if (u.unitId === 'farmer') {
+      g.fillStyle = '#3f6212'; g.fillRect(-4, -2, 8, 9); g.fillStyle = '#f1c27d'; g.fillRect(-3, -7, 6, 5);
+      g.fillStyle = '#eab308'; g.fillRect(-7, -9, 14, 3); g.fillRect(-4, -12, 8, 3);
+      g.strokeStyle = '#92400e'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(4, 4); g.lineTo(8, -9); g.stroke();
+      g.fillStyle = '#cbd5e1'; g.fillRect(7, -11, 3, 3);
+    } else if (u.unitId === 'miner') {
+      g.fillStyle = '#475569'; g.fillRect(-4, -2, 8, 9); g.fillStyle = '#f1c27d'; g.fillRect(-3, -7, 6, 5);
+      g.fillStyle = '#94a3b8'; g.fillRect(-5, -10, 10, 4); g.fillStyle = '#fde047'; g.fillRect(2, -9, 3, 2);
+      g.strokeStyle = '#92400e'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(4, 4); g.lineTo(8, -9); g.stroke();
+      g.fillStyle = '#cbd5e1'; g.fillRect(5, -11, 6, 2);
+    } else if (u.unitId === 'deer') {
+      g.fillStyle = '#b45309'; g.fillRect(-7, -3, 13, 7); g.fillStyle = '#92400e'; g.fillRect(4, -9, 5, 7);
+      g.fillStyle = '#78350f'; g.fillRect(-6, 4, 2, 5); g.fillRect(3, 4, 2, 5);
+      g.fillStyle = '#fde68a'; g.fillRect(4, -13, 2, 4); g.fillRect(7, -12, 2, 3);
+    } else if (u.unitId === 'bear') {
+      g.fillStyle = '#451a03'; g.fillRect(-10, -7, 20, 14); g.fillStyle = '#78350f'; g.fillRect(6, -9, 8, 8);
+      g.fillStyle = '#f8fafc'; g.fillRect(10, -6, 2, 2); g.fillStyle = '#290f02'; g.fillRect(-8, 6, 5, 4); g.fillRect(3, 6, 5, 4);
+    } else if (u.unitId === 'dryad') {
+      g.fillStyle = '#15803d'; g.fillRect(-4, -4, 8, 12); g.fillStyle = '#4ade80'; g.fillRect(-3, -10, 6, 6);
+      g.fillStyle = '#f472b6'; g.fillRect(-5, -13, 10, 4); g.fillStyle = '#78350f'; g.fillRect(5, -12, 2, 16); g.fillStyle = '#67e8f9'; g.fillRect(4, -14, 4, 4);
+    } else {
+      const s = Math.max(1, (def.sz || 22) / 22); g.scale(s, s);
+      g.fillStyle = '#1e293b'; g.fillRect(-5, -4, 10, 11); g.fillStyle = tc.main; g.fillRect(-4, -3, 8, 7);
+      g.fillStyle = '#cbd5e1'; g.fillRect(-4, -10, 8, 6); g.fillStyle = tc.glow; g.fillRect(1, -8, 3, 2);
+      if (def.flying) { g.fillStyle = tc.dark; g.fillRect(-10, -8, 6, 4); g.fillRect(4, -8, 6, 4); }
+    }
+    g.restore();
+    drawUnitOverlays(g, u, def, ix, iy, bob);
+    g.imageSmoothingEnabled = prevS;
+  }
+
+  function paintCardArt(cEl, c) {
+    const g = cEl.getContext('2d'), W = cEl.width, H = cEl.height;
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    const sky = { econ:'#1c3329', barracks:'#162c3d', support:'#173330', unit:'#142b3b', titan:'#29183d', spell:'#3b1822' }[c.bType] || '#1a2836';
+    g.fillStyle = sky; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#2d5242'; g.fillRect(0, H - 16, W, 16);
+    g.fillStyle = c.rare ? '#f5c451' : '#f9a8d4';
+    g.fillRect(14, 10, 2, 2); g.fillRect(W - 20, 15, 2, 2);
+
+    const key = c.sprite || (c.kind === 'building' ? c.id : (c.kind === 'unit' ? c.unit : c.id));
+    if (hasImg(key)) {
+      const im = IMG[key], s = Math.min((W - 14) / im.naturalWidth, (H - 8) / im.naturalHeight);
+      const w = im.naturalWidth * s, h = im.naturalHeight * s;
+      if (c.kind === 'unit') {
+        g.imageSmoothingEnabled = false;
+        g.drawImage(im, Math.round((W - w) / 2), Math.round(H - h - 4), Math.round(w), Math.round(h));
+      } else {
+        drawImgResampled(g, im, (W - w) / 2, H - h - 4, w, h, key, 1);
+      }
+      return;
+    }
+
+    if (c.kind === 'building') {
+      const tc = teamCols(LOCAL_OWNER), h = ['watchtower','spire','monolith','clockwork'].includes(c.id) || c.range ? 30 : 22;
+      if (c.id === 'airship_yard') {
+        g.fillStyle = '#5e4028'; g.fillRect(W/2 - 20, H - 30, 40, 16);
+        g.fillStyle = '#cbd5e1'; g.beginPath(); g.ellipse(W/2 + 2, 26, 18, 9, 0, 0, Math.PI*2); g.fill();
+        g.fillStyle = tc.main; g.fillRect(W/2 - 12, 24, 28, 4);
+      } else if (c.id === 'quarry') {
+        g.fillStyle = '#475569'; g.fillRect(W/2 - 18, H - 32, 36, 18);
+        g.fillStyle = '#94a3b8'; g.fillRect(W/2 - 14, H - 38, 16, 12);
+        g.fillStyle = '#cbd5e1'; g.fillRect(W/2 + 2, H - 28, 12, 10);
+      } else {
+        g.fillStyle = c.id === 'monolith' || c.id === 'wizardhome' ? '#5b21b6' : '#36485e'; g.fillRect(W/2 - 18, H - 14 - h, 36, h);
+        g.fillStyle = '#5b7594'; g.fillRect(W/2 - 15, H - 16 - h, 30, 7);
+        g.fillStyle = c.rare ? '#f5c451' : tc.glow; g.fillRect(W/2 - 5, H - 10 - h, 10, 8);
+      }
+    } else if (c.kind === 'unit') {
+      const cnt = Math.min(3, c.count || 1);
+      for (let i = 0; i < cnt; i++) {
+        drawUnit(g, { owner:LOCAL_OWNER, unitId:c.unit, facing:1, walkPhase:0 }, { r:9, sz: c.unit === 'airship' ? 42 : (c.titan ? 48 : 34), ap:true, sprite: c.sprite }, W/2 + (i - (cnt-1)/2)*28, c.unit === 'airship' ? H - 14 : H - 18);
+      }
+    } else {
+      g.fillStyle = c.raiseVal ? '#a3e635' : (c.craterVal ? '#d97706' : (c.spellEffect === 'convert' ? '#c084fc' : (c.id === 'pot_of_greed' || c.spellEffect === 'draw' ? '#22c55e' : (c.id === 'frost_nova' || c.freeze ? '#67e8f9' : (c.id === 'chronomancer' || c.spellEffect === 'chrono' ? '#c4b5fd' : (c.id === 'barrage' || c.spellEffect === 'damage' ? '#fb7185' : (c.id === 'banner' || c.spellEffect === 'buff' ? '#f5c451' : '#4ade80')))))));
+      g.fillRect(W / 2 - 12, 18, 24, 24);
+    }
+  }
+
+  return {
+    ISO_W, ISO_H, ELEV_PX, hasFreezeCube: true,
+    setGrid, getWorldSize, setLocalOwner, setHeights, registerSprites,
+    gridToIso, isoToGrid, buildProps, drawProp, buildTerrain, drawTerrain, drawElevBlock,
+    drawIsoPoly, drawIsoEllipse, drawMapTower, drawChest, drawBuilding, drawUnit, paintCardArt, invalidateArea
+  };
+})();

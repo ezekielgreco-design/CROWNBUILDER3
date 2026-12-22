@@ -1,0 +1,221 @@
+// data.js — Constants, CSV Parsing & Game Data Registry
+export const TILE = 20;
+export const SOFT_HAND = 7;
+export const MAX_HAND = 15;
+export const DRAW_INT = 4.0;
+export const MAX_HEIGHT = 8;
+
+export const CLS_TAG = {
+  swarm: 'Swarm (1.35× vs Ranged/Siege)',
+  ranged: 'Ranged AP (1.35× vs Armored)',
+  armored: 'Armored (1.35× vs Swarm)',
+  siege: 'Siege (1.65× vs Buildings)'
+};
+
+export const TOWER_DEFS = {
+  dmg:      { name:'War Obelisk',     desc:'+15% Damage for all troops.' },
+  gold:     { name:'Gilded Monolith', desc:'+20% Gold Production.' },
+  siege:    { name:'Siege Pillar',    desc:'+25% Damage vs Enemy Structures.' },
+  speed:    { name:'Chrono Spire',    desc:'+20% Spawn Speed & +15% Move Speed.' },
+  armor:    { name:'Iron Bastion',    desc:'+2 Armor & +15% Max HP for new troops.' },
+  atkspd:   { name:'Astral Beacon',   desc:'+15% Attack Speed & +15% Ranged/Tower Range.' },
+  regen:    { name:'Vitality Shrine', desc:'Regenerates +3 HP/s on all your units & buildings.' },
+  draw:     { name:'Scholar Altar',   desc:'+10% Faster Timed Card Draw.' },
+  overheal: { name:'Aegis Totem',     desc:'New troops spawn with +15 Overhealth.' },
+  bounty:   { name:'Fortune Pillar',  desc:'+50% Gold from unit & wildlife kills.' },
+  thorns:   { name:'Bramble Stone',   desc:'Buildings reflect 20% melee damage.' },
+  valor:    { name:'Valor Monument',  desc:'+12% Damage & +10% Move Speed.' }
+};
+
+export const AI_PROFILES = {
+  chill:  { startGold:50, baseInc:0.45, econMult:0.75, drawInt:6.4, playInt:2.6, shopInt:7.0, startTower:false, minXFrac:0.58 },
+  normal: { startGold:75, baseInc:0.60, econMult:0.95, drawInt:4.8, playInt:1.8, shopInt:5.0, startTower:false, minXFrac:0.46 },
+  hard:   { startGold:95, baseInc:0.75, econMult:1.15, drawInt:3.8, playInt:1.3, shopInt:3.5, startTower:true,  minXFrac:0.32 }
+};
+
+export const PROP_DEFS = {
+  tree1: { kind:'tree', name:'Ancient Pine',    hp:90,  armor:0, lumber:8, stone:0 },
+  tree2: { kind:'tree', name:'Elder Oak',       hp:95,  armor:0, lumber:9, stone:0 },
+  rock1: { kind:'rock', name:'Granite Boulder', hp:160, armor:4, lumber:0, stone:10 },
+  rock2: { kind:'rock', name:'Basalt Outcrop',  hp:175, armor:5, lumber:0, stone:12 },
+  ruin1: { kind:'ruin', name:'Shattered Pillar',hp:200, armor:4, lumber:0, stone:14 },
+  ruin2: { kind:'ruin', name:'Mossy Ruins',     hp:215, armor:5, lumber:0, stone:16 }
+};
+
+const hasVal = (v) => v !== undefined && v !== null && v !== '';
+const numVal = (v, def = 0) => (!hasVal(v) || Number.isNaN(Number(v))) ? def : Number(v);
+const boolVal = (v) => ['1', 'true', 'yes', 'y'].includes(String(v || '').trim().toLowerCase());
+
+export function parseCSV(text) {
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const rows = []; let row = [], val = '', inQ = false;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (inQ) {
+      if (ch === '"') { if (clean[i + 1] === '"') { val += '"'; i++; } else inQ = false; }
+      else val += ch;
+    } else if (ch === '"') inQ = true;
+    else if (ch === ',') { row.push(val); val = ''; }
+    else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && clean[i + 1] === '\n') i++;
+      row.push(val);
+      if (row.some(cell => cell.trim() !== '')) rows.push(row);
+      row = []; val = '';
+    } else val += ch;
+  }
+  if (val !== '' || row.length > 0) { row.push(val); if (row.some(cell => cell.trim() !== '')) rows.push(row); }
+  if (rows.length < 2) return [];
+  const headers = rows[0].map(h => h.trim());
+  return rows.slice(1).map(r => { const obj = {}; headers.forEach((h, idx) => { if (h) obj[h] = (r[idx] ?? '').trim(); }); return obj; });
+}
+
+export function parseSpellEffects(card) {
+  const raw = card.spellEffect || (
+    card.id === 'pot_of_greed' ? 'draw' :
+    card.id === 'repair' ? 'repair' :
+    card.id === 'chronomancer' ? 'chrono' :
+    card.id === 'banner' ? 'buff' :
+    (card.raiseVal > 0 || card.craterVal > 0) ? '' : 'damage'
+  );
+  const effs = new Map();
+  for (const part of String(raw).toLowerCase().split(/[+|]/)) {
+    const p = part.trim();
+    if (!p) continue;
+    const [name, arg] = p.split(':').map(s => s.trim());
+    effs.set(name, hasVal(arg) && !Number.isNaN(Number(arg)) ? Number(arg) : null);
+  }
+  if (card.craterVal > 0 && !effs.has('crater')) effs.set('crater', card.craterVal);
+  if (card.raiseVal > 0 && !effs.has('raise')) effs.set('raise', card.raiseVal);
+  return effs;
+}
+
+export async function loadGameData() {
+  const [uRes, cRes, sRes] = await Promise.all([
+    fetch('data/units.csv', { cache:'no-store' }),
+    fetch('data/cards.csv', { cache:'no-store' }),
+    fetch('data/structures.csv', { cache:'no-store' }).catch(() => ({ ok:false }))
+  ]);
+  if (!uRes.ok || !cRes.ok) throw new Error('Failed to load data/units.csv or data/cards.csv');
+  const [uText, cText, sText] = await Promise.all([uRes.text(), cRes.text(), sRes.ok ? sRes.text() : Promise.resolve('')]);
+
+  const uRows = parseCSV(uText), sRows = sText ? parseCSV(sText) : [], cRows = parseCSV(cText);
+  const UNITS = {}, UNIT_NAMES = {}, STRUCTURES = {}, CARDS = {};
+  const STARTER_DECK = [], SHOP_WEIGHTS = [], CHEST_POOL = [];
+
+  for (const r of uRows) {
+    if (!r.id) continue;
+    UNITS[r.id] = {
+      cls: r.cls || 'swarm', hp: numVal(r.hp, 60), dmg: numVal(r.dmg, 10), armor: numVal(r.armor, 0),
+      ap: boolVal(r.ap), spd: numVal(r.spd, 55), range: numVal(r.range, 24), cd: Math.max(0.1, numVal(r.cd, 1.0)),
+      splash: numVal(r.splash, 0), r: numVal(r.r, 9), sz: numVal(r.sz, 22), flying: boolVal(r.flying),
+      titan: boolVal(r.titan), worker: boolVal(r.worker), wild: boolVal(r.wild), sprite: r.sprite || r.id,
+      projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
+      onDeath: r.onDeath || (r.id === 'dryad' ? 'heal_killer' : ''),
+      onDeathVal: numVal(r.onDeathVal, r.id === 'dryad' ? 40 : 0),
+      onDeathRad: numVal(r.onDeathRad, r.id === 'dryad' ? 130 : 85),
+      burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0),
+      chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75)
+    };
+    UNIT_NAMES[r.id] = r.name || r.id;
+  }
+
+  for (const r of sRows) {
+    if (!r.id) continue;
+    STRUCTURES[r.id] = {
+      id: r.id, name: r.name || r.id, bType: r.bType || 'support', w: numVal(r.w, 2), h: numVal(r.h, 2), hp: numVal(r.hp, 200),
+      income: numVal(r.income, 0), wheatIncome: numVal(r.wheatIncome, 0), stoneIncome: numVal(r.stoneIncome, 0),
+      drawSpd: numVal(r.drawSpd, 0), opDrawSlow: numVal(r.opDrawSlow, 0),
+      unit: r.unit || '', count: Math.max(1, Math.floor(numVal(r.count, 1))),
+      interval: hasVal(r.interval) ? Math.max(0.5, numVal(r.interval, 8.0)) : 0,
+      range: numVal(r.range, 0), dmg: numVal(r.dmg, 0), cd: Math.max(0.1, numVal(r.cd, 1.0)), splash: numVal(r.splash, 0),
+      healPerSec: numVal(r.healPerSec, 0), healRadius: numVal(r.healRadius, 120),
+      adjGold: numVal(r.adjGold, 0), adjDmg: numVal(r.adjDmg, 0), adjArmor: numVal(r.adjArmor, 0), adjSpawn: numVal(r.adjSpawn, 0),
+      tauntRadius: numVal(r.tauntRadius, 0), veinHalf: boolVal(r.veinHalf),
+      workerUnit: r.workerUnit || '', workerCount: Math.max(1, Math.floor(numVal(r.workerCount, 1))),
+      sprite: r.sprite || r.id, projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
+      burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0),
+      chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75)
+    };
+  }
+
+  for (const r of cRows) {
+    if (!r.id) continue;
+    const kind = r.kind || 'unit', structId = r.structure || r.id;
+    const sDef = kind === 'building' ? STRUCTURES[structId] : null;
+    const tagList = String(r.tags || '').toLowerCase().split(/[+|,\s]+/).map(s => s.trim()).filter(Boolean);
+    const card = { id: r.id, name: r.name || sDef?.name || r.id, kind, bType: r.bType || sDef?.bType || kind, cost: numVal(r.cost, 50), desc: r.desc || '' };
+    if (kind === 'building') card.structure = structId;
+    if (hasVal(r.w)) card.w = numVal(r.w, 2); else if (sDef) card.w = sDef.w;
+    if (hasVal(r.h)) card.h = numVal(r.h, 2); else if (sDef) card.h = sDef.h;
+    if (hasVal(r.hp)) card.hp = numVal(r.hp, 200); else if (sDef) card.hp = sDef.hp;
+    if (hasVal(r.income)) card.income = numVal(r.income, 0); else if (sDef && sDef.income) card.income = sDef.income;
+    if (hasVal(r.unit)) card.unit = r.unit; else if (sDef && sDef.unit) card.unit = sDef.unit;
+    if (hasVal(r.count)) card.count = Math.max(1, Math.floor(numVal(r.count, 1))); else if (sDef && sDef.unit) card.count = sDef.count;
+    if (hasVal(r.interval)) card.interval = Math.max(0.5, numVal(r.interval, 8.0)); else if (sDef && sDef.interval) card.interval = sDef.interval;
+    if (hasVal(r.range)) card.range = numVal(r.range, 0); else if (sDef && sDef.range) card.range = sDef.range;
+    if (hasVal(r.dmg)) card.dmg = numVal(r.dmg, 0); else if (sDef && sDef.dmg) card.dmg = sDef.dmg;
+    if (hasVal(r.cd)) card.cd = Math.max(0.1, numVal(r.cd, 1.0)); else if (sDef && sDef.range) card.cd = sDef.cd;
+    if (hasVal(r.splash)) card.splash = numVal(r.splash, 0); else if (sDef && sDef.splash) card.splash = sDef.splash;
+    if (hasVal(r.radius)) card.radius = numVal(r.radius, 80);
+    if (hasVal(r.dur)) card.dur = numVal(r.dur, 0);
+    if (hasVal(r.heal)) card.heal = numVal(r.heal, 0);
+    if (hasVal(r.freeze)) card.freeze = numVal(r.freeze, 0);
+    if (hasVal(r.drawCount)) card.drawCount = Math.max(1, Math.floor(numVal(r.drawCount, 2)));
+    if (hasVal(r.spellEffect)) card.spellEffect = r.spellEffect;
+    if (hasVal(r.burnDps)) card.burnDps = numVal(r.burnDps, 0);
+    if (hasVal(r.burnDur)) card.burnDur = numVal(r.burnDur, 0);
+    if (hasVal(r.chain)) card.chain = numVal(r.chain, 0); else if (sDef && sDef.chain) card.chain = sDef.chain;
+    if (hasVal(r.chainRange)) card.chainRange = numVal(r.chainRange, 130); else if (sDef && sDef.chainRange) card.chainRange = sDef.chainRange;
+    if (hasVal(r.chainMult)) card.chainMult = numVal(r.chainMult, 0.75); else if (sDef && sDef.chainMult) card.chainMult = sDef.chainMult;
+    if (boolVal(r.titan)) card.titan = true;
+    if (boolVal(r.rare)) card.rare = true;
+    if (boolVal(r.exhaust) || tagList.includes('exhaust')) card.exhaust = true;
+
+    const baseLevels = numVal(r.levels ?? r.heightLevels ?? r.terraVal, 0);
+    const craterVal = hasVal(r.crater) ? (boolVal(r.crater) ? 1 : numVal(r.crater, 0)) : numVal(r.craterLevels, 0);
+    const raiseVal  = hasVal(r.raise)  ? (boolVal(r.raise)  ? 1 : numVal(r.raise, 0))  : numVal(r.raiseLevels, 0);
+    if (craterVal > 0) card.craterVal = Math.max(1, Math.round(craterVal));
+    if (raiseVal > 0) card.raiseVal = Math.max(1, Math.round(raiseVal));
+    if (baseLevels > 0) card.levels = Math.max(1, Math.round(baseLevels));
+    const parsedEffs = parseSpellEffects(card);
+    if (parsedEffs.has('crater') && !card.craterVal) card.craterVal = Math.max(1, Math.round(parsedEffs.get('crater') ?? card.levels ?? 1));
+    if (parsedEffs.has('raise') && !card.raiseVal) card.raiseVal = Math.max(1, Math.round(parsedEffs.get('raise') ?? card.levels ?? 1));
+
+    card.sprite = r.sprite || sDef?.sprite || (card.kind === 'unit' && card.unit ? (UNITS[card.unit]?.sprite || card.unit) : card.id);
+    CARDS[card.id] = card;
+
+    if (kind === 'building' && !STRUCTURES[structId]) {
+      STRUCTURES[structId] = {
+        id: structId, name: card.name, bType: card.bType, w: card.w || 2, h: card.h || 2, hp: card.hp || 200,
+        income: card.income || 0, wheatIncome: numVal(r.wheatIncome, structId === 'farm' ? 0.8 : (structId === 'estate' ? 2.0 : 0)),
+        stoneIncome: numVal(r.stoneIncome, structId === 'quarry' ? 1.6 : 0),
+        drawSpd: numVal(r.drawSpd, 0), opDrawSlow: numVal(r.opDrawSlow, 0),
+        unit: card.unit || '', count: card.count || 1, interval: card.interval || 0,
+        range: card.range || 0, dmg: card.dmg || 0, cd: card.cd || 1.0, splash: card.splash || 0,
+        healPerSec: structId === 'sanctum' ? 20 : (structId === 'shrine' ? 11 : 0),
+        healRadius: structId === 'sanctum' ? 155 : 120,
+        adjGold: structId === 'windmill' ? 0.45 : 0, adjDmg: structId === 'sanctum' ? 0.35 : (structId === 'forge' ? 0.30 : 0),
+        adjArmor: structId === 'forge' ? 2 : 0, adjSpawn: structId === 'clockwork' ? 0.35 : 0,
+        tauntRadius: structId === 'wall' ? 135 : 0, veinHalf: structId === 'mine',
+        workerUnit: structId === 'forge' ? 'blacksmith' : (structId === 'quarry' ? 'miner' : ((structId === 'farm' || structId === 'estate') ? 'farmer' : '')),
+        workerCount: structId === 'forge' ? 1 : (structId === 'quarry' ? 2 : 3), sprite: card.sprite,
+        projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
+        burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0),
+        chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75)
+      };
+    }
+    const sq = Math.max(0, Math.floor(numVal(r.starterQty, 0)));
+    for (let i = 0; i < sq; i++) STARTER_DECK.push(card.id);
+    const sw = numVal(r.shopWeight, 0);
+    if (sw > 0) SHOP_WEIGHTS.push([card.id, sw]);
+    if (boolVal(r.chest)) CHEST_POOL.push(card.id);
+  }
+
+  const UNIT_LIST = Object.keys(UNITS), UNIT_IDX = Object.fromEntries(UNIT_LIST.map((k, i) => [k, i]));
+  const BLDG_LIST = Object.keys(STRUCTURES), BLDG_IDX = Object.fromEntries(BLDG_LIST.map((k, i) => [k, i]));
+  if (window.ART?.registerSprites) {
+    window.ART.registerSprites([...Object.values(UNITS).map(u => u.sprite), ...Object.values(STRUCTURES).map(s => s.sprite), ...Object.values(CARDS).map(c => c.sprite)]);
+  }
+
+  return { UNITS, UNIT_NAMES, STRUCTURES, CARDS, STARTER_DECK, SHOP_WEIGHTS, CHEST_POOL, UNIT_LIST, UNIT_IDX, BLDG_LIST, BLDG_IDX };
+}

@@ -1,0 +1,166 @@
+// pvp.js — Binary Unit Packing & Host/Guest PvP Synchronization
+import { TILE, TOWER_DEFS } from './data.js';
+import {
+  addBolt, addDmgNum, addRing, addText, applyCrater, applyRaise,
+  flattenFootprint, giveCardToHand, killPropById, playHandCard,
+  reorderHandCard, rollShop, sfxAt, spawnDust
+} from './sim.js';
+
+function packUnitsB64(data, units) {
+  const buf = new Uint8Array(units.length * 14), dv = new DataView(buf.buffer);
+  for (let i = 0, o = 0; i < units.length; i++, o += 14) {
+    const u = units[i];
+    dv.setUint32(o, u.id >>> 0, true);
+    dv.setUint16(o + 4, Math.max(0, Math.min(65535, Math.round(u.x))), true);
+    dv.setUint16(o + 6, Math.max(0, Math.min(65535, Math.round(u.y))), true);
+    dv.setUint16(o + 8, Math.max(0, Math.min(65535, Math.round(u.hp))), true);
+    buf[o + 10] = data.UNIT_IDX[u.unitId] || 0;
+    buf[o + 11] = Math.max(0, Math.min(255, Math.round(u.oh || 0)));
+    buf[o + 12] = (u.owner & 3) | (u.facing > 0 ? 4 : 0) | (u.inWater ? 8 : 0) |
+      (u.order?.type === 'patrol' ? 16 : 0) | (u.bannerTimer > 0 ? 32 : 0) |
+      (u.slowTimer > 0 ? 64 : 0) | (u.burnTimer > 0 ? 128 : 0);
+    const dropping = u.dropT !== undefined && u.dropT < u.dropDur;
+    buf[o + 13] = (u.charmTimer > 0 ? 1 : 0) | (u.onRoad ? 2 : 0) | (dropping ? 4 : 0);
+  }
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
+  return btoa(bin);
+}
+
+export function sendHostSnapshot(data, state, forceReliable = false) {
+  if (!window.NET) return;
+  const p2 = state.p[2];
+  const hasCrit = forceReliable || state.netEvents.some(e => ['draw','chest','dust','crater','raise','flat','propKill'].includes(e.t));
+  window.NET.send({
+    type: 'SNAP', seed: state.seed, time: state.time, bns: state.bonuses, p2Peace: state.peaceful[2],
+    b: state.buildings.map(b => [b.id, b.owner, data.BLDG_IDX[b.cardId] ?? b.cardId, b.gx, b.gy, b.w, b.h, b.lvl, Math.round(b.hp), b.maxHp, Math.round(b.oh || 0), +(b.timer.toFixed(2))]),
+    ub: packUnitsB64(data, state.units),
+    pr: state.projectiles.map(p => [Math.round(p.x), Math.round(p.y), p.splash ? 1 : 0, p.color, p.pw || 5, p.ph || 3]),
+    ch: state.chests.map(c => [c.id, Math.round(c.x), Math.round(c.y)]),
+    tw: state.mapTowers.map(t => [t.p1 ? 1 : 0, t.p2 ? 1 : 0, t.bonus]),
+    dp: [...state.destroyedProps],
+    g: state.gold[2], inc: state.income[2], wh: state.wheat[2], whi: state.wheatInc[2],
+    st: state.stone[2], sti: state.stoneInc[2], lb: state.lumber[2], tb: state.towerBonus[2],
+    p2: { h:p2.hand, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop },
+    ev: state.netEvents, over: state.over ? (state.buildings.some(b => b.owner === 1) ? 1 : 2) : 0
+  }, !hasCrit);
+  state.netEvents = [];
+}
+
+export function applyGuestSnapshot(data, state, ui, m, isDragging) {
+  if (m.seed !== undefined && state.seed !== m.seed) { ui.onReseedGuest?.(m.seed); return; }
+  state.time = m.time;
+  if (m.bns) state.bonuses = m.bns;
+  if (m.p2Peace !== undefined) state.peaceful[2] = m.p2Peace;
+
+  const oldBldgs = new Map(state.buildings.map(b => [b.id, b])), isWarm = state.time > 0.5 && oldBldgs.size > 0;
+  state.buildings = m.b.map(([id, owner, cRef, gx, gy, w, h, lvl, hp, maxHp, oh, timer]) => {
+    const cardId = typeof cRef === 'number' ? (data.BLDG_LIST[cRef] || 'barracks') : cRef, prev = oldBldgs.get(id);
+    return { id, owner, cardId, gx, gy, w, h, x:(gx + w / 2) * TILE, y:(gy + h / 2) * TILE, lvl, hp, maxHp, oh, timer, dropT: prev ? prev.dropT : (isWarm ? 0 : 1), dropDur: 0.28, landed: prev ? prev.landed : !isWarm };
+  });
+
+  if (Array.isArray(m.dp)) {
+    for (const pid of m.dp) if (!state.destroyedProps.has(pid)) killPropById(state, pid, 0, false, false);
+  }
+
+  const oldMap = new Map(state.units.map(u => [u.id, u]));
+  if (m.ub) {
+    const bin = atob(m.ub), buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    const dv = new DataView(buf.buffer), count = (buf.length / 14) | 0, nextU = new Array(count);
+    for (let i = 0, o = 0; i < count; i++, o += 14) {
+      const id = dv.getUint32(o, true), x = dv.getUint16(o + 4, true), y = dv.getUint16(o + 6, true), hp = dv.getUint16(o + 8, true);
+      const unitId = data.UNIT_LIST[buf[o + 10]] || 'militia', oh = buf[o + 11], f1 = buf[o + 12], f2 = buf[o + 13];
+      const owner = f1 & 3, def = data.UNITS[unitId] || { hp:60, dmg:10, armor:0 };
+      const maxHp = Math.max(hp, Math.round(def.hp * (def.worker ? 1 : (state.bonuses[owner]?.hpMult || 1)))), prev = oldMap.get(id);
+      const hostDropping = !!(f2 & 4);
+      const dropT = prev ? prev.dropT : (hostDropping ? 0 : 1);
+      const landed = prev ? prev.landed : !hostDropping;
+      nextU[i] = {
+        id, owner, unitId, x: prev ? prev.x + (x - prev.x) * 0.45 : x, y: prev ? prev.y + (y - prev.y) * 0.45 : y, tx: x, ty: y,
+        hp, maxHp, oh, facing: (f1 & 4) ? 1 : -1, inWater: !!(f1 & 8), dmg: def.dmg, armor: def.armor + (def.worker ? 0 : (state.bonuses[owner]?.armor || 0)),
+        bannerTimer: (f1 & 32) ? 1 : 0, slowTimer: (f1 & 64) ? 1 : 0, burnTimer: (f1 & 128) ? 1 : 0, charmTimer: (f2 & 1) ? 1 : 0, onRoad: !!(f2 & 2),
+        order: (f1 & 16) ? { type:'patrol' } : null, walkPhase: prev ? prev.walkPhase : Math.random() * 6,
+        dropT, dropDur: 0.28, landed
+      };
+    }
+    state.units = nextU;
+  }
+
+  state.projectiles = m.pr.map(([x, y, splash, color, pw, ph]) => ({ x, y, splash, color, pw: pw || 5, ph: ph || 3 }));
+  state.chests = m.ch.map(([id, x, y]) => ({ id, x, y }));
+  m.tw.forEach(([p1, p2, bonus], i) => {
+    const mt = state.mapTowers[i];
+    if (mt) { mt.p1 = !!p1; mt.p2 = !!p2; if (bonus && mt.bonus !== bonus) { mt.bonus = bonus; mt.name = TOWER_DEFS[bonus].name; mt.desc = TOWER_DEFS[bonus].desc; } }
+  });
+  state.gold[2] = m.g; state.income[2] = m.inc;
+  if (m.wh !== undefined) { state.wheat[2] = m.wh; state.wheatInc[2] = m.whi || 0; }
+  if (m.st !== undefined) { state.stone[2] = m.st; state.stoneInc[2] = m.sti || 0; }
+  if (m.lb !== undefined) state.lumber[2] = m.lb;
+  state.towerBonus[2] = m.tb;
+
+  const p2 = state.p[2];
+  const handChanged = JSON.stringify(p2.hand) !== JSON.stringify(m.p2.h) || JSON.stringify(p2.shop) !== JSON.stringify(m.p2.sh);
+  if (!isDragging || m.p2.h.length !== p2.hand.length) p2.hand = m.p2.h;
+  p2.drawCount = m.p2.dc; p2.discCount = m.p2.ds; p2.drawTimer = m.p2.dt; p2.shop = m.p2.sh;
+  if (handChanged && !isDragging) ui.onHudDirty?.();
+
+  for (const ev of m.ev) {
+    if (ev.t === 'dmg') addDmgNum(state, { x:ev.x, y:ev.y, owner:ev.own }, ev.v, ev.isB, false);
+    else if (ev.t === 'ring') addRing(state, ev.x, ev.y, ev.r, ev.col, false, ev.f || null, ev.d || 0.45);
+    else if (ev.t === 'bolt') addBolt(state, ev.x1, ev.y1, ev.x2, ev.y2, ev.col, false);
+    else if (ev.t === 'crater') applyCrater(data, state, ev.x, ev.y, ev.r, ev.lv || 1, false);
+    else if (ev.t === 'raise') applyRaise(state, ev.x, ev.y, ev.r, ev.lv || 1, false);
+    else if (ev.t === 'flat') flattenFootprint(state, ev.gx, ev.gy, ev.w, ev.h, ev.z, false);
+    else if (ev.t === 'propKill') killPropById(state, ev.id, 0, false, true);
+    else if (ev.t === 'txt') addText(state, ev.x, ev.y, ev.s, ev.col, false);
+    else if (ev.t === 'dust') spawnDust(state, ev.x, ev.y, false, ev.c ?? 7, ev.s ?? 7);
+    else if (ev.t === 'sfx') sfxAt(state, ev.k, ev.x, ev.y, false);
+    else if (ev.t === 'draw') { ui.onDrawAnim?.(ev.id); ui.onSfxUI?.('draw'); }
+    else if (ev.t === 'chest') ui.onChestOpen?.(ev.choices);
+  }
+  if (m.over && !state.over) {
+    state.over = true;
+    ui.onGameOver?.(m.over === 2);
+  }
+}
+
+export function handleHostAction(data, state, ui, msg) {
+  const p2 = state.p[2];
+  if (msg.type === 'DEPLOY') {
+    const idx = p2.hand[msg.idx] === msg.id ? msg.idx : p2.hand.indexOf(msg.id);
+    if (idx !== -1) {
+      if (!playHandCard(data, state, ui, 2, idx, msg.wx, msg.wy, msg.gx ?? null, msg.gy ?? null)) {
+        addText(state, msg.wx, msg.wy, 'Blocked!', '#fb7185');
+      }
+    }
+    sendHostSnapshot(data, state, true);
+  } else if (msg.type === 'REORDER') {
+    const from = (msg.id && p2.hand[msg.from] !== msg.id) ? p2.hand.indexOf(msg.id) : msg.from;
+    reorderHandCard(state, 2, from, msg.to);
+    sendHostSnapshot(data, state, true);
+  } else if (msg.type === 'CYCLE') {
+    const idx = (msg.id && p2.hand[msg.idx] !== msg.id) ? p2.hand.indexOf(msg.id) : msg.idx;
+    if (idx >= 0 && idx < p2.hand.length) p2.discardPile.push(p2.hand.splice(idx, 1)[0]);
+    sendHostSnapshot(data, state, true);
+  } else if (msg.type === 'BUY') {
+    const id = p2.shop[msg.idx];
+    if (id && data.CARDS[id] && state.gold[2] >= data.CARDS[id].cost) {
+      state.gold[2] -= data.CARDS[id].cost; giveCardToHand(data, state, ui, 2, id); p2.shop[msg.idx] = rollShop(data, state);
+    }
+    sendHostSnapshot(data, state, true);
+  } else if (msg.type === 'REROLL') {
+    if (state.gold[2] >= 8) { state.gold[2] -= 8; p2.shop = [rollShop(data, state), rollShop(data, state), rollShop(data, state), rollShop(data, state)].filter(Boolean); }
+    sendHostSnapshot(data, state, true);
+  } else if (msg.type === 'ORDER') {
+    const set = new Set(msg.ids); let idx = 0, total = set.size || 1;
+    for (const u of state.units) if (u.owner === 2 && set.has(u.id)) {
+      if (msg.patrolId) { u.order = { type:'patrol', bldgId:msg.patrolId, angle:(idx++ / total) * Math.PI * 2 }; if (!data.UNITS[u.unitId]?.worker) u.oh = Math.max(u.oh, 25); }
+      else if (msg.propId) u.order = { type:'attackProp', id:msg.propId };
+      else u.order = msg.tgtId ? { type:'attack', id:msg.tgtId } : { type:'move', x:msg.x + (Math.random() - 0.5) * 16, y:msg.y + (Math.random() - 0.5) * 16 };
+    }
+  } else if (msg.type === 'CHEST_PICK') {
+    if (msg.id && p2.pendingChest?.includes(msg.id)) giveCardToHand(data, state, ui, 2, msg.id);
+    p2.pendingChest = null; sendHostSnapshot(data, state, true);
+  } else if (msg.type === 'PEACE') state.peaceful[2] = !!msg.val;
+}

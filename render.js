@@ -1,0 +1,283 @@
+// render.js — Isometric World Renderer, Elevation Sorting, Unit Drop-In, Props & Minimap
+import { TILE, MAX_HEIGHT } from './data.js';
+import { getStructDef, getHeight, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
+
+export function isoToGridH(state, ix, iy) {
+  const elevPx = (window.ART && window.ART.ELEV_PX) || 7;
+  if (state?.heights) {
+    for (let z = MAX_HEIGHT; z >= 0; z--) {
+      const g = window.ART.isoToGrid(ix, iy + z * elevPx);
+      const gx = Math.floor(g.gx), gy = Math.floor(g.gy);
+      if (gx >= 0 && gx < state.cols && gy >= 0 && gy < state.rows && state.land[gy][gx] && state.heights[gy][gx] === z) return g;
+    }
+  }
+  return window.ART.isoToGrid(ix, iy);
+}
+
+const MM = { w:212, h:116, pad:12 };
+export const mmRect = (viewW) => ({ x: viewW - MM.w - MM.pad, y: 12, w: MM.w, h: MM.h });
+
+function isoSort(items) {
+  items.sort((a, b) => {
+    const da = (a.cx + a.cy + a.cz * 0.25) - (b.cx + b.cy + b.cz * 0.25);
+    return Math.abs(da) > 0.01 ? da : (a.cy - a.cx) - (b.cy - b.cx);
+  });
+  const n = items.length, vis = new Uint8Array(n), out = [];
+  function visit(i) {
+    if (vis[i]) return; vis[i] = 1; const a = items[i], ad = a.cx + a.cy + a.cz * 0.25;
+    for (let j = i - 1; j >= 0 && ad - (items[j].cx + items[j].cy + items[j].cz * 0.25) <= 14; j--) {
+      if (vis[j]) continue; const b = items[j];
+      if ((b.x2 <= a.x1 + 0.02 && b.y1 < a.y2 - 0.02 && b.z1 < a.z2 - 0.02) ||
+          (b.y2 <= a.y1 + 0.02 && b.x1 < a.x2 - 0.02 && b.z1 < a.z2 - 0.02) ||
+          (b.z2 <= a.z1 + 0.02 && b.x1 < a.x2 - 0.02 && b.y1 < a.y2 - 0.02)) visit(j);
+    }
+    for (let j = i + 1; j < n && (items[j].cx + items[j].cy + items[j].cz * 0.25) - ad <= 14; j++) {
+      if (vis[j]) continue; const b = items[j];
+      if ((b.x2 <= a.x1 + 0.02 && b.y1 < a.y2 - 0.02 && b.z1 < a.z2 - 0.02) ||
+          (b.y2 <= a.y1 + 0.02 && b.x1 < a.x2 - 0.02 && b.z1 < a.z2 - 0.02) ||
+          (b.z2 <= a.z1 + 0.02 && b.x1 < a.x2 - 0.02 && b.y1 < a.y2 - 0.02)) visit(j);
+    }
+    out.push(a);
+  }
+  for (let i = 0; i < n; i++) visit(i);
+  return out;
+}
+
+const PX_FONT = {
+  '0':['.##.','#..#','#..#','#..#','.##.'], '1':['.##.','#.#.','..#.','..#.','####'],
+  '2':['###.','...#','.##.','#...','####'], '3':['###.','...#','.##.','...#','###.'],
+  '4':['#..#','#..#','####','...#','...#'], '5':['####','#...','###.','...#','###.'],
+  '6':['.###','#...','###.','#..#','.##.'], '7':['####','...#','..#.','.#..','.#..'],
+  '8':['.##.','#..#','.##.','#..#','.##.'], '9':['.##.','#..#','.###','...#','###.'],
+  '-':['....','....','###.','....','....']
+};
+function drawPixelNum(g, str, cx, cy, sz, col) {
+  const totalW = str.length * 5 * sz - sz, x0 = cx - totalW / 2, y0 = cy - 2.5 * sz, pad = sz * 0.75;
+  g.fillStyle = '#09050a';
+  for (let i = 0; i < str.length; i++) {
+    const gl = PX_FONT[str[i]]; if (!gl) continue;
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 4; c++) if (gl[r][c] === '#') g.fillRect(x0 + (i * 5 + c) * sz - pad, y0 + r * sz - pad, sz + pad * 2, sz + pad * 2);
+  }
+  g.fillStyle = col;
+  for (let i = 0; i < str.length; i++) {
+    const gl = PX_FONT[str[i]]; if (!gl) continue;
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 4; c++) if (gl[r][c] === '#') g.fillRect(x0 + (i * 5 + c) * sz, y0 + r * sz, sz, sz);
+  }
+}
+
+export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH, dragCard, mouse, paused, lastErr }) {
+  const ART = window.ART, ELEV_PX = ART.ELEV_PX || 7;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const vw = viewW / cam.zoom, vh = viewH / cam.zoom, effZoom = cam.zoom * dpr;
+  if (window.SFX) window.SFX.setCamera(cam.x + vw / 2, cam.y + vh / 2, vw, vh);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#091116'; ctx.fillRect(0, 0, viewW, viewH);
+
+  ctx.save();
+  ctx.scale(cam.zoom, cam.zoom); ctx.translate(-cam.x, -cam.y);
+  ART.drawTerrain(ctx, cam.x, cam.y, vw, vh);
+
+  if (dragCard && dragCard.mode === 'play' && data.CARDS[dragCard.id] && mouse.gx >= 0 && mouse.gx < state.cols && mouse.gy >= 0 && mouse.gy < state.rows) {
+    const c = data.CARDS[dragCard.id];
+    if (c.kind === 'building') {
+      for (const b of state.buildings) if (b.owner !== state.myId) ART.drawIsoPoly(ctx, b.gx - 4, b.gy - 4, b.w + 8, b.h + 8, 'rgba(251,113,133,0.10)', null);
+      const sId = c.structure || dragCard.id, sc = getStructDef(data, sId) || c, w = sc.w || 2, h = sc.h || 2;
+      const gx = Math.floor(mouse.wx / TILE - (w - 1) / 2), gy = Math.floor(mouse.wy / TILE - (h - 1) / 2);
+      const chk = canPlace(data, state, state.myId, sId, gx, gy);
+      const offVeinMine = chk.ok && (sc.veinHalf || sId === 'mine') && !mineOnVein(state, { gx, gy, w, h });
+      const gz = chk.ok ? chk.targetH : getHeight(state, gx, gy);
+      ctx.save(); if (gz) ctx.translate(0, -gz * ELEV_PX);
+      ART.drawIsoPoly(ctx, gx, gy, w, h, !chk.ok ? 'rgba(251,113,133,0.34)' : (offVeinMine ? 'rgba(245,196,81,0.28)' : 'rgba(103,232,249,0.28)'), !chk.ok ? '#fb7185' : (offVeinMine ? '#f5c451' : '#67e8f9'), 2);
+      if ((sc.adjGold || sc.adjDmg || sc.adjArmor || sc.adjSpawn) > 0 || ['forge','clockwork','windmill','sanctum'].includes(sId)) {
+        ART.drawIsoPoly(ctx, gx - 2, gy - 2, w + 4, h + 4, null, 'rgba(74,222,128,0.65)', 1.5);
+      }
+      ctx.restore();
+    } else {
+      const badUnit = c.kind === 'unit' && !data.UNITS[c.unit]?.flying && !findOpenSpot(state, mouse.wx, mouse.wy);
+      const gz = getHeight(state, mouse.gx, mouse.gy);
+      ctx.save(); if (gz) ctx.translate(0, -gz * ELEV_PX);
+      ART.drawIsoEllipse(ctx, mouse.wx / TILE, mouse.wy / TILE, (c.radius || 28) / TILE, badUnit || c.kind === 'spell' ? 'rgba(251,113,133,0.18)' : 'rgba(103,232,249,0.16)', badUnit || c.kind === 'spell' ? '#fb7185' : '#67e8f9');
+      ctx.restore();
+    }
+  }
+
+  const x0 = cam.x - 110, x1 = cam.x + vw + 110, y0 = cam.y - 90, y1 = cam.y + vh + 140;
+  const items = [];
+
+  if (ART.drawElevBlock && state.heights) {
+    const cA = ART.isoToGrid(x0, y0), cB = ART.isoToGrid(x1, y0), cC = ART.isoToGrid(x0, y1 + 60), cD = ART.isoToGrid(x1, y1 + 60);
+    const gxMin = Math.max(0, (Math.floor(Math.min(cA.gx, cB.gx, cC.gx, cD.gx)) - 2) & ~1);
+    const gxMax = Math.min(state.cols - 2, Math.ceil(Math.max(cA.gx, cB.gx, cC.gx, cD.gx)) + 2);
+    const gyMin = Math.max(0, (Math.floor(Math.min(cA.gy, cB.gy, cC.gy, cD.gy)) - 2) & ~1);
+    const gyMax = Math.min(state.rows - 2, Math.ceil(Math.max(cA.gy, cB.gy, cC.gy, cD.gy)) + 2);
+    for (let r = gyMin; r <= gyMax; r += 2) for (let col = gxMin; col <= gxMax; col += 2) {
+      if (!state.land[r]?.[col]) continue;
+      const bz = state.heights[r][col];
+      if (bz >= 3) items.push({ kind:'eb', x1:col, y1:r, x2:col + 2, y2:r + 2, z1:0, z2:bz, cx:col + 1, cy:r + 1, cz:bz * 0.5, col, r });
+    }
+  }
+
+  for (const pr of state.props) {
+    const pz = getHeight(state, pr.col, pr.r), pyOff = -pz * ELEV_PX;
+    if (pr.ix >= x0 && pr.ix <= x1 && pr.iy + pyOff >= y0 && pr.iy + pyOff <= y1) {
+      items.push({ kind:'pr', x1:pr.col, y1:pr.r, x2:pr.col + 2, y2:pr.r + 2, z1:pz, z2:pz + 2, cx:pr.col + 1, cy:pr.r + 1, cz:pz, obj:pr, pz });
+    }
+  }
+  for (const mt of state.mapTowers) {
+    const mz = getHeight(state, mt.gx, mt.gy), pt = isoPos(mt.gx + mt.w / 2, mt.gy + mt.h / 2, mz);
+    if (pt.x >= x0 - 80 && pt.x <= x1 + 80 && pt.y >= y0 - 80 && pt.y <= y1 + 80) items.push({ kind:'mt', x1:mt.gx, y1:mt.gy, x2:mt.gx + mt.w, y2:mt.gy + mt.h, z1:mz, z2:mz + 3, cx:mt.gx + mt.w / 2, cy:mt.gy + mt.h / 2, cz:mz, obj:mt, mz });
+  }
+  for (const ch of state.chests) {
+    const gx = ch.x / TILE, gy = ch.y / TILE, cz0 = getHeight(state, Math.floor(gx), Math.floor(gy)), pt = isoPos(gx, gy, cz0);
+    if (pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1) items.push({ kind:'ch', x1:gx, y1:gy, x2:gx, y2:gy, z1:cz0, z2:cz0 + 1, cx:gx, cy:gy, cz:cz0, obj:ch, cz0 });
+  }
+  for (const b of state.buildings) {
+    const bz = getHeight(state, b.gx, b.gy), pt = isoPos(b.gx + b.w / 2, b.gy + b.h / 2, bz);
+    if (pt.x >= x0 - 90 && pt.x <= x1 + 90 && pt.y >= y0 - 90 && pt.y <= y1 + 90) items.push({ kind:'b', x1:b.gx, y1:b.gy, x2:b.gx + b.w, y2:b.gy + b.h, z1:bz, z2:bz + 3, cx:b.gx + b.w / 2, cy:b.gy + b.h / 2, cz:bz, obj:b, bz });
+  }
+  for (const u of state.units) {
+    const gx = u.x / TILE, gy = u.y / TILE, z = getHeight(state, Math.floor(gx), Math.floor(gy)), pt = isoPos(gx, gy, z);
+    if (pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1) {
+      const fly = data.UNITS[u.unitId]?.flying ? 2 : 0;
+      items.push({ kind:'u', x1:gx, y1:gy, x2:gx, y2:gy, z1:z + fly, z2:z + fly + 1.5, cx:gx + (fly ? 1.5 : 0), cy:gy + (fly ? 1.5 : 0), cz:z + fly, obj:u, pt });
+    }
+  }
+
+  for (const it of isoSort(items)) {
+    if (it.kind === 'eb') {
+      ART.drawElevBlock(ctx, it.col, it.r, effZoom);
+    } else if (it.kind === 'pr') {
+      const pr = it.obj;
+      ctx.save(); if (it.pz) ctx.translate(0, -it.pz * ELEV_PX);
+      ART.drawProp(ctx, pr, effZoom);
+      if (pr.hp < pr.maxHp) {
+        const bw = 26;
+        ctx.fillStyle = '#090d14'; ctx.fillRect(pr.ix - bw / 2, pr.sy - 42, bw, 3);
+        ctx.fillStyle = pr.kind === 'tree' ? '#a3e635' : '#cbd5e1';
+        ctx.fillRect(pr.ix - bw / 2, pr.sy - 42, bw * Math.max(0, pr.hp / pr.maxHp), 3);
+      }
+      ctx.restore();
+    } else if (it.kind === 'mt') {
+      ctx.save(); if (it.mz) ctx.translate(0, -it.mz * ELEV_PX);
+      ART.drawMapTower(ctx, it.obj, effZoom); ctx.restore();
+    } else if (it.kind === 'ch') {
+      ctx.save(); if (it.cz0) ctx.translate(0, -it.cz0 * ELEV_PX);
+      ART.drawChest(ctx, it.obj, state.time, TILE, effZoom); ctx.restore();
+    } else if (it.kind === 'b') {
+      const b = it.obj, c = getStructDef(data, b.cardId), dropping = b.dropT !== undefined && b.dropT < b.dropDur;
+      ctx.save(); if (it.bz) ctx.translate(0, -it.bz * ELEV_PX);
+      if (dropping) {
+        const dp = b.dropT / b.dropDur, ease = 1 - Math.pow(1 - dp, 3), liftY = (1 - ease) * 44, alpha = Math.min(1, dp * 1.45);
+        ART.drawIsoPoly(ctx, b.gx, b.gy, b.w, b.h, b.owner === state.myId ? 'rgba(56,189,248,0.14)' : 'rgba(251,113,133,0.14)', b.owner === state.myId ? '#38bdf8' : '#fb7185', 1.2);
+        ctx.save(); ctx.globalAlpha = alpha; ctx.translate(0, -liftY); ART.drawBuilding(ctx, b, c, effZoom); ctx.restore();
+      } else {
+        ART.drawBuilding(ctx, b, c, effZoom);
+        const top = ART.gridToIso(b.gx + b.w / 2, b.gy + b.h / 2), zOff = b.w >= 5 ? 46 : (b.w >= 4 ? 36 : 28), bw = 34;
+        ctx.fillStyle = '#090d14'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw, 3);
+        ctx.fillStyle = b.owner === state.myId ? '#4ade80' : '#fb7185'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw * Math.max(0, b.hp / b.maxHp), 3);
+        if (b.oh > 0) { ctx.fillStyle = '#67e8f9'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 9, bw * Math.min(1, b.oh / 50), 2); }
+        if (c && c.bType === 'barracks') { ctx.fillStyle = '#090d14'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 2, bw, 2.5); ctx.fillStyle = '#f5c451'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 2, bw * Math.min(1, b.timer / (c.interval || 9)), 2.5); }
+      }
+      ctx.restore();
+    } else {
+      const u = it.obj, def = data.UNITS[u.unitId] || { r:9, sz:22 }, p = it.pt;
+      const dropping = u.dropT !== undefined && u.dropT < u.dropDur;
+      if (state.selectedUnits.has(u.id)) {
+        ctx.strokeStyle = u.order?.type === 'patrol' ? '#38bdf8' : '#4ade80'; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.ellipse(p.x, p.y + 2, def.r + 3, (def.r + 3) * 0.5, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      if (dropping) {
+        const dp = u.dropT / u.dropDur, ease = 1 - Math.pow(1 - dp, 3), liftY = (1 - ease) * 38, alpha = Math.min(1, dp * 1.45);
+        ctx.save(); ctx.globalAlpha = alpha;
+        ART.drawUnit(ctx, u, def, p.x, p.y - liftY, p.y);
+        ctx.restore();
+      } else {
+        ART.drawUnit(ctx, u, def, p.x, p.y);
+        if (u.hp < u.maxHp || u.oh > 0 || def.titan || def.flying) {
+          const w = def.r * 2 + 2, hpY = p.y - (u.unitId === 'airship' ? def.sz * 1.06 : def.sz * 0.95);
+          ctx.fillStyle = '#090d14'; ctx.fillRect(p.x - w / 2, hpY, w, 3);
+          ctx.fillStyle = u.owner === 3 ? '#f5c451' : (u.owner === state.myId ? '#4ade80' : '#fb7185');
+          ctx.fillRect(p.x - w / 2, hpY, w * Math.max(0, u.hp / u.maxHp), 3);
+          if (u.oh > 0) { ctx.fillStyle = '#67e8f9'; ctx.fillRect(p.x - w / 2, hpY - 2.5, w * Math.min(1, u.oh / 25), 2); }
+        }
+      }
+    }
+  }
+
+  for (const p of state.projectiles) {
+    const pt = isoPos(p.x / TILE, p.y / TILE, getHeight(state, Math.floor(p.x / TILE), Math.floor(p.y / TILE)));
+    const pw = p.pw || (p.splash ? 7 : 5), ph = p.ph || (p.splash ? 7 : 3);
+    ctx.fillStyle = p.color; ctx.fillRect(Math.round(pt.x - pw / 2), Math.round(pt.y - 10 - ph / 2), pw, ph);
+  }
+  for (const ef of state.effects) {
+    const p = ef.t / ef.dur, ez = ef.x !== undefined ? getHeight(state, Math.floor(ef.x / TILE), Math.floor(ef.y / TILE)) : 0;
+    ctx.save(); ctx.globalAlpha = ef.type === 'dmg' ? Math.min(1, (1 - p) * 1.6) : (1 - p);
+    if (ef.type === 'ring') {
+      if (ez) ctx.translate(0, -ez * ELEV_PX);
+      if (ef.fill) {
+        ctx.save(); ctx.globalAlpha = (1 - p) * (1 - p) * 0.55;
+        ART.drawIsoEllipse(ctx, ef.x / TILE, ef.y / TILE, ef.r * (0.55 + 0.45 * Math.sqrt(p)), ef.fill, null);
+        ctx.restore();
+      }
+      ART.drawIsoEllipse(ctx, ef.x / TILE, ef.y / TILE, ef.r * (0.4 + 0.6 * p), null, ef.color);
+    } else if (ef.type === 'bolt') {
+      const p1 = isoPos(ef.x1 / TILE, ef.y1 / TILE, getHeight(state, Math.floor(ef.x1 / TILE), Math.floor(ef.y1 / TILE)));
+      const p2 = isoPos(ef.x2 / TILE, ef.y2 / TILE, getHeight(state, Math.floor(ef.x2 / TILE), Math.floor(ef.y2 / TILE)));
+      const y1 = p1.y - 12, y2 = p2.y - 12, segs = 4;
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(p1.x, y1);
+      for (let s = 1; s < segs; s++) {
+        const f = s / segs, j = Math.sin((ef.t * 45) + s * 9.7 + ef.x1) * 7;
+        ctx.lineTo(p1.x + (p2.x - p1.x) * f + j, y1 + (y2 - y1) * f - Math.abs(j) * 0.5);
+      }
+      ctx.lineTo(p2.x, y2);
+      ctx.strokeStyle = ef.color; ctx.lineWidth = 3.2; ctx.stroke();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.2; ctx.stroke();
+    } else if (ef.type === 'dust') {
+      const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
+      ctx.fillStyle = '#94a3b8'; ctx.beginPath(); ctx.arc(pt.x + ef.vx * ef.t, pt.y + ef.vy * ef.t, ef.r * (0.6 + p * 0.9), 0, Math.PI * 2); ctx.fill();
+    } else if (ef.type === 'dmg') {
+      const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
+      drawPixelNum(ctx, ef.text, pt.x + ef.vx * ef.t + ((ef.scary && ef.big) ? Math.sin(ef.t * 60) * 1.1 : 0), pt.y - ef.z - (Math.sin(p * Math.PI) * 14 + p * 8), ef.big ? (ef.scary ? 1.55 : 1.45) : (ef.scary ? 1.25 : 1.1), ef.color);
+    } else {
+      const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
+      ctx.fillStyle = ef.color; ctx.font = 'bold 10px "Silkscreen", monospace'; ctx.textAlign = 'center'; ctx.fillText(ef.text, pt.x, pt.y - 24 - ef.t * 20);
+    }
+    ctx.restore();
+  }
+
+  if (mouse.dragging && mouse.dragStart) {
+    const x = Math.min(mouse.dragStart.ix, mouse.ix), y = Math.min(mouse.dragStart.iy, mouse.iy);
+    ctx.fillStyle = 'rgba(74,222,128,0.14)'; ctx.strokeStyle = '#4ade80'; ctx.lineWidth = 1.5 / cam.zoom;
+    ctx.fillRect(x, y, Math.abs(mouse.ix - mouse.dragStart.ix), Math.abs(mouse.iy - mouse.dragStart.iy));
+    ctx.strokeRect(x, y, Math.abs(mouse.ix - mouse.dragStart.ix), Math.abs(mouse.iy - mouse.dragStart.iy));
+  }
+  ctx.restore();
+
+  const m = mmRect(viewW), sx = m.w / worldSz.w, sy = m.h / worldSz.h;
+  ctx.fillStyle = 'rgba(10,17,22,0.92)'; ctx.fillRect(m.x, m.y, m.w, m.h);
+  ctx.strokeStyle = '#3d5663'; ctx.lineWidth = 1.5; ctx.strokeRect(m.x, m.y, m.w, m.h);
+  ctx.drawImage(terrainCvs, m.x, m.y, m.w, m.h);
+  for (const ch of state.chests) { const pt = ART.gridToIso(ch.x / TILE, ch.y / TILE); ctx.fillStyle = '#fde047'; ctx.fillRect(m.x + pt.x * sx - 2, m.y + pt.y * sy - 2, 4, 4); }
+  for (const mt of state.mapTowers) {
+    const pt = ART.gridToIso(mt.gx + 2, mt.gy + 2), me = state.myId === 1 ? mt.p1 : mt.p2, op = state.myId === 1 ? mt.p2 : mt.p1;
+    ctx.fillStyle = me && op ? '#c4b5fd' : (me ? '#67e8f9' : (op ? '#fb7185' : '#fff'));
+    ctx.fillRect(m.x + pt.x * sx - 2, m.y + pt.y * sy - 2, 4, 4);
+  }
+  for (const b of state.buildings) { const pt = ART.gridToIso(b.gx + b.w / 2, b.gy + b.h / 2); ctx.fillStyle = b.owner === state.myId ? '#5eead4' : '#fb7185'; ctx.fillRect(m.x + pt.x * sx - 2, m.y + pt.y * sy - 2, 4, 4); }
+  for (const u of state.units) { const pt = ART.gridToIso(u.x / TILE, u.y / TILE); ctx.fillStyle = u.owner === 3 ? '#f5c451' : (u.owner === state.myId ? '#a5f3fc' : '#fecdd3'); ctx.fillRect(m.x + pt.x * sx - 1, m.y + pt.y * sy - 1, 2, 2); }
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+  ctx.strokeRect(m.x + cam.x * sx, m.y + cam.y * sy, (viewW / cam.zoom) * sx, (viewH / cam.zoom) * sy);
+
+  if (paused) {
+    ctx.fillStyle = 'rgba(10,17,22,0.82)'; ctx.fillRect(viewW / 2 - 105, 18, 210, 34);
+    ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 2; ctx.strokeRect(viewW / 2 - 105, 18, 210, 34);
+    ctx.fillStyle = '#f5c451'; ctx.font = '14px "Silkscreen", monospace'; ctx.textAlign = 'center'; ctx.fillText('PAUSED (Space)', viewW / 2, 40);
+  }
+  if (lastErr) {
+    ctx.fillStyle = 'rgba(127,29,29,0.9)'; ctx.fillRect(16, 16, 540, 28);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left'; ctx.fillText('ERR: ' + lastErr, 24, 34);
+  }
+}

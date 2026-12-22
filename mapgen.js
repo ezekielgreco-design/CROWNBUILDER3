@@ -1,0 +1,320 @@
+// mapgen.js — Symmetrical Procedural Map & Destructible Prop Generator
+import { TILE, PROP_DEFS } from './data.js';
+
+export function mulberry32(a) {
+  return function() {
+    let t = a += 0x6D2B79F5;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function shuffle(arr, rng = Math.random) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
+  const rng = mulberry32(seed | 0);
+  const MC = 4, OX = 4, OY = 2, MW = 90, MH = 60;
+  const mLand = Array.from({ length: MH }, () => Array(MW).fill(false));
+  const mHeight = Array.from({ length: MH }, () => Array(MW).fill(2));
+  const mDepth = Array.from({ length: MH }, () => Array(MW).fill(2));
+
+  const land = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+  const rocks = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+  const water = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+  const roads = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+  const heights = Array.from({ length: ROWS }, () => Array(COLS).fill(2));
+  const depths = Array.from({ length: ROWS }, () => Array(COLS).fill(2));
+
+  const makeSymNoise = (cell) => {
+    const gw = Math.ceil(MW / cell) + 2, gh = Math.ceil(MH / cell) + 2;
+    const g = Array.from({ length: gh }, () => Array.from({ length: gw }, () => rng()));
+    const sample = (x, y) => {
+      const fx = x / cell, fy = y / cell, ix = Math.floor(fx), iy = Math.floor(fy);
+      const tx = fx - ix, ty = fy - iy, ux = tx * tx * (3 - 2 * tx), uy = ty * ty * (3 - 2 * ty);
+      const a = g[iy][ix] * (1 - ux) + g[iy][ix + 1] * ux;
+      const b = g[iy + 1][ix] * (1 - ux) + g[iy + 1][ix + 1] * ux;
+      return a * (1 - uy) + b * uy;
+    };
+    return (x, y) => 0.5 * (sample(x, y) + sample(MW - 1 - x, MH - 1 - y));
+  };
+
+  const nLow = makeSymNoise(11), nMid = makeSymNoise(5), nElev = makeSymNoise(8);
+  const symNoise = (x, y) => nLow(x, y) * 0.68 + nMid(x, y) * 0.32;
+
+  const setMSym = (mx, my, h = 2, d = 2) => {
+    for (const [x, y] of [[mx, my], [MW - 1 - mx, MH - 1 - my]]) {
+      if (x >= 1 && x < MW - 1 && y >= 1 && y < MH - 1) { mLand[y][x] = true; mHeight[y][x] = h; mDepth[y][x] = d; }
+    }
+  };
+  const stampMRect = (cx, cy, rx, ry, h = 2) => {
+    for (let y = cy - ry; y <= cy + ry; y++) for (let x = cx - rx; x <= cx + rx; x++) setMSym(x, y, h, 2 + Math.floor(rng() * 3));
+  };
+
+  const arch = Math.floor(rng() * 4), highVoid = rng() < 0.22;
+  const voidThresh = highVoid ? (0.50 + rng() * 0.06) : (arch === 0 ? 0.32 : arch === 1 ? 0.36 : arch === 2 ? 0.40 : 0.43) + rng() * 0.05;
+  const b1x = 12 + Math.floor(rng() * 7), b1y = 14 + Math.floor(rng() * 32);
+
+  for (let y = 2; y < MH - 2; y++) for (let x = 2; x < MW - 2; x++) {
+    const nx = Math.abs(x - MW / 2) / (MW * 0.48), ny = Math.abs(y - MH / 2) / (MH * 0.48);
+    const edgeFalloff = Math.max(0, (nx * nx + ny * ny - 0.72) * 0.55);
+    let score = symNoise(x, y) - edgeFalloff;
+    if (arch === 1) { const dc = Math.hypot((x - MW / 2) / 16, (y - MH / 2) / 13); if (dc < 1.1) score += (1.1 - dc) * 0.25; }
+    else if (arch === 2) score += (nMid(x, y) - 0.5) * 0.14;
+    if (score >= voidThresh) setMSym(x, y, 2, 1 + Math.floor(rng() * 3));
+  }
+
+  stampMRect(b1x, b1y, 4, 4, 2);
+
+  const roadPts = [];
+  const carveCorridor = (x0, y0, x1, y1, amp, ph, rad) => {
+    const steps = 40, pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const cx = Math.round(x0 + (x1 - x0) * t);
+      const cy = Math.round(y0 + (y1 - y0) * t + Math.sin(t * Math.PI * 2 + ph) * amp * Math.sin(t * Math.PI));
+      pts.push([cx, cy]);
+      for (let oy = -rad; oy <= rad; oy++) for (let ox = -rad; ox <= rad; ox++) {
+        if (Math.abs(ox) + Math.abs(oy) <= rad + 1) setMSym(cx + ox, cy + oy, 2, 2 + Math.floor(rng() * 2));
+      }
+    }
+    roadPts.push(pts);
+  };
+
+  const wpTopY = 9 + Math.floor(rng() * 10), wpMidY = Math.round(MH / 2 + (rng() - 0.5) * 14);
+  const wpMidX = Math.round(MW * (0.36 + rng() * 0.12)), laneW = highVoid ? 2 : 3;
+  carveCorridor(b1x, b1y, wpMidX, wpTopY, 2.5, rng() * 6, laneW);
+  carveCorridor(wpMidX, wpTopY, MW - 1 - b1x, MH - 1 - b1y, 2.8, rng() * 6, laneW);
+  carveCorridor(b1x, b1y, Math.floor(MW / 2), wpMidY, 3.2, rng() * 6, laneW);
+  carveCorridor(wpMidX, wpTopY + 2, wpMidX + Math.floor((rng() - 0.5) * 8), MH - 1 - wpTopY - 2, 2.0, rng() * 6, 2);
+
+  const islands = [];
+  for (let tries = 0; tries < 60 && islands.length < 2; tries++) {
+    const ix = 16 + Math.floor(rng() * 30), iy = 7 + Math.floor(rng() * (MH - 14));
+    let clear = true;
+    for (let y = iy - 5; y <= iy + 5 && clear; y++) for (let x = ix - 5; x <= ix + 5; x++) {
+      if (y < 2 || y >= MH - 2 || x < 2 || x >= MW - 2 || mLand[y]?.[x]) { clear = false; break; }
+    }
+    if (!clear) continue;
+    stampMRect(ix, iy, 2 + Math.floor(rng() * 2), 2, 2);
+    islands.push({ mx: ix, my: iy }, { mx: MW - 1 - ix, my: MH - 1 - iy });
+  }
+
+  const compId = Array.from({ length: MH }, () => Array(MW).fill(-1)), compCells = [];
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+    if (!mLand[y][x] || compId[y][x] !== -1) continue;
+    const cid = compCells.length, q = [[x, y]]; compId[y][x] = cid;
+    for (let qi = 0; qi < q.length; qi++) {
+      const [cx, cy] = q[qi];
+      for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const nx = cx + dx, ny = cy + dy;
+        if (nx >= 0 && nx < MW && ny >= 0 && ny < MH && mLand[ny][nx] && compId[ny][nx] === -1) { compId[ny][nx] = cid; q.push([nx, ny]); }
+      }
+    }
+    compCells.push(q);
+  }
+  const p1Cid = compId[b1y][b1x], p2Cid = compId[MH - 1 - b1y][MW - 1 - b1x];
+  for (let cid = 0; cid < compCells.length; cid++) {
+    if (cid !== p1Cid && cid !== p2Cid && compCells[cid].length < 20) {
+      for (const [cx, cy] of compCells[cid]) mLand[cy][cx] = false;
+    }
+  }
+
+  const elevThresh = 0.62 + rng() * 0.08;
+  for (let y = 2; y < MH - 2; y++) for (let x = 2; x < MW - 2; x++) {
+    if (!mLand[y][x]) continue;
+    if (Math.hypot(x - b1x, y - b1y) < 7 || Math.hypot(x - (MW - 1 - b1x), y - (MH - 1 - b1y)) < 7) continue;
+    if (nElev(x, y) >= elevThresh) { mHeight[y][x] = 4; mDepth[y][x] = 3; }
+  }
+  for (let y = 2; y < MH - 2; y++) for (let x = 2; x < MW - 2; x++) {
+    if (!mLand[y][x] || mHeight[y][x] !== 4) continue;
+    let same = 0;
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) if (mLand[y + dy]?.[x + dx] && mHeight[y + dy][x + dx] === 4) same++;
+    if (same < 2) mHeight[y][x] = 2;
+  }
+  for (let y = 2; y < MH - 2; y++) for (let x = 2; x < MW - 2; x++) {
+    if (!mLand[y][x] || mHeight[y][x] !== 2) continue;
+    const adjHigh = [[1,0],[-1,0],[0,1],[0,-1]].some(([dx, dy]) => mLand[y + dy]?.[x + dx] && mHeight[y + dy][x + dx] === 4);
+    if (adjHigh && ((x + y) % 5 === 0 || (x % 6 === 0 && y % 6 <= 1))) setMSym(x, y, 3, 2);
+  }
+
+  for (let my = 0; my < MH; my++) for (let mx = 0; mx < MW; mx++) {
+    if (!mLand[my][mx]) continue;
+    for (let dy = 0; dy < MC; dy++) for (let dx = 0; dx < MC; dx++) {
+      const gx = OX + mx * MC + dx, gy = OY + my * MC + dy;
+      if (gx >= 0 && gx < COLS && gy >= 0 && gy < ROWS) { land[gy][gx] = true; heights[gy][gx] = mHeight[my][mx]; depths[gy][gx] = mDepth[my][mx]; }
+    }
+  }
+
+  const paintRoadSym = (gx, gy, rad = 2) => {
+    const bx = gx & ~1, by = gy & ~1;
+    for (let oy = -rad; oy <= rad; oy += 2) for (let ox = -rad; ox <= rad; ox += 2) {
+      for (const [cx, cy] of [[bx + ox, by + oy], [COLS - 2 - (bx + ox), ROWS - 2 - (by + oy)]]) {
+        if (cx < 2 || cx >= COLS - 3 || cy < 2 || cy >= ROWS - 3) continue;
+        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+          const x = cx + dx, y = cy + dy;
+          if (land[y]?.[x]) { roads[y][x] = true; if (heights[y][x] === 4) heights[y][x] = 3; }
+        }
+      }
+    }
+  };
+  for (const pts of roadPts) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const ax = OX + pts[i][0] * MC + 2, ay = OY + pts[i][1] * MC + 2;
+      const bx = OX + pts[i + 1][0] * MC + 2, by = OY + pts[i + 1][1] * MC + 2;
+      const st = Math.max(Math.abs(bx - ax), Math.abs(by - ay), 1);
+      for (let s = 0; s <= st; s++) paintRoadSym(Math.round(ax + (bx - ax) * (s / st)), Math.round(ay + (by - ay) * (s / st)), 2);
+    }
+  }
+
+  const p1Start = { gx: OX + b1x * MC + 2, gy: OY + b1y * MC + 2 };
+  const p2Start = { gx: COLS - 1 - p1Start.gx, gy: ROWS - 1 - p1Start.gy };
+  const riverCount = 1 + Math.floor(rng() * 2);
+  for (let rIdx = 0; rIdx < riverCount; rIdx++) {
+    let wx = OX + (22 + Math.floor(rng() * 42)) * MC, wy = OY + (10 + Math.floor(rng() * 40)) * MC;
+    const ang0 = rng() * Math.PI * 2;
+    for (let s = 0; s < 30; s++) {
+      const a = ang0 + Math.sin(s * 0.35) * 0.9; wx += Math.cos(a) * 3.2; wy += Math.sin(a) * 3.2;
+      const gx = Math.round(wx), gy = Math.round(wy);
+      if (Math.hypot(gx - p1Start.gx, gy - p1Start.gy) < 22 || Math.hypot(gx - p2Start.gx, gy - p2Start.gy) < 22) continue;
+      for (const [cx, cy] of [[gx, gy], [COLS - 1 - gx, ROWS - 1 - gy]]) {
+        for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
+          const x = cx + ox, y = cy + oy;
+          if (x >= 2 && x < COLS - 2 && y >= 2 && y < ROWS - 2 && land[y][x] && !roads[y][x] && ox * ox + oy * oy <= 5) {
+            water[y][x] = true; if (heights[y][x] >= 2) heights[y][x] = Math.max(0, heights[y][x] - 1);
+          }
+        }
+      }
+    }
+  }
+
+  const towers = [];
+  const towerOk = (gx, gy) => {
+    if (gx < 10 || gx >= COLS - 14 || gy < 10 || gy >= ROWS - 14) return false;
+    if (Math.hypot(gx - p1Start.gx, gy - p1Start.gy) < 26 || Math.hypot(gx - p2Start.gx, gy - p2Start.gy) < 26) return false;
+    if (towers.some(t => Math.hypot(t.gx - gx, t.gy - gy) < 28)) return false;
+    const baseH = heights[gy][gx];
+    for (let y = gy; y < gy + 4; y++) for (let x = gx; x < gx + 4; x++) {
+      if (!land[y][x] || water[y][x] || roads[y][x] || heights[y][x] !== baseH) return false;
+    }
+    let validRing = 0;
+    for (let y = gy - 4; y < gy + 8; y++) for (let x = gx - 4; x < gx + 8; x++) {
+      if (x >= gx && x < gx + 4 && y >= gy && y < gy + 4) continue;
+      if (land[y]?.[x] && !water[y][x] && !rocks[y][x] && heights[y][x] === baseH) validRing++;
+    }
+    return validRing >= 103;
+  };
+  const addTowerPair = (gx, gy) => {
+    const mx = COLS - 4 - gx, my = ROWS - 4 - gy;
+    if (!towerOk(gx, gy) || Math.hypot(gx - mx, gy - my) < 26) return false;
+    towers.push({ gx, gy, w:4, h:4 }, { gx:mx, gy:my, w:4, h:4 });
+    return true;
+  };
+  for (const isl of islands.slice(0, 1)) addTowerPair(OX + isl.mx * MC - 2, OY + isl.my * MC - 2);
+  for (let tries = 0; tries < 280 && towers.length < 10; tries++) addTowerPair(14 + Math.floor(rng() * (COLS / 2 - 14)), 14 + Math.floor(rng() * (ROWS - 28)));
+
+  const veins = [];
+  const veinOk = (gx, gy) => {
+    if (gx < 8 || gx >= COLS - 12 || gy < 8 || gy >= ROWS - 12) return false;
+    if (Math.hypot(gx - p1Start.gx, gy - p1Start.gy) < 12 || Math.hypot(gx - p2Start.gx, gy - p2Start.gy) < 12) return false;
+    if (towers.some(t => gx <= t.gx + 7 && gx + 3 >= t.gx - 4 && gy <= t.gy + 7 && gy + 3 >= t.gy - 4)) return false;
+    if (veins.some(v => Math.hypot(v.gx - gx, v.gy - gy) < 22)) return false;
+    const baseH = heights[gy + 1][gx + 1];
+    for (let y = gy - 1; y < gy + 4; y++) for (let x = gx - 1; x < gx + 4; x++) {
+      if (!land[y]?.[x] || water[y][x] || roads[y][x] || heights[y][x] !== baseH) return false;
+    }
+    return true;
+  };
+  const addVeinPair = (gx, gy) => {
+    const mx = COLS - 3 - gx, my = ROWS - 3 - gy;
+    if (!veinOk(gx, gy) || Math.hypot(gx - mx, gy - my) < 18) return false;
+    veins.push({ gx, gy, w:3, h:3 }, { gx:mx, gy:my, w:3, h:3 });
+    return true;
+  };
+  for (let tries = 0; tries < 60 && veins.length < 4; tries++) addVeinPair(p1Start.gx - 18 + Math.floor(rng() * 36), p1Start.gy - 28 + Math.floor(rng() * 56));
+  for (const isl of islands) { if (veins.length >= 16) break; addVeinPair(OX + isl.mx * MC + 4, OY + isl.my * MC - 2); }
+  for (let tries = 0; tries < 280 && veins.length < 16; tries++) addVeinPair(14 + Math.floor(rng() * (COLS / 2 - 14)), 14 + Math.floor(rng() * (ROWS - 28)));
+
+  if (window.ART?.setGrid) window.ART.setGrid(COLS, ROWS);
+  const props = [];
+  let nextPropId = 1;
+
+  const canStampProp2x2 = (col, r, pad = 1) => {
+    if (col < 4 || col >= COLS - 6 || r < 4 || r >= ROWS - 6) return false;
+    if (Math.hypot(col + 1 - p1Start.gx, r + 1 - p1Start.gy) < 15) return false;
+    if (Math.hypot(col + 1 - p2Start.gx, r + 1 - p2Start.gy) < 15) return false;
+    if (towers.some(t => col <= t.gx + t.w + 2 && col + 2 >= t.gx - 2 && r <= t.gy + t.h + 2 && r + 2 >= t.gy - 2)) return false;
+    if (veins.some(v => col <= v.gx + v.w + 1 && col + 2 >= v.gx - 1 && r <= v.gy + v.h + 1 && r + 2 >= v.gy - 1)) return false;
+    const h0 = heights[r][col];
+    for (let y = r - pad; y < r + 2 + pad; y++) {
+      for (let x = col - pad; x < col + 2 + pad; x++) {
+        if (!land[y]?.[x] || water[y][x] || roads[y][x]) return false;
+        if (x >= col && x < col + 2 && y >= r && y < r + 2) {
+          if (rocks[y][x] || heights[y][x] !== h0) return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  const addPropSym = (col, r, pk) => {
+    const bx = col & ~1, by = r & ~1;
+    const mx = (COLS - 2 - bx) & ~1, my = (ROWS - 2 - by) & ~1;
+    if (bx === mx && by === my) return false;
+    if (!canStampProp2x2(bx, by, 1) || !canStampProp2x2(mx, my, 1)) return false;
+    const def = PROP_DEFS[pk] || PROP_DEFS.tree1;
+    for (const [cx, cy] of [[bx, by], [mx, my]]) {
+      const subs = [[cx, cy], [cx + 1, cy], [cx, cy + 1], [cx + 1, cy + 1]];
+      for (const [x, y] of subs) rocks[y][x] = true;
+      const p = window.ART ? window.ART.gridToIso(cx + 1, cy + 1) : { x: 0, y: 0 };
+      const sPt = window.ART ? window.ART.gridToIso(cx + 2, cy + 2) : { x: 0, y: 0 };
+      props.push({
+        id: nextPropId++, col: cx, r: cy, pk, kind: def.kind, subs,
+        x: (cx + 1) * TILE, y: (cy + 1) * TILE, ix: p.x, iy: p.y, sy: sPt.y,
+        hp: def.hp, maxHp: def.hp, armor: def.armor, lumber: def.lumber, stone: def.stone, lastHitOwner: 0
+      });
+    }
+    return true;
+  };
+
+  // Ruins (restrained: ~14 symmetrical pairs)
+  for (let tries = 0, cnt = 0; tries < 140 && cnt < 14; tries++) {
+    const rx = (16 + Math.floor(rng() * (COLS / 2 - 20))) & ~1;
+    const ry = (12 + Math.floor(rng() * (ROWS - 24))) & ~1;
+    if (addPropSym(rx, ry, rng() < 0.5 ? 'ruin1' : 'ruin2')) cnt++;
+  }
+  // Rocks (~38 symmetrical clusters of 1-3 blocks)
+  for (let tries = 0, clusters = 0; tries < 220 && clusters < 38; tries++) {
+    const rx = (12 + Math.floor(rng() * (COLS / 2 - 14))) & ~1;
+    const ry = (10 + Math.floor(rng() * (ROWS - 20))) & ~1;
+    if (!addPropSym(rx, ry, rng() < 0.5 ? 'rock1' : 'rock2')) continue;
+    clusters++;
+    const extra = Math.floor(rng() * 3);
+    for (let e = 0; e < extra; e++) {
+      addPropSym(rx + (Math.floor(rng() * 3) - 1) * 2, ry + (Math.floor(rng() * 3) - 1) * 2, rng() < 0.5 ? 'rock1' : 'rock2');
+    }
+  }
+  // Forest groves (lots of trees) + scattered solo trees
+  for (let tries = 0, groves = 0; tries < 260 && groves < 32; tries++) {
+    const gx = (10 + Math.floor(rng() * (COLS / 2 - 12))) & ~1;
+    const gy = (8 + Math.floor(rng() * (ROWS - 16))) & ~1;
+    if (!addPropSym(gx, gy, rng() < 0.55 ? 'tree1' : 'tree2')) continue;
+    groves++;
+    const count = 5 + Math.floor(rng() * 7);
+    for (let t = 0; t < count; t++) {
+      const ox = (Math.floor(rng() * 7) - 3) * 2, oy = (Math.floor(rng() * 7) - 3) * 2;
+      if ((ox || oy) && Math.abs(ox) + Math.abs(oy) <= 8) addPropSym(gx + ox, gy + oy, rng() < 0.55 ? 'tree1' : 'tree2');
+    }
+  }
+  for (let tries = 0, solo = 0; tries < 420 && solo < 65; tries++) {
+    const tx = (10 + Math.floor(rng() * (COLS / 2 - 12))) & ~1;
+    const ty = (8 + Math.floor(rng() * (ROWS - 16))) & ~1;
+    if (addPropSym(tx, ty, rng() < 0.55 ? 'tree1' : 'tree2')) solo++;
+  }
+
+  return { cols: COLS, rows: ROWS, land, rocks, water, roads, heights, depths, veins, towers, props, p1: p1Start, p2: p2Start };
+}
