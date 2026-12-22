@@ -1,4 +1,4 @@
-// sim.js — Core Simulation, Terrain Modifiers, Destructible Props, Combat, Economy & AI
+// sim.js — Core Simulation, Terrain Modifiers, Destructible Props, Card Burner/Spawner, Combat & AI
 import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, TOWER_DEFS, AI_PROFILES, parseSpellEffects } from './data.js';
 import { mulberry32, shuffle, generateProceduralMap } from './mapgen.js';
 
@@ -193,6 +193,38 @@ export function reorderHandCard(state, owner, fromIdx, toIdx) {
   return true;
 }
 
+export function burnCardAtBldg(data, state, ui, owner, idx, bldgId) {
+  const ps = state.p[owner];
+  const b = state.buildings.find(x => x.id === bldgId && x.owner === owner);
+  if (!ps || !b || idx < 0 || idx >= ps.hand.length) return false;
+  const sd = getStructDef(data, b.cardId);
+  if (!sd?.cardBurner) return false;
+  const [removedId] = ps.hand.splice(idx, 1);
+  const cName = data.CARDS[removedId]?.name || removedId;
+  addRing(state, b.x, b.y, Math.max(b.w, b.h) * 0.75, '#fb923c');
+  addText(state, b.x, b.y, `REMOVED ${cName}!`, '#fb923c');
+  sfxAt(state, 'destroy', b.x, b.y);
+  if (owner === state.myId) ui.onHudDirty?.();
+  return true;
+}
+
+function resolveSpawnCard(data, spec) {
+  const s = String(spec || '').trim();
+  if (!s) return null;
+  if (data.CARDS[s]) return s;
+  const low = s.toLowerCase();
+  if (low.includes('|')) {
+    const opts = s.split('|').map(x => x.trim()).filter(x => !!data.CARDS[x]);
+    return opts.length ? opts[Math.floor(Math.random() * opts.length)] : null;
+  }
+  let pool = [];
+  if (low === 'random') pool = Object.keys(data.CARDS);
+  else if (low === 'rare') pool = Object.values(data.CARDS).filter(c => c.rare).map(c => c.id);
+  else if (low === 'unit' || low === 'spell' || low === 'building') pool = Object.values(data.CARDS).filter(c => c.kind === low).map(c => c.id);
+  else if (low === 'shop') pool = data.SHOP_WEIGHTS.map(([id]) => id).filter(id => !!data.CARDS[id]);
+  return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+}
+
 export function findOpenSpot(state, wx, wy) {
   const gx = Math.floor(wx / TILE), gy = Math.floor(wy / TILE);
   if (!isBlocked(state, gx, gy)) return { x: wx, y: wy };
@@ -250,7 +282,7 @@ export function placeBuilding(data, state, owner, structId, gx, gy, free = false
   const cx = (gx + w / 2) * TILE, cy = (gy + h / 2) * TILE, hp = c.hp || 200;
   const bObj = {
     id: state.nextId++, owner, cardId: structId, gx, gy, w, h, x: cx, y: cy, lvl: 1, hp, maxHp: hp, oh: 0,
-    timer: c.interval ? c.interval * 0.35 : 0, atkCd: 0,
+    timer: c.interval ? c.interval * 0.35 : 0, cardTimer: 0, atkCd: 0,
     dropT: free ? 1 : 0, dropDur: 0.28, landed: !!free
   };
   state.buildings.push(bObj);
@@ -880,6 +912,27 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         }
         if (!boosted) addRing(state, b.x, b.y, Math.max(b.w, b.h) * 0.6, b.owner === 1 ? '#5eead4' : '#fb7185');
         sfxAt(state, 'spawn', b.x, b.y);
+      }
+    }
+    if (c.spawnCard && c.cardInterval > 0) {
+      b.cardTimer = (b.cardTimer || 0) + dt;
+      if (b.cardTimer >= c.cardInterval) {
+        b.cardTimer -= c.cardInterval;
+        const cnt = c.cardCount || 1;
+        let spawnedName = '';
+        for (let i = 0; i < cnt; i++) {
+          const cid = resolveSpawnCard(data, c.spawnCard);
+          if (!cid) continue;
+          giveCardToHand(data, state, ui, b.owner, cid);
+          spawnedName = data.CARDS[cid]?.name || cid;
+          if (b.owner === state.myId) { ui.onDrawAnim?.(cid); ui.onSfxUI?.('draw'); }
+          else if (state.pvpMode === 'host' && b.owner === 2) state.netEvents.push({ t:'draw', id:cid });
+        }
+        if (spawnedName) {
+          addRing(state, b.x, b.y, Math.max(b.w, b.h) * 0.7, '#67e8f9');
+          addText(state, b.x, b.y, cnt > 1 ? `+${cnt} ${spawnedName}` : `+${spawnedName}`, '#67e8f9');
+          sfxAt(state, 'spawn', b.x, b.y);
+        }
       }
     }
     if (c.range && (b.atkCd -= dt * bns[b.owner].atkSpd) <= 0) {

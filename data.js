@@ -121,12 +121,17 @@ export async function loadGameData() {
 
   for (const r of sRows) {
     if (!r.id) continue;
+    const spCard = r.spawnCard || '';
+    const cIv = hasVal(r.cardInterval) ? Math.max(0.5, numVal(r.cardInterval, 10))
+      : (spCard ? (hasVal(r.interval) && !r.unit ? Math.max(0.5, numVal(r.interval, 10)) : 12) : 0);
     STRUCTURES[r.id] = {
       id: r.id, name: r.name || r.id, bType: r.bType || 'support', w: numVal(r.w, 2), h: numVal(r.h, 2), hp: numVal(r.hp, 200),
       income: numVal(r.income, 0), wheatIncome: numVal(r.wheatIncome, 0), stoneIncome: numVal(r.stoneIncome, 0),
       drawSpd: numVal(r.drawSpd, 0), opDrawSlow: numVal(r.opDrawSlow, 0),
       unit: r.unit || '', count: Math.max(1, Math.floor(numVal(r.count, 1))),
       interval: hasVal(r.interval) ? Math.max(0.5, numVal(r.interval, 8.0)) : 0,
+      spawnCard: spCard, cardCount: Math.max(1, Math.floor(numVal(r.cardCount, 1))), cardInterval: cIv,
+      cardBurner: boolVal(r.cardBurner),
       range: numVal(r.range, 0), dmg: numVal(r.dmg, 0), cd: Math.max(0.1, numVal(r.cd, 1.0)), splash: numVal(r.splash, 0),
       healPerSec: numVal(r.healPerSec, 0), healRadius: numVal(r.healRadius, 120),
       adjGold: numVal(r.adjGold, 0), adjDmg: numVal(r.adjDmg, 0), adjArmor: numVal(r.adjArmor, 0), adjSpawn: numVal(r.adjSpawn, 0),
@@ -152,6 +157,10 @@ export async function loadGameData() {
     if (hasVal(r.unit)) card.unit = r.unit; else if (sDef && sDef.unit) card.unit = sDef.unit;
     if (hasVal(r.count)) card.count = Math.max(1, Math.floor(numVal(r.count, 1))); else if (sDef && sDef.unit) card.count = sDef.count;
     if (hasVal(r.interval)) card.interval = Math.max(0.5, numVal(r.interval, 8.0)); else if (sDef && sDef.interval) card.interval = sDef.interval;
+    if (hasVal(r.spawnCard)) card.spawnCard = r.spawnCard; else if (sDef && sDef.spawnCard) card.spawnCard = sDef.spawnCard;
+    if (hasVal(r.cardCount)) card.cardCount = Math.max(1, Math.floor(numVal(r.cardCount, 1))); else if (sDef && sDef.spawnCard) card.cardCount = sDef.cardCount;
+    if (hasVal(r.cardInterval)) card.cardInterval = Math.max(0.5, numVal(r.cardInterval, 10)); else if (sDef && sDef.cardInterval) card.cardInterval = sDef.cardInterval;
+    if (boolVal(r.cardBurner)) card.cardBurner = true; else if (sDef && sDef.cardBurner) card.cardBurner = true;
     if (hasVal(r.range)) card.range = numVal(r.range, 0); else if (sDef && sDef.range) card.range = sDef.range;
     if (hasVal(r.dmg)) card.dmg = numVal(r.dmg, 0); else if (sDef && sDef.dmg) card.dmg = sDef.dmg;
     if (hasVal(r.cd)) card.cd = Math.max(0.1, numVal(r.cd, 1.0)); else if (sDef && sDef.range) card.cd = sDef.cd;
@@ -185,12 +194,15 @@ export async function loadGameData() {
     CARDS[card.id] = card;
 
     if (kind === 'building' && !STRUCTURES[structId]) {
+      const sc = card.spawnCard || '';
+      const scIv = card.cardInterval || (sc ? (card.interval && !card.unit ? card.interval : 12) : 0);
       STRUCTURES[structId] = {
         id: structId, name: card.name, bType: card.bType, w: card.w || 2, h: card.h || 2, hp: card.hp || 200,
         income: card.income || 0, wheatIncome: numVal(r.wheatIncome, structId === 'farm' ? 0.8 : (structId === 'estate' ? 2.0 : 0)),
         stoneIncome: numVal(r.stoneIncome, structId === 'quarry' ? 1.6 : 0),
         drawSpd: numVal(r.drawSpd, 0), opDrawSlow: numVal(r.opDrawSlow, 0),
         unit: card.unit || '', count: card.count || 1, interval: card.interval || 0,
+        spawnCard: sc, cardCount: card.cardCount || 1, cardInterval: scIv, cardBurner: !!card.cardBurner,
         range: card.range || 0, dmg: card.dmg || 0, cd: card.cd || 1.0, splash: card.splash || 0,
         healPerSec: structId === 'sanctum' ? 20 : (structId === 'shrine' ? 11 : 0),
         healRadius: structId === 'sanctum' ? 155 : 120,

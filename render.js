@@ -1,6 +1,6 @@
-// render.js — Isometric World Renderer, Elevation Sorting, Unit Drop-In, Props & Minimap
+// render.js — Isometric World Renderer, Elevation Sorting, Unit Drop-In, Props, Card Burner/Spawner Bars & Minimap
 import { TILE, MAX_HEIGHT } from './data.js';
-import { getStructDef, getHeight, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
+import { getStructDef, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
 
 export function isoToGridH(state, ix, iy) {
   const elevPx = (window.ART && window.ART.ELEV_PX) || 7;
@@ -81,7 +81,15 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
 
   if (dragCard && dragCard.mode === 'play' && data.CARDS[dragCard.id] && mouse.gx >= 0 && mouse.gx < state.cols && mouse.gy >= 0 && mouse.gy < state.rows) {
     const c = data.CARDS[dragCard.id];
-    if (c.kind === 'building') {
+    const hovB = getBldgAt(state, mouse.gx, mouse.gy);
+    const burnB = (hovB && hovB.owner === state.myId && getStructDef(data, hovB.cardId)?.cardBurner) ? hovB : null;
+
+    if (burnB) {
+      const bz = getHeight(state, burnB.gx, burnB.gy);
+      ctx.save(); if (bz) ctx.translate(0, -bz * ELEV_PX);
+      ART.drawIsoPoly(ctx, burnB.gx, burnB.gy, burnB.w, burnB.h, 'rgba(251, 146, 60, 0.38)', '#fb923c', 2.5);
+      ctx.restore();
+    } else if (c.kind === 'building') {
       for (const b of state.buildings) if (b.owner !== state.myId) ART.drawIsoPoly(ctx, b.gx - 4, b.gy - 4, b.w + 8, b.h + 8, 'rgba(251,113,133,0.10)', null);
       const sId = c.structure || dragCard.id, sc = getStructDef(data, sId) || c, w = sc.w || 2, h = sc.h || 2;
       const gx = Math.floor(mouse.wx / TILE - (w - 1) / 2), gy = Math.floor(mouse.wy / TILE - (h - 1) / 2);
@@ -178,7 +186,17 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
         ctx.fillStyle = '#090d14'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw, 3);
         ctx.fillStyle = b.owner === state.myId ? '#4ade80' : '#fb7185'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw * Math.max(0, b.hp / b.maxHp), 3);
         if (b.oh > 0) { ctx.fillStyle = '#67e8f9'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 9, bw * Math.min(1, b.oh / 50), 2); }
-        if (c && c.bType === 'barracks') { ctx.fillStyle = '#090d14'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 2, bw, 2.5); ctx.fillStyle = '#f5c451'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 2, bw * Math.min(1, b.timer / (c.interval || 9)), 2.5); }
+        const hasUnitSpawn = c && c.bType === 'barracks' && c.unit;
+        const hasCardSpawn = c && c.spawnCard && c.cardInterval > 0;
+        if (hasUnitSpawn) {
+          ctx.fillStyle = '#090d14'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 2, bw, 2.5);
+          ctx.fillStyle = '#f5c451'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 2, bw * Math.min(1, b.timer / (c.interval || 9)), 2.5);
+        }
+        if (hasCardSpawn) {
+          const cy = top.y - zOff + (hasUnitSpawn ? 1 : -2);
+          ctx.fillStyle = '#090d14'; ctx.fillRect(top.x - bw / 2, cy, bw, 2.5);
+          ctx.fillStyle = '#67e8f9'; ctx.fillRect(top.x - bw / 2, cy, bw * Math.min(1, (b.cardTimer || 0) / c.cardInterval), 2.5);
+        }
       }
       ctx.restore();
     } else {
@@ -208,8 +226,9 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
 
   for (const p of state.projectiles) {
     const pt = isoPos(p.x / TILE, p.y / TILE, getHeight(state, Math.floor(p.x / TILE), Math.floor(p.y / TILE)));
-    const pw = p.pw || (p.splash ? 7 : 5), ph = p.ph || (p.splash ? 7 : 3);
-    ctx.fillStyle = p.color; ctx.fillRect(Math.round(pt.x - pw / 2), Math.round(pt.y - 10 - ph / 2), pw, ph);
+    const pw = Math.min(24, p.pw || (p.splash ? 7 : 5)), ph = Math.min(24, p.ph || (p.splash ? 7 : 3));
+    ctx.fillStyle = (typeof p.color === 'string' && !/^\d+$/.test(p.color)) ? p.color : '#fde047';
+    ctx.fillRect(Math.round(pt.x - pw / 2), Math.round(pt.y - 10 - ph / 2), pw, ph);
   }
   for (const ef of state.effects) {
     const p = ef.t / ef.dur, ez = ef.x !== undefined ? getHeight(state, Math.floor(ef.x / TILE), Math.floor(ef.y / TILE)) : 0;
@@ -243,7 +262,7 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
       drawPixelNum(ctx, ef.text, pt.x + ef.vx * ef.t + ((ef.scary && ef.big) ? Math.sin(ef.t * 60) * 1.1 : 0), pt.y - ef.z - (Math.sin(p * Math.PI) * 14 + p * 8), ef.big ? (ef.scary ? 1.55 : 1.45) : (ef.scary ? 1.25 : 1.1), ef.color);
     } else {
       const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
-      ctx.fillStyle = ef.color; ctx.font = 'bold 10px "Silkscreen", monospace'; ctx.textAlign = 'center'; ctx.fillText(ef.text, pt.x, pt.y - 24 - ef.t * 20);
+      ctx.fillStyle = ef.color; ctx.font = 'bold 15px "Jersey 10", monospace'; ctx.textAlign = 'center'; ctx.fillText(ef.text, pt.x, pt.y - 24 - ef.t * 20);
     }
     ctx.restore();
   }
@@ -274,7 +293,7 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
   if (paused) {
     ctx.fillStyle = 'rgba(10,17,22,0.82)'; ctx.fillRect(viewW / 2 - 105, 18, 210, 34);
     ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 2; ctx.strokeRect(viewW / 2 - 105, 18, 210, 34);
-    ctx.fillStyle = '#f5c451'; ctx.font = '14px "Silkscreen", monospace'; ctx.textAlign = 'center'; ctx.fillText('PAUSED (Space)', viewW / 2, 40);
+    ctx.fillStyle = '#f5c451'; ctx.font = '22px "Jersey 10", monospace'; ctx.textAlign = 'center'; ctx.fillText('PAUSED (Space)', viewW / 2, 42);
   }
   if (lastErr) {
     ctx.fillStyle = 'rgba(127,29,29,0.9)'; ctx.fillRect(16, 16, 540, 28);

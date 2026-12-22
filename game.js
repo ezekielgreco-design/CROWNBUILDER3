@@ -1,9 +1,9 @@
-// game.js — Entry Point, Input, Contextual Card Dragging, Tooltips & Main Loop
+// game.js — Entry Point, Input, Contextual Card Dragging, Card Burner Drop, Tooltips & Main Loop
 import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, CLS_TAG, PROP_DEFS, loadGameData } from './data.js';
 import {
   getStructDef, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein,
   findOpenSpot, canPlace, initMatch, giveCardToHand, playHandCard, reorderHandCard,
-  rollShop, addRing, stepSimulation
+  burnCardAtBldg, rollShop, addRing, sfxAt, stepSimulation
 } from './sim.js';
 import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
 import { isoToGridH, mmRect, draw } from './render.js';
@@ -208,6 +208,12 @@ function updateCoords(e) {
   mouse.wx = g.gx * TILE; mouse.wy = g.gy * TILE; mouse.gx = Math.floor(g.gx); mouse.gy = Math.floor(g.gy);
 }
 
+function getBurnTargetBldg() {
+  if (!state || mouse.gx < 0 || mouse.gx >= state.cols || mouse.gy < 0 || mouse.gy >= state.rows) return null;
+  const b = getBldgAt(state, mouse.gx, mouse.gy);
+  return (b && b.owner === state.myId && getStructDef(data, b.cardId)?.cardBurner) ? b : null;
+}
+
 function panToMinimap(sx, sy) {
   const m = mmRect(viewW);
   cam.x = ((sx - m.x) / m.w) * worldSz.w - (viewW / cam.zoom) / 2;
@@ -268,11 +274,18 @@ function showTooltip(e) {
 
   const b = getBldgAt(state, mouse.gx, mouse.gy);
   if (b) {
-    const sDef = data.STRUCTURES[b.cardId], cDef = data.CARDS[b.cardId], name = sDef?.name || cDef?.name || b.cardId, desc = cDef?.desc || '';
+    const sDef = data.STRUCTURES[b.cardId], cDef = data.CARDS[b.cardId], sd = sDef || cDef;
+    const name = sDef?.name || cDef?.name || b.cardId, desc = cDef?.desc || '';
     const own = b.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : '<span style="color:var(--red)">Enemy</span>';
     const ohStr = b.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(b.oh)} OH)</span>` : '';
     let extra = '';
-    if (sDef?.veinHalf || b.cardId === 'mine') extra = mineOnVein(state, b) ? '<br><span style="color:var(--gold)">On Vein (100% yield)</span>' : '<br><span style="color:var(--mut)">Off Vein (50% yield)</span>';
+    if (sd?.veinHalf || b.cardId === 'mine') extra += mineOnVein(state, b) ? '<br><span style="color:var(--gold)">On Vein (100% yield)</span>' : '<br><span style="color:var(--mut)">Off Vein (50% yield)</span>';
+    if (sd?.cardBurner && b.owner === state.myId) extra += '<br><span style="color:#fb923c">Drop a card here to remove it from your deck.</span>';
+    if (sd?.spawnCard && sd.cardInterval > 0) {
+      const rem = Math.max(0, sd.cardInterval - (b.cardTimer || 0)).toFixed(1);
+      const spName = data.CARDS[sd.spawnCard]?.name || sd.spawnCard;
+      extra += `<br><span style="color:var(--cyn)">Spawns ${sd.cardCount > 1 ? `${sd.cardCount}× ` : ''}${spName} every ${sd.cardInterval}s (${rem}s)</span>`;
+    }
     tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY - 10) + 'px';
     tip.innerHTML = `<b>${name}</b> — ${own}<br>HP: ${Math.ceil(b.hp)}/${b.maxHp}${ohStr}` + (desc ? `<br><span style="color:#d0e0da">${desc}</span>` : '') + extra;
     return;
@@ -313,7 +326,7 @@ window.addEventListener('mousemove', e => {
       const c = data.CARDS[dragCard.id];
       if (inHandZone) {
         dragCard.mode = 'reorder';
-        document.getElementById('ghost').style.display = 'none';
+        const g = document.getElementById('ghost'); g.style.display = 'none'; g.style.borderColor = '';
         if (c) showFloatingReorderCard(c, e.clientX, e.clientY);
 
         const cards = [...hr.children];
@@ -334,7 +347,14 @@ window.addEventListener('mousemove', e => {
         dragCard.mode = 'play';
         document.getElementById('drag-card-float').style.display = 'none';
         const g = document.getElementById('ghost');
-        g.innerHTML = `<div>${c?.name || dragCard.id}</div><div style="color:var(--mut);font-size:9px">Drop on map</div>`;
+        const burnB = getBurnTargetBldg();
+        if (burnB) {
+          g.innerHTML = `<div style="color:#fb923c">${c?.name || dragCard.id}</div><div style="color:#fdba74;font-size:9px">Drop to REMOVE from deck</div>`;
+          g.style.borderColor = '#fb923c';
+        } else {
+          g.innerHTML = `<div>${c?.name || dragCard.id}</div><div style="color:var(--mut);font-size:9px">Drop on map</div>`;
+          g.style.borderColor = '';
+        }
         g.style.display = 'block';
         moveGhost(e.clientX, e.clientY);
       }
@@ -363,7 +383,7 @@ window.addEventListener('mouseup', e => {
   if (e.button === 2 && rightDrag) { if (!rightDrag.moved) state.selectedUnits.clear(); rightDrag = null; return; }
   miniDrag = false;
   if (dragCard && e.button === 0) {
-    document.getElementById('ghost').style.display = 'none';
+    const g = document.getElementById('ghost'); g.style.display = 'none'; g.style.borderColor = '';
     const fl = document.getElementById('drag-card-float');
     fl.style.display = 'none'; delete fl.dataset.cid;
 
@@ -376,7 +396,17 @@ window.addEventListener('mouseup', e => {
     if (dragCard.mode === 'play' && onMap) {
       updateCoords(e);
       const c = data.CARDS[dragCard.id];
-      if (c && state.pvpMode === 'guest') {
+      const burnB = getBurnTargetBldg();
+      if (burnB) {
+        if (state.pvpMode === 'guest') {
+          if (dragCard.curIdx !== dragCard.origIdx) window.NET.send({ type:'REORDER', from: dragCard.origIdx, to: dragCard.curIdx, id: dragCard.id });
+          window.NET.send({ type:'BURN_CARD', idx: dragCard.curIdx, id: dragCard.id, bldgId: burnB.id });
+          state.p[2].hand.splice(dragCard.curIdx, 1);
+          sfxAt(state, 'destroy', burnB.x, burnB.y, false);
+        } else {
+          burnCardAtBldg(data, state, ui, 1, dragCard.curIdx, burnB.id);
+        }
+      } else if (c && state.pvpMode === 'guest') {
         const sId = c.structure || dragCard.id, sc = getStructDef(data, sId) || c;
         const gx = Math.floor(mouse.wx / TILE - ((sc.w || 2) - 1) / 2), gy = Math.floor(mouse.wy / TILE - ((sc.h || 2) - 1) / 2);
         const ok = c.kind === 'building' ? canPlace(data, state, 2, sId, gx, gy).ok : (c.kind !== 'unit' || !!data.UNITS[c.unit]?.flying || !!findOpenSpot(state, mouse.wx, mouse.wy));
