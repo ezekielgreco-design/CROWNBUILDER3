@@ -43,5 +43,5 @@ eclipse_titan,Eclipse Colossus,unit,titan,0,eclipse,1,,,,,,,,0,0,0,1,1,0,0,1,ecl
 sanctum,Blossom Sanctum,building,support,0,,,,,,,,,,0,0,0,0,1,0,0,1,sanctum,RARE Big AoE heal + buffs adj. +35% Dmg!,,,,,,
 monolith,Void Monolith,building,support,0,,,,,,,,,,0,0,0,0,1,0,0,1,monolith,RARE Rapid arcane splash obelisk!,,,,,,
 midas,Midas Vault,building,econ,0,,,,,,,,,,0,0,0,0,1,0,0,1,midas,RARE Generates +3.8g/s anywhere!,,,,,,
-risenearth,Risen Earth,spell,spell,10,,,1,95,,,,,damage+raise,0,2,0,0,0,0,7,0,risenearth,Raise the ground.,,,,,,
+risenearth,Risen Earth,spell,spell,100,,,95,95,,,,,damage+raise,0,2,0,0,0,0,7,0,risenearth,95 AOE Damage and raise the ground.,,,,,,
 fistofagai,Fist of Gaia,spell,spell,500,,,777,150,,,,,damage+raise,0,3,0,0,0,0,1,0,risenearth,Channel the wrath of Gaia.,,,,,,
