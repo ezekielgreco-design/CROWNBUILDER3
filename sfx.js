@@ -1,6 +1,11 @@
 // sfx.js — Procedural Web Audio Synthesizer with Camera-Focused Spatial Attenuation
 window.SFX = (() => {
   let ac = null, master = null, muted = false;
+  // slider positions, 0..1, remembered between visits when the browser allows it
+  const saved = k => { try { const v = localStorage.getItem(k); return v === null ? 1 : Math.max(0, Math.min(1, Number(v) || 0)); } catch { return 1; } };
+  const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+  let sfxVol = saved('vol-sfx'), musicVol = saved('vol-music');
+  muted = sfxVol === 0;
   let camCX = 0, camCY = 0, viewW = 1200, viewH = 700;
   const lastAt = {};
 
@@ -8,8 +13,7 @@ window.SFX = (() => {
     hit: 65, bow: 75, boom: 95, heal: 350, spawn: 240, destroy: 120, frost: 160
   };
 
-  function ensure() {
-    if (muted) return false;
+  function ensureCtx() {
     if (!ac) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return false;
@@ -18,23 +22,102 @@ window.SFX = (() => {
       comp.threshold.value = -14;
       comp.ratio.value = 6;
       master = ac.createGain();
-      master.gain.value = 0.42;
+      master.gain.value = muted ? 0 : 0.42 * sfxVol;
       master.connect(comp);
       comp.connect(ac.destination);
     }
     if (ac.state === 'suspended') ac.resume();
     return ac.state === 'running';
   }
+  const ensure = () => !muted && ensureCtx();
+
+  // ---- Background music: assets/music.mp3 if present, otherwise the synth loop below ----
+  const MUSIC_VOL = 0.24, BPM = 62, STEP = 60 / BPM / 4;
+  const CHORDS = [ // MIDI notes, D dorian: Dm9, Bbmaj7, F add9, Cadd9
+    [50, 57, 60, 64, 65], [46, 53, 57, 62, 65], [41, 53, 57, 60, 67], [48, 55, 60, 62, 64]
+  ];
+  // harp: chord tone per 16th step (-1 = rest), two phrases that alternate
+  const HARP = [
+    [1, -1, -1, -1, 2, -1, -1, -1, 4, -1, -1, -1, -1, -1, -1, -1],
+    [-1, -1, -1, -1, 3, -1, -1, -1, 2, -1, -1, -1, 1, -1, -1, -1]
+  ];
+  let musicOn = musicVol > 0, bus = null, echo = null, step = 0, nextT = 0;
+  const song = new Audio('assets/music.mp3');
+  let useFile = null; // null until the browser knows whether the file exists
+  song.loop = true; song.volume = MUSIC_VOL * musicVol;
+  song.oncanplay = () => { useFile = true; };
+  song.onerror = () => { useFile = false; };
+
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+  function note(freq, t, dur, type, vol, attack, out) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(out);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+
+  function playStep(i, t) {
+    const chord = CHORDS[Math.floor(i / 32) % CHORDS.length], s = i % 16;
+    // strings: two slightly detuned voices per note with a slow swell
+    if (i % 32 === 0) chord.slice(1).forEach(m => {
+      note(hz(m) * 0.998, t, STEP * 40, 'triangle', 0.028, 3.0, bus);
+      note(hz(m) * 1.002, t, STEP * 40, 'sine', 0.028, 3.0, bus);
+    });
+    if (i % 32 === 0) note(hz(chord[0] - 12), t, STEP * 32, 'sine', 0.1, 1.5, bus);
+    const p = HARP[Math.floor(i / 16) % 2][s];
+    if (p >= 0 && i >= 32) {
+      const f = hz(chord[p] + 12);
+      note(f, t, 2.4, 'sine', 0.05, 0.02, echo);
+      note(f * 2, t, 0.9, 'sine', 0.008, 0.02, echo);
+    }
+  }
+
+  function initMusic() {
+    bus = ac.createGain(); bus.gain.value = MUSIC_VOL * musicVol; bus.connect(ac.destination);
+    echo = ac.createBiquadFilter(); echo.type = 'lowpass'; echo.frequency.value = 1500;
+    const delay = ac.createDelay(1), fb = ac.createGain();
+    delay.delayTime.value = STEP * 3; fb.gain.value = 0.42;
+    echo.connect(bus); echo.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(bus);
+  }
+
+  setInterval(() => {
+    if (!musicOn || useFile !== false || !ac || ac.state !== 'running') return;
+    if (!bus) initMusic();
+    if (nextT < ac.currentTime) nextT = ac.currentTime + 0.05;
+    while (nextT < ac.currentTime + 1.2) { playStep(step++, nextT); nextT += STEP; }
+  }, 200);
+
+  function startMusic() {
+    if (!musicOn) return;
+    if (useFile === false) ensureCtx();
+    else if (song.paused) song.play().catch(() => {});
+  }
+  function setMusicVolume(v) {
+    musicVol = v; musicOn = v > 0; save('vol-music', v);
+    song.volume = MUSIC_VOL * v;
+    if (!musicOn) song.pause();
+    if (bus) bus.gain.setTargetAtTime(MUSIC_VOL * v, ac.currentTime, 0.05);
+    startMusic();
+  }
 
   window.addEventListener('pointerdown', ensure, { passive: true });
   window.addEventListener('keydown', ensure, { passive: true });
+  window.addEventListener('pointerdown', startMusic, { passive: true });
+  window.addEventListener('keydown', startMusic, { passive: true });
 
   function setCamera(cx, cy, vw, vh) { camCX = cx; camCY = cy; viewW = vw; viewH = vh; }
+  const applySfx = () => { if (master && ac) master.gain.setValueAtTime(muted ? 0 : 0.42 * sfxVol, ac.currentTime); };
+  function setSfxVolume(v) { sfxVol = v; muted = v === 0; save('vol-sfx', v); applySfx(); }
   function toggleMute() {
     muted = !muted;
-    if (master && ac) master.gain.setValueAtTime(muted ? 0 : 0.42, ac.currentTime);
+    if (!muted && sfxVol === 0) sfxVol = 1;
+    applySfx();
     return muted;
   }
+  const getVolumes = () => ({ sfx: muted ? 0 : sfxVol, music: musicVol });
 
   function tone(freq0, freq1, dur, type, vol, pan = 0, delay = 0) {
     if (!ensure() || vol <= 0.01) return;
@@ -156,5 +239,5 @@ window.SFX = (() => {
     }
   }
 
-  return { setCamera, toggleMute, playAt, playUI };
+  return { setCamera, toggleMute, setSfxVolume, setMusicVolume, getVolumes, playAt, playUI };
 })();

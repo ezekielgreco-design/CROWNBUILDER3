@@ -11,7 +11,7 @@ import { isoToGridH, mmRect, draw } from './render.js';
 const cvs = document.getElementById('game'), ctx = cvs.getContext('2d');
 const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
 
-let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'defense';
+let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'chill';
 let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:1.85 }, speedMult = 1, paused = false;
 let snapTimer = 0, chestAutoTimer = 0, toastTimer = null, rematch = { me:false, op:false }, pingT = 0;
 let keys = {}, dragCard = null, rightDrag = null, miniDrag = false, shopOpen = false, chestOpen = false;
@@ -140,8 +140,12 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   againBtn.textContent = mode ? 'Play Again (Rematch)' : 'Play Again';
 
   ['b-pause','b-1x','b-2x'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !!mode; });
-  document.getElementById('b-chill').classList.toggle('active', isChill);
-  document.getElementById('b-defense').classList.toggle('active', curGameMode === 'defense' && !mode);
+  document.getElementById('b-chill').classList.toggle('selected', isChill);
+  // Exactly one mode button is lit. The Endless button reads "Skirmish" while a regular AI match is running.
+  const endlessBtn = document.getElementById('b-defense');
+  endlessBtn.textContent = !mode && curGameMode === 'skirmish' ? '⚔ Skirmish' : '🛡 Endless';
+  endlessBtn.classList.toggle('selected', !mode && curGameMode !== 'chill');
+  document.getElementById('b-pvp').classList.toggle('selected', !!mode);
   document.getElementById('pill-eb').style.display = curGameMode === 'defense' ? 'none' : '';
   document.getElementById('pill-wave').style.display = curGameMode === 'defense' ? '' : 'none';
   document.getElementById('b-pause').classList.remove('active');
@@ -260,6 +264,36 @@ function showFloatingReorderCard(c, cx, cy) {
   fl.style.display = 'block';
   fl.style.left = cx + 'px';
   fl.style.top = cy + 'px';
+}
+
+// While aiming at the map, the card stays by the hand: it slides and leans after the cursor but never rises further
+function tetherCard(c, cx) {
+  const hand = document.getElementById('hand-row').getBoundingClientRect();
+  const x = Math.max(hand.left, Math.min(hand.right, cx));
+  showFloatingReorderCard(c, x, hand.top - 10);
+  const fl = document.getElementById('drag-card-float');
+  fl.classList.add('tethered');
+  const lean = Math.max(-8, Math.min(8, (cx - x) / 12 + (cx - (hand.left + hand.right) / 2) / 60));
+  fl.style.transform = `translate(-50%, -62%) scale(1.04) rotate(${lean}deg)`;
+}
+
+// Popup over the draw bar when gems turn into charge, at most once a second
+function gemPopup(ps) {
+  const used = Math.floor((ps.gemsUsed || 0) + 0.001), spent = used - (state.gemsShown || 0);
+  if (spent < 1 || performance.now() - (state.gemPopAt || 0) < 1000) return;
+  state.gemsShown = used; state.gemPopAt = performance.now();
+  const bar = document.getElementById('draw-bar-wrap').getBoundingClientRect();
+  const el = document.createElement('div');
+  el.className = 'gem-pop';
+  el.textContent = `-${spent} `;
+  const icon = new Image(); icon.className = 'res-icon'; icon.alt = 'Gems';
+  icon.onerror = () => icon.replaceWith('Gems');
+  icon.src = 'assets/gem.png';
+  el.appendChild(icon);
+  el.style.left = `${bar.left + bar.width / 2 + (Math.random() - 0.5) * 20}px`;
+  el.style.top = `${bar.top - 24}px`;
+  el.onanimationend = () => el.remove();
+  document.body.appendChild(el);
 }
 
 function moveGhost(cx, cy) {
@@ -450,6 +484,7 @@ window.addEventListener('mousemove', e => {
       const c = data.CARDS[dragCard.id];
       if (inHandZone) {
         dragCard.mode = 'reorder';
+        const held = document.getElementById('drag-card-float'); held.classList.remove('tethered'); held.style.transform = '';
         const g = document.getElementById('ghost'); g.style.display = 'none'; g.style.borderColor = '';
         if (c) showFloatingReorderCard(c, e.clientX, e.clientY);
 
@@ -469,7 +504,7 @@ window.addEventListener('mousemove', e => {
         }
       } else {
         dragCard.mode = 'play';
-        document.getElementById('drag-card-float').style.display = 'none';
+        if (c) tetherCard(c, e.clientX);
         refreshPlayGhost();
         document.getElementById('ghost').style.display = 'block';
         moveGhost(e.clientX, e.clientY);
@@ -627,7 +662,7 @@ document.getElementById('pvp-join-in').onkeydown = (e) => { if (e.key === 'Enter
 document.getElementById('b-pvp-leave').onclick = () => { window.NET.close(); togglePvp(false); initGame(null, null, curGameMode); };
 
 const toggleShop = (force) => { shopOpen = force !== undefined ? force : !shopOpen; document.getElementById('shop-modal').style.display = shopOpen ? 'flex' : 'none'; if (shopOpen && state) renderHUD(); };
-const toggleMute = () => { if (!window.SFX) return; const m = window.SFX.toggleMute(), b = document.getElementById('b-sfx'); if (b) { b.textContent = m ? '🔇 Muted' : '🔊 SFX'; b.classList.toggle('active', !m); } };
+const toggleMute = () => { if (!window.SFX) return; window.SFX.toggleMute(); document.getElementById('vol-sfx').value = window.SFX.getVolumes().sfx * 100; };
 
 function rerollShop() {
   if (!state) return;
@@ -654,7 +689,19 @@ document.getElementById('b-chest-skip').onclick = () => {
   else if (state?.pvpMode === 'host') state.p[1].pendingChest = null;
   chestOpen = false; document.getElementById('chest-modal').style.display = 'none';
 };
-document.getElementById('b-sfx').onclick = toggleMute;
+const audioPanel = document.getElementById('audio-panel');
+document.getElementById('b-audio').onclick = e => e.currentTarget.classList.toggle('active', audioPanel.classList.toggle('open'));
+for (const [id, key, setter] of [['vol-sfx', 'sfx', 'setSfxVolume'], ['vol-music', 'music', 'setMusicVolume']]) {
+  const slider = document.getElementById(id);
+  if (window.SFX) slider.value = window.SFX.getVolumes()[key] * 100;
+  slider.oninput = () => window.SFX?.[setter](slider.value / 100);
+  slider.onchange = () => slider.blur(); // so keyboard shortcuts keep working
+}
+// click anywhere else to close
+window.addEventListener('pointerdown', e => {
+  if (e.target.closest?.('#audio-menu')) return;
+  audioPanel.classList.remove('open'); document.getElementById('b-audio').classList.remove('active');
+});
 
 window.addEventListener('keydown', e => {
   if (document.activeElement?.tagName === 'INPUT') return;
@@ -752,6 +799,7 @@ function loop(now) {
       document.getElementById(`u-${key}`).textContent = Math.floor(have);
       document.getElementById(`u-${key}-inc`).textContent = `(+${rate.toFixed(1)}/s)`;
     }
+    gemPopup(ps);
     const lb = state.lumber[myId], plEl = document.getElementById('pill-lumber');
     if (plEl) { plEl.style.display = lb > 0 ? '' : 'none'; document.getElementById('u-lb').textContent = Math.floor(lb); }
     document.getElementById('u-pb').textContent = state.buildings.filter(b => b.owner === myId).length;
@@ -781,7 +829,7 @@ setInterval(() => {
 }, 50);
 
 loadGameData()
-  .then((loaded) => { data = loaded; initGame(null, null, 'defense'); last = performance.now(); requestAnimationFrame(loop); })
+  .then((loaded) => { data = loaded; initGame(null, null, 'chill'); last = performance.now(); requestAnimationFrame(loop); })
   .catch((err) => {
     console.error(err);
     document.getElementById('otitle').textContent = 'STARTUP ERROR';

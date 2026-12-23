@@ -1159,6 +1159,7 @@ function applyGems(state, ow, interval) {
   const used = Math.min(state.gem[ow], room / GEM_CHARGE);
   if (used <= 0) return;
   state.gem[ow] -= used;
+  ps.gemsUsed = (ps.gemsUsed || 0) + used;
   ps.drawTimer += used * GEM_CHARGE * interval;
 }
 
