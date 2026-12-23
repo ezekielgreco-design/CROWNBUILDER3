@@ -241,6 +241,17 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
   return { state, terrainCvs };
 }
 
+// The hand is split at the screen centre: the first ps.hl cards sit left of it, the rest right.
+export function addToHand(ps, id) {
+  const left = ps.hl || 0;
+  if (left <= ps.hand.length - left) { ps.hand.unshift(id); ps.hl = left + 1; ps.la = (ps.la || 0) + 1; }
+  else ps.hand.push(id);
+}
+export function removeFromHand(ps, idx) {
+  if (idx < (ps.hl || 0)) ps.hl--;
+  return ps.hand.splice(idx, 1)[0];
+}
+
 export function giveCardToHand(data, state, ui, owner, id) {
   if (!data.CARDS[id]) return;
   const ps = state.p[owner];
@@ -249,7 +260,7 @@ export function giveCardToHand(data, state, ui, owner, id) {
     if (owner === state.myId) addText(state, state.buildings.find(b => b.owner === state.myId)?.x || state.ww / 2, state.buildings.find(b => b.owner === state.myId)?.y || state.wh / 2, 'HAND 15 - BURNED!', '#fb7185');
     return;
   }
-  ps.hand.push(id);
+  addToHand(ps, id);
   if (owner === state.myId) ui.onHudDirty?.();
 }
 
@@ -263,7 +274,7 @@ export function drawCardToHand(data, state, ui, owner, animate = true, ignoreSof
   const cid = ps.drawPile.pop();
   if (!data.CARDS[cid]) return false;
   if (ps.hand.length >= MAX_HAND) { ps.discardPile.push(cid); if (owner === state.myId) ui.onSfxUI?.('draw'); return false; }
-  ps.hand.push(cid);
+  addToHand(ps, cid);
   if (isTimedDraw && ps.rerollTier > 0) ps.rerollTier = Math.max(0, ps.rerollTier - 1);
   if (animate) {
     if (owner === state.myId) { ui.onDrawAnim?.(cid); ui.onSfxUI?.('draw'); }
@@ -287,7 +298,7 @@ export function burnCardAtBldg(data, state, ui, owner, idx, bldgId) {
   if (!ps || !b || idx < 0 || idx >= ps.hand.length) return false;
   const sd = getStructDef(data, b.cardId);
   if (!sd?.cardBurner) return false;
-  const [removedId] = ps.hand.splice(idx, 1);
+  const removedId = removeFromHand(ps, idx);
   const cName = data.CARDS[removedId]?.name || removedId;
   addRing(state, b.x, b.y, Math.max(b.w, b.h) * 0.75, '#fb923c');
   addText(state, b.x, b.y, `REMOVED ${cName}!`, '#fb923c');
@@ -988,12 +999,14 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
         if (Math.hypot(pr.x - wx, pr.y - wy) <= rad) applyPropDmg(state, pr, spellDmg * 0.65, 'siege', true, owner);
       }
     }
-    if (effs.has('crater')) {
+    // Peaceful: the AI never reshapes the terrain (any damage on the card still lands)
+    const noTerra = owner === 2 && !state.pvpMode && state.diff === 'chill';
+    if (effs.has('crater') && !noTerra) {
       const lv = effs.get('crater') ?? c.craterVal ?? c.levels ?? 1;
       if (!effs.has('damage')) { addRing(state, wx, wy, rad / TILE, '#d97706', true, '#78350f', 0.35); sfxAt(state, 'boom', wx, wy); }
       applyCrater(data, state, wx, wy, rad, lv, true, owner);
     }
-    if (effs.has('raise')) {
+    if (effs.has('raise') && !noTerra) {
       const lv = effs.get('raise') ?? c.raiseVal ?? c.levels ?? 1;
       addRing(state, wx, wy, rad / TILE, '#a3e635', true, '#4ade80', 0.35); sfxAt(state, 'place', wx, wy);
       applyRaise(state, wx, wy, rad, lv, true);
@@ -1069,7 +1082,7 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
 export function playHandCard(data, state, ui, owner, idx, wx, wy, exactGx = null, exactGy = null, rot = 0) {
   const ps = state.p[owner];
   if (!ps || idx < 0 || idx >= ps.hand.length) return false;
-  const playedId = ps.hand.splice(idx, 1)[0];
+  const wasLeft = idx < (ps.hl || 0), playedId = removeFromHand(ps, idx);
   if (deployCard(data, state, ui, owner, playedId, wx, wy, exactGx, exactGy, rot)) {
     const c = data.CARDS[playedId];
     if (c?.exhaust) addText(state, wx, wy + 18, 'EXHAUSTED', '#fb923c');
@@ -1077,7 +1090,7 @@ export function playHandCard(data, state, ui, owner, idx, wx, wy, exactGx = null
     if (owner === state.myId) ui.onHudDirty?.();
     return true;
   }
-  ps.hand.splice(idx, 0, playedId);
+  ps.hand.splice(idx, 0, playedId); if (wasLeft) ps.hl++;
   return false;
 }
 
@@ -1136,6 +1149,8 @@ function aiTryPlayCard(data, state, ui, cardId, prof) {
   }
   if (c.kind === 'spell') {
     const effs = parseSpellEffects(c);
+    // terrain-only spells would do nothing for a Peaceful AI, so it passes on them
+    if (state.diff === 'chill' && !state.pvpMode && [...effs.keys()].every(k => k === 'crater' || k === 'raise')) return false;
     if (effs.has('damage') || effs.has('burn') || effs.has('convert') || effs.has('freeze') || effs.has('lightning') || effs.has('crater')) {
       const pu = state.units.filter(u => u.owner === 1);
       const tgt = pu.length ? pu[Math.floor(Math.random() * pu.length)] : (effs.has('damage') ? state.buildings.find(b => b.owner === 1) : null);
@@ -1210,11 +1225,11 @@ function updateAI(data, state, ui, dt) {
     state.aiPlayTimer = prof.playInt * (0.8 + Math.random() * 0.4);
     let played = false;
     for (let i = 0; i < ps.hand.length; i++) if (aiTryPlayCard(data, state, ui, ps.hand[i], prof)) {
-      const id = ps.hand.splice(i, 1)[0];
+      const id = removeFromHand(ps, i);
       if (!data.CARDS[id]?.exhaust) ps.discardPile.push(id);
       played = true; break;
     }
-    if (!played) ps.discardPile.push(ps.hand.shift());
+    if (!played) ps.discardPile.push(removeFromHand(ps, 0));
   }
   if ((state.aiShopTimer -= dt) <= 0) {
     state.aiShopTimer = prof.shopInt * (0.8 + Math.random() * 0.4);

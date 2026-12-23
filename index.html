@@ -84,12 +84,12 @@
   code { background:#1d2e38; border:1px solid var(--bd); padding:0 4px; font-family:var(--px-body); font-size:10.5px; color:var(--cyn); }
 
   #hud-float {
-    position:fixed; bottom:10px; left:50%; transform:translateX(-50%);
-    display:flex; align-items:flex-end; gap:12px; z-index:25; pointer-events:none; max-width:96vw;
+    position:fixed; bottom:10px; left:0; right:0;
+    display:flex; flex-direction:column; align-items:center; gap:2px; z-index:25; pointer-events:none;
   }
   #hud-side {
     pointer-events:auto; display:flex; flex-direction:column; gap:8px; align-items:stretch;
-    background:#0f181f; border:3px solid var(--bd); padding:9px 10px; min-width:154px; flex-shrink:0;
+    background:#0f181f; border:3px solid var(--bd); padding:9px 10px; width:220px; flex-shrink:0;
     font-family:var(--px-body);
     box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), inset -2px -2px 0 rgba(0,0,0,0.55), 5px 5px 0 rgba(0,0,0,0.7);
   }
@@ -101,8 +101,8 @@
     background:repeating-linear-gradient(90deg, var(--cyn) 0px, var(--cyn) 6px, #38bdf8 6px, #38bdf8 8px);
   }
   #b-shop {
-    font-family:var(--px-head); background:#382a10; border:2px solid #d4a338; color:var(--gold); letter-spacing:0.04em;
-    padding:6px 10px; font-weight:400; font-size:18px; line-height:1.1; cursor:pointer;
+    font-family:'Silkscreen', var(--px-head); background:#382a10; border:2px solid #d4a338; color:var(--gold); letter-spacing:0.04em;
+    padding:6px 10px; font-weight:400; font-size:16px; line-height:1.1; cursor:pointer;
     box-shadow:inset 2px 2px 0 rgba(253,224,71,0.22), inset -2px -2px 0 rgba(0,0,0,0.55), 0 3px 0 #070b0e;
   }
   #b-shop:hover { filter:brightness(1.16); transform:translateY(-1px); }
@@ -110,7 +110,7 @@
 
   #hand-row {
     display:flex; gap:10px; align-items:flex-end; pointer-events:auto;
-    overflow-x:auto; max-width:calc(96vw - 175px); padding:16px 6px 4px; scrollbar-width:thin;
+    overflow-x:auto; max-width:96vw; min-height:216px; padding:16px 6px 4px; scrollbar-width:thin;
   }
   .card {
     pointer-events:auto; width:140px; height:196px; flex-shrink:0;
@@ -247,7 +247,7 @@
       <span id="u-hc">Hand 0/15</span><span id="u-deck" style="color:var(--txt)">-- | 0</span>
     </div>
     <div id="draw-bar-wrap"><div id="draw-bar"></div></div>
-    <button id="b-shop">🛒 Shop</button>
+    <button id="b-shop"><span data-icon="gold"></span> Shop</button>
   </div>
   <div id="hand-row"></div>
 </div>

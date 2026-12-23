@@ -2,7 +2,7 @@
 import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, CLS_TAG, PROP_DEFS, loadGameData } from './data.js';
 import {
   getStructDef, getCardBuffs, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein,
-  findOpenSpot, canPlace, initMatch, giveCardToHand, playHandCard, reorderHandCard,
+  findOpenSpot, canPlace, initMatch, giveCardToHand, playHandCard, reorderHandCard, removeFromHand,
   burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, addRing, sfxAt, stepSimulation
 } from './sim.js';
 import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
@@ -19,7 +19,7 @@ let mouse = { sx:0, sy:0, ix:0, iy:0, wx:0, wy:0, gx:-1, gy:-1, down:false, drag
 let lastErr = '';
 
 // Resource labels in the top bar become assets/<name>.png when that file exists
-for (const el of document.querySelectorAll('#topbar [data-icon]')) {
+for (const el of document.querySelectorAll('#topbar [data-icon], #b-shop [data-icon]')) {
   const img = new Image();
   img.className = 'res-icon'; img.alt = el.textContent;
   img.onload = () => el.replaceChildren(img);
@@ -67,7 +67,10 @@ function flyDrawAnim(cid) {
   const c = data?.CARDS[cid]; if (!c || !state) return;
   const side = document.getElementById('hud-side').getBoundingClientRect();
   const rowEl = document.getElementById('hand-row').getBoundingClientRect();
-  const tx = Math.min(window.innerWidth - 150, rowEl.left + (state.p[state.myId].hand.length - 1) * 144);
+  // fly to the outer end of whichever side just received the card
+  const ps = state.p[state.myId], left = ps.hl || 0, right = ps.hand.length - left;
+  const mid = window.innerWidth / 2, toLeft = left >= right;
+  const tx = Math.max(6, Math.min(window.innerWidth - 150, toLeft ? mid - left * 150 : mid + (right - 1) * 150));
   const el = document.createElement('div');
   el.className = 'fly-card';
   el.innerHTML = `<div style="color:var(--cyn)">DRAW</div><div>${c.name}</div>`;
@@ -194,9 +197,32 @@ function buildCardEl(c, isShop = false) {
   return div;
 }
 
+// Cards drawn onto the left mid-drag shift every index up, so follow them
+function syncDrag() {
+  if (!dragCard) return;
+  const la = state.p[state.myId].la || 0, shift = la - dragCard.la;
+  dragCard.curIdx += shift; dragCard.origIdx += shift; dragCard.la = la;
+}
+
+// Pad the shorter side so the split between the halves stays dead centre
+function layoutHand() {
+  const hr = document.getElementById('hand-row'), ps = state.p[state.myId];
+  const cards = [...hr.children], left = ps.hl || 0, right = cards.length - left, half = Math.max(left, right);
+  cards.forEach(el => { el.style.marginLeft = el.style.marginRight = ''; });
+  if (cards.length) {
+    cards[0].style.marginLeft = `${(half - left) * 150}px`;
+    cards[cards.length - 1].style.marginRight = `${(half - right) * 150}px`;
+  }
+  const over = hr.scrollWidth > hr.clientWidth + 1;
+  hr.style.pointerEvents = over ? 'auto' : 'none'; // only catch clicks in gaps when it needs scrolling
+}
+
 function renderHUD() {
   if (!state) return;
+  syncDrag();
   const hr = document.getElementById('hand-row'), sr = document.getElementById('shop-row'), ps = state.p[state.myId];
+  // scroll position is kept relative to the centre so overflowing hands don't jump either
+  const fromMid = hr.scrollLeft - (hr.scrollWidth - hr.clientWidth) / 2;
   hr.innerHTML = ''; sr.innerHTML = '';
   document.getElementById('u-hc').textContent = `Hand ${ps.hand.length}/${MAX_HAND}`;
   const dc = state.pvpMode === 'guest' ? (ps.drawCount ?? 15) : ps.drawPile.length;
@@ -217,17 +243,21 @@ function renderHUD() {
       dragCard = {
         origIdx: idx, curIdx: idx, id, rot: 0,
         startX: e.clientX, startY: e.clientY, curX: e.clientX, curY: e.clientY,
-        started: false, mode: 'reorder', el: div
+        started: false, mode: 'reorder', el: div, la: ps.la || 0
       };
     };
     div.oncontextmenu = (e) => {
       e.preventDefault(); if (dragCard?.started) return;
       sfxUI('draw');
       if (state.pvpMode === 'guest') window.NET.send({ type:'CYCLE', idx, id });
-      else { ps.discardPile.push(ps.hand.splice(idx, 1)[0]); renderHUD(); }
+      else { ps.discardPile.push(removeFromHand(ps, idx)); renderHUD(); }
     };
     hr.appendChild(div);
   });
+  layoutHand();
+  // a re-render mid-drag replaces the card elements, so re-grab the one being held
+  if (dragCard?.started && hr.children[dragCard.curIdx]) (dragCard.el = hr.children[dragCard.curIdx]).classList.add('src');
+  hr.scrollLeft = (hr.scrollWidth - hr.clientWidth) / 2 + fromMid;
 
   ps.shop.forEach((id, idx) => {
     if (!id || !data.CARDS[id]) {
@@ -472,6 +502,7 @@ window.addEventListener('mousemove', e => {
   }
   updateCoords(e);
   if (dragCard) {
+    syncDrag();
     dragCard.curX = e.clientX; dragCard.curY = e.clientY;
     if (!dragCard.started && Math.hypot(e.clientX - dragCard.startX, e.clientY - dragCard.startY) >= 6) {
       dragCard.started = true;
@@ -500,6 +531,7 @@ window.addEventListener('mousemove', e => {
           if (targetIdx < dragCard.curIdx) hr.insertBefore(dragCard.el, refNode);
           else hr.insertBefore(dragCard.el, refNode.nextSibling);
           dragCard.curIdx = targetIdx;
+          layoutHand();
         }
       } else {
         dragCard.mode = 'play';
@@ -528,6 +560,7 @@ window.addEventListener('mouseup', e => {
   if (e.button === 2 && rightDrag) { if (!rightDrag.moved && !dragCard) state.selectedUnits.clear(); rightDrag = null; return; }
   miniDrag = false;
   if (dragCard && e.button === 0) {
+    syncDrag();
     const g = document.getElementById('ghost'); g.style.display = 'none'; g.style.borderColor = '';
     const fl = document.getElementById('drag-card-float');
     fl.style.display = 'none'; delete fl.dataset.cid;
@@ -546,7 +579,7 @@ window.addEventListener('mouseup', e => {
         if (state.pvpMode === 'guest') {
           if (dragCard.curIdx !== dragCard.origIdx) window.NET.send({ type:'REORDER', from: dragCard.origIdx, to: dragCard.curIdx, id: dragCard.id });
           window.NET.send({ type:'BURN_CARD', idx: dragCard.curIdx, id: dragCard.id, bldgId: burnB.id });
-          state.p[2].hand.splice(dragCard.curIdx, 1);
+          removeFromHand(state.p[2], dragCard.curIdx);
           sfxAt(state, 'destroy', burnB.x, burnB.y, false);
         } else {
           burnCardAtBldg(data, state, ui, 1, dragCard.curIdx, burnB.id);
@@ -559,7 +592,7 @@ window.addEventListener('mouseup', e => {
         if (ok) {
           if (dragCard.curIdx !== dragCard.origIdx) window.NET.send({ type:'REORDER', from: dragCard.origIdx, to: dragCard.curIdx, id: dragCard.id });
           window.NET.send({ type:'DEPLOY', idx:dragCard.curIdx, id:dragCard.id, gx, gy, rot, wx:Math.round(mouse.wx), wy:Math.round(mouse.wy) });
-          state.p[2].hand.splice(dragCard.curIdx, 1);
+          removeFromHand(state.p[2], dragCard.curIdx);
         } else if (dragCard.curIdx !== dragCard.origIdx) {
           reorderHandCard(state, state.myId, dragCard.curIdx, dragCard.origIdx);
         }

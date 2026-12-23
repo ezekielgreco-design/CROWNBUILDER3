@@ -3,7 +3,7 @@ import { TILE, TOWER_DEFS } from './data.js';
 import {
   addBolt, addDmgNum, addHealNum, addResText, addRing, addText, applyCrater, applyRaise,
   burnCardAtBldg, buyShopCard, flattenFootprint, giveCardToHand, killPropById,
-  playHandCard, reorderHandCard, rerollShopCards, sfxAt, spawnDust
+  playHandCard, removeFromHand, reorderHandCard, rerollShopCards, sfxAt, spawnDust
 } from './sim.js';
 
 function packUnitsB64(data, units) {
@@ -41,7 +41,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
     dp: [...state.destroyedProps],
     g: state.gold[2], inc: state.income[2], wh: state.wheat[2], whi: state.wheatInc[2],
     st: state.stone[2], sti: state.stoneInc[2], lb: state.lumber[2], fd: state.food[2], fdi: state.foodInc[2], gm: state.gem[2], gmi: state.gemInc[2], gu: p2.gemsUsed || 0, tb: state.towerBonus[2],
-    p2: { h:p2.hand, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop, rt:p2.rerollTier || 0 },
+    p2: { h:p2.hand, hl:p2.hl || 0, la:p2.la || 0, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop, rt:p2.rerollTier || 0 },
     ev: state.netEvents, over: state.over ? (state.buildings.some(b => b.owner === 1) ? 1 : 2) : 0
   }, !hasCrit);
   state.netEvents = [];
@@ -115,6 +115,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   const nextRt = m.p2.rt || 0;
   const handChanged = JSON.stringify(p2.hand) !== JSON.stringify(m.p2.h) || JSON.stringify(p2.shop) !== JSON.stringify(m.p2.sh) || (p2.rerollTier || 0) !== nextRt;
   if (!isDragging || m.p2.h.length !== p2.hand.length) p2.hand = m.p2.h;
+  if (p2.hand === m.p2.h) { p2.hl = m.p2.hl; p2.la = m.p2.la; }
   p2.drawCount = m.p2.dc; p2.discCount = m.p2.ds; p2.drawTimer = m.p2.dt; p2.shop = m.p2.sh; p2.rerollTier = nextRt;
   if (handChanged && !isDragging) ui.onHudDirty?.();
 
@@ -160,7 +161,7 @@ export function handleHostAction(data, state, ui, msg) {
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'CYCLE') {
     const idx = (msg.id && p2.hand[msg.idx] !== msg.id) ? p2.hand.indexOf(msg.id) : msg.idx;
-    if (idx >= 0 && idx < p2.hand.length) p2.discardPile.push(p2.hand.splice(idx, 1)[0]);
+    if (idx >= 0 && idx < p2.hand.length) p2.discardPile.push(removeFromHand(p2, idx));
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'BUY') {
     buyShopCard(data, state, ui, 2, msg.idx);
