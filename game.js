@@ -291,7 +291,7 @@ function gemPopup(ps) {
   icon.src = 'assets/gem.png';
   el.appendChild(icon);
   el.style.left = `${bar.left + bar.width / 2 + (Math.random() - 0.5) * 20}px`;
-  el.style.top = `${bar.top - 24}px`;
+  el.style.top = `${bar.top - 52}px`;
   el.onanimationend = () => el.remove();
   document.body.appendChild(el);
 }

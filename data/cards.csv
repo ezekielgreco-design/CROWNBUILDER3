@@ -29,7 +29,7 @@ colossus,Iron Colossus,unit,titan,215,colossus,1,,,,,,,,0,0,0,1,0,0,3.5,0,coloss
 library,Grand Library,building,econ,300,,,,,,,,,,0,0,0,0,0,0,3,1,library,Gain +5% draw speed.,,,,,,
 pot_of_greed,Pot of Greed,spell,spell,110,,,,36,,,,2,draw,0,0,0,0,0,0,2,0,pot_of_greed,Draw 2 cards.,,,,,,
 frost_nova,Glacial Cataclysm,spell,spell,110,,,40,135,,,5.5,1,damage+draw,0,0,0,0,1,0,2,1,frost_nova,RARE: Freeze foes in an area. Draw 1 card.,,,,,,
-milleniumwall,Millenium Wall,building,support,300,,,,,,,,,,0,0,0,0,0,1,2,0,milleniumwall,The greatest wall ever.,,,,,,
+milleniumwall,Millenium Wall,building,support,300,,,,,,,,,,0,0,0,0,0,0,2,0,milleniumwall,The greatest wall ever.,,,,,,
 shadowdragon,Shadow Dragon,unit,titan,270,shadowdragon,1,,,,,,,,0,0,0,1,0,0,1,1,shadowdragon,TITAN: Flying.,,,,,,
 hammerofdawn,Hammer of Dawn,spell,spell,777,,,777,150,,,,,damage+crater,3,0,0,0,0,0,1,1,hammerofdawn,Call down God's wrath.,1,100,,,,
 suntitan,Sun Titan,unit,titan,333,suntitan,1,,,,,,,,0,0,0,1,0,0,1,1,suntitan,TITAN: The moving fortress.,,,,,,
@@ -44,3 +44,4 @@ sanctum,Blossom Sanctum,building,support,0,,,,,,,,,,0,0,0,0,1,0,0,1,sanctum,RARE
 monolith,Void Monolith,building,support,0,,,,,,,,,,0,0,0,0,1,0,0,1,monolith,RARE Rapid arcane splash obelisk!,,,,,,
 midas,Midas Vault,building,econ,0,,,,,,,,,,0,0,0,0,1,0,0,1,midas,RARE Generates +3.8g/s anywhere!,,,,,,
 risenearth,Earthworks,spell,spell,100,,,1,95,,,,1,damage+raise+draw,0,2,0,0,0,1,7,0,risenearth,Raise the ground in an area. Draw 1 card.,,,,,,
+lotustemple,Lotus Pavilion,building,barracks,75,,,,,,,,,,0,0,0,0,0,1,1,1,barracks,Summons Lotus Dancers.,,,,,,

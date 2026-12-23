@@ -172,10 +172,11 @@
   @keyframes card-wiggle { from { rotate:-1deg; translate:0 0; } to { rotate:1deg; translate:0 -1px; } }
   .gem-pop {
     position:fixed; z-index:96; pointer-events:none; transform:translateX(-50%); white-space:nowrap;
-    background:#f0abfc; color:#fff; padding:2px 5px; font:11px 'Silkscreen', monospace;
+    background:#f0abfc; color:#fff; padding:4px 8px; font:15px 'Silkscreen', monospace;
     text-shadow:1px 0 #091015, -1px 0 #091015, 0 1px #091015, 0 -1px #091015;
     animation:gem-pop 1.85s linear forwards;
   }
+  .gem-pop .res-icon { height:19px; vertical-align:-4px; }
   @keyframes gem-pop { 0% { opacity:1; translate:0 0; } 80% { opacity:1; } 100% { opacity:0; translate:0 -30px; } }
   #drag-card-float {
     position:fixed; pointer-events:none; z-index:101; display:none;

@@ -2,7 +2,7 @@
 export const TILE = 20;
 export const SOFT_HAND = 9;
 export const MAX_HAND = 15;
-export const DRAW_INT = 4.0;
+export const DRAW_INT = 5.0;
 export const MAX_HEIGHT = 8;
 export const REROLL_BASE = 10;
 

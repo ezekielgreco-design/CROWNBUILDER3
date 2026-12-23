@@ -1176,12 +1176,36 @@ function eatApples(data, state) {
   }
 }
 
+// Peaceful: a wiped-out AI founds a new base after a short breather
+const AI_REBUILD_DELAY = 30;
+function aiRebuild(data, state, dt) {
+  if ((state.aiRebuildTimer = (state.aiRebuildTimer ?? AI_REBUILD_DELAY) - dt) > 0) return;
+  const pick = (pref, bType) => data.STRUCTURES[pref] ? pref : Object.keys(data.STRUCTURES).find(k => data.STRUCTURES[k].bType === bType);
+  const barracks = pick('barracks', 'barracks') || Object.keys(data.STRUCTURES)[0], farm = pick('farm', 'econ');
+  // original start first, then other spots down the AI's side in case you've built over it
+  const spots = [state.p2Start, ...[0.5, 0.2, 0.8].map(f => ({ gx: state.cols - 45, gy: Math.floor(state.rows * f) }))];
+  for (const s of spots) {
+    if (!placeNear(data, state, 2, barracks, s.gx, s.gy)) continue;
+    const b = state.buildings[state.buildings.length - 1];
+    if (farm) placeNear(data, state, 2, farm, b.gx + 5, b.gy - 8);
+    addRing(state, b.x, b.y, 4, '#fb7185');
+    return;
+  }
+  state.aiRebuildTimer = 5; // no room yet, try again shortly
+}
+
 function updateAI(data, state, ui, dt) {
   const prof = AI_PROFILES[state.diff], aiB = state.buildings.filter(b => b.owner === 2), ps = state.p[2];
-  if (!aiB.length) return;
+  if (!aiB.length) {
+    if (state.diff === 'chill') aiRebuild(data, state, dt);
+    return;
+  }
+  state.aiRebuildTimer = AI_REBUILD_DELAY;
   const aiSlow = Math.max(0.25, state.drawMult?.[2] ?? 1);
-  if (ps.hand.length < SOFT_HAND) applyGems(state, 2, prof.drawInt);
-  if (ps.hand.length < SOFT_HAND && (ps.drawTimer += dt * aiSlow) >= prof.drawInt) { ps.drawTimer -= prof.drawInt; drawCardToHand(data, state, ui, 2, false, false, true); }
+  if (ps.hand.length < SOFT_HAND) {
+    if (!ps.gemsChecked) { applyGems(state, 2, prof.drawInt); ps.gemsChecked = true; }
+    if ((ps.drawTimer += dt * aiSlow) >= prof.drawInt) { ps.drawTimer -= prof.drawInt; ps.gemsChecked = false; drawCardToHand(data, state, ui, 2, false, false, true); }
+  } else ps.gemsChecked = false;
   if ((state.aiPlayTimer -= dt) <= 0 && ps.hand.length > 0) {
     state.aiPlayTimer = prof.playInt * (0.8 + Math.random() * 0.4);
     let played = false;
@@ -1410,9 +1434,10 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   for (const ow of (state.pvpMode ? [1, 2] : [1])) {
     const ps = state.p[ow], effDraw = Math.max(0.25, bns[ow].drawSpd * drawMult[ow]);
     if (ps.hand.length < SOFT_HAND) {
-      applyGems(state, ow, DRAW_INT);
-      if ((ps.drawTimer += dt * effDraw) >= DRAW_INT) { ps.drawTimer -= DRAW_INT; drawCardToHand(data, state, ui, ow, true, false, true); }
-    } else ps.drawTimer = 0;
+      // gems are spent once, as a new charge starts; ones earned mid-charge wait for the next
+      if (!ps.gemsChecked) { applyGems(state, ow, DRAW_INT); ps.gemsChecked = true; }
+      if ((ps.drawTimer += dt * effDraw) >= DRAW_INT) { ps.drawTimer -= DRAW_INT; ps.gemsChecked = false; drawCardToHand(data, state, ui, ow, true, false, true); }
+    } else { ps.drawTimer = 0; ps.gemsChecked = false; }
   }
 
   inc[1] *= bns[1].gold; inc[2] *= bns[2].gold;
@@ -1497,6 +1522,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         u.charmTimer = 0;
         if (u.charmOrigOwner) {
           u.owner = u.charmOrigOwner; u.charmOrigOwner = 0;
+          if (u.charmWave) { u.isWave = false; u.charmWave = false; }
           u.order = null; u.aggroId = null; u.targetPropId = null; u.stallT = 0; u.combatIdleT = 0; u.facing = u.owner === 1 ? 1 : -1;
           state.selectedUnits.delete(u.id); addRing(state, u.x, u.y, 1.0, '#c084fc');
         }
@@ -1884,6 +1910,17 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         const rad = def.onDeathRad || 100, dps = def.onDeathVal || def.burnDps || 12, dur = def.burnDur || 4;
         addRing(state, u.x, u.y, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', u.x, u.y);
         for (const e of state.units) if (e.owner !== u.owner && Math.hypot(e.x - u.x, e.y - u.y) <= rad) applyBurn(state, e, dps, dur, u.owner);
+      } else if (od === 'charm' && (u.owner !== 3 || u.isWave)) {
+        const rad = def.onDeathRad || 100, dur = def.onDeathVal || 5;
+        addRing(state, u.x, u.y, rad / TILE, '#c084fc'); sfxAt(state, 'levelup', u.x, u.y);
+        for (const e of state.units) if (e.hp > 0 && e.owner !== u.owner && Math.hypot(e.x - u.x, e.y - u.y) <= rad) {
+          if (!(e.charmTimer > 0)) e.charmOrigOwner = e.owner;
+          // monsters only count as targets while flagged as wave units
+          if (u.owner === 3 && !e.isWave) { e.isWave = true; e.charmWave = true; }
+          e.owner = u.owner; e.charmTimer = dur;
+          e.order = null; e.aggroId = null; e.targetPropId = null; e.stallT = 0; e.facing = e.owner === 1 ? 1 : -1;
+          state.selectedUnits.delete(e.id);
+        }
       } else if (od.startsWith('spawn:') && (u.owner === 1 || u.owner === 2)) {
         const spId = od.slice(6).trim(), cnt = Math.max(1, Math.round(def.onDeathVal || 1));
         if (data.UNITS[spId]) { for (let n = 0; n < cnt; n++) spawnUnit(data, state, u.owner, spId, u.x, u.y); addRing(state, u.x, u.y, 1.4, '#c4b5fd'); sfxAt(state, 'spawn', u.x, u.y); }
@@ -1918,9 +1955,12 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   } else {
     if (!state.pvpMode) updateAI(data, state, ui, dt);
     const p1C = state.buildings.filter(b => b.owner === 1).length, p2C = state.buildings.filter(b => b.owner === 2).length;
-    if (p1C === 0 || p2C === 0) {
+    // Peaceful vs AI: the AI can't be eliminated, so the match runs as long as you like
+    const aiSafe = !state.pvpMode && state.diff === 'chill';
+    const p2Out = p2C === 0 && !aiSafe;
+    if (p1C === 0 || p2Out) {
       state.over = true;
-      const won = (state.myId === 1 ? p2C === 0 : p1C === 0);
+      const won = (state.myId === 1 ? p2Out : p1C === 0);
       ui.onGameOver?.(won);
     }
   }
