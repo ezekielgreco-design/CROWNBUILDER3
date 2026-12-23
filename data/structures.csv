@@ -1,6 +1,6 @@
 id,name,bType,w,h,hp,income,unit,count,interval,range,dmg,cd,splash,healPerSec,healRadius,adjGold,adjDmg,adjArmor,adjSpawn,tauntRadius,veinHalf,workerUnit,workerCount,projColor,projSize,projSpd,wheatIncome,stoneIncome,drawSpd,opDrawSlow,spawnCard,cardCount,cardInterval,cardBurner,chain
 farm,Farm,econ,4,4,220,0.9,,,,,,,,,,,,,,,,farmer,3,,,,0.8,0,,,,,,,
-mine,Gold Mine,econ,3,3,190,2,,,,,,,,,,,,,,,1,,,,,,,,,,,,,,
+mine,Gold Mine,econ,2,2,190,2,,,,,,,,,,,,,,,1,,,,,,,,,,,,,,
 quarry,Quarry,econ,6,6,260,0.4,,,,,,,,,,,,,,,,miner,2,,,,0,1.6,,,,,,,
 barracks,Barracks,barracks,4,4,290,,militia,2,8.5,,,,,,,,,,,,,,,,,,,,,,,,,,
 watchtower,Watchtower,support,2,2,250,,,,,170,16,0.95,,,,,,,,,,,,,5,390,,,,,,,,,1
@@ -22,3 +22,4 @@ wizardhome,Wizard's Tower,barracks,5,4,370,,wizard,1,13,,,,,,,,,,,,,,,#cdfffe,7,
 hauntedtree,Haunted Tree,barracks,3,3,250,,ghost,2,11,,,,,,,,,,,,,,,,,,,,,,,,,,
 library,Grand Library,econ,8,8,500,0.1,,,,,,,,,,,,,,,,librarian,1,,,,,,0.05,,,,,,
 blindwell,Blind Well,econ,5,5,250,0.1,,,,,,,,,,,,,,,,,,,,,,,,,,,,1,
+milleniumwall,Millenium Wall,support,12,3,2100,,,,,150,21,0.7,,,,,,,,135,,,,,,,,,,,,,,,
