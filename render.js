@@ -1,6 +1,6 @@
-// render.js — Isometric World Renderer, Elevation Sorting, Unit Drop-In, Props, Ghost Preview, Card Burner/Spawner Bars & Minimap
+// render.js — Isometric World Renderer, Elevation Sorting, 3x Bosses, Portals, Unit Drop-In, Props, Ghost Preview & Minimap
 import { TILE, MAX_HEIGHT } from './data.js';
-import { getStructDef, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
+import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
 
 export function isoToGridH(state, ix, iy) {
   const elevPx = (window.ART && window.ART.ELEV_PX) || 7;
@@ -16,6 +16,61 @@ export function isoToGridH(state, ix, iy) {
 
 const MM = { w:212, h:116, pad:12 };
 export const mmRect = (viewW) => ({ x: viewW - MM.w - MM.pad, y: 12, w: MM.w, h: MM.h });
+
+// Econ popups ("+3 Gold", "-2 Wheat", "+45g!") swap the word for assets/<name>.png when it has loaded
+const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge)|(g)!)$/;
+function econIcon(text) {
+  const m = ECON_RE.exec(text);
+  const img = m && window.ART.getIcon?.(m[3] ? 'gold' : m[2].toLowerCase());
+  return img ? { num: m[1].replace('+', ''), img } : null;
+}
+
+// Costs: colored box with outlined white text. Gains: colored text, no box. Centered on (x, y). Icon replaces the resource word when available.
+// White silhouette of an icon, built once per image and used to outline it
+const ICON_SIL = new WeakMap();
+function iconSilhouette(img) {
+  let c = ICON_SIL.get(img);
+  if (!c) {
+    c = document.createElement('canvas');
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+    ICON_SIL.set(img, c);
+  }
+  return c;
+}
+
+function drawEconPopup(ctx, text, color, x, y) {
+  const isMinus = text[0] === '-';
+  const econ = econIcon(text);
+  const label = econ ? econ.num : text.replace(/^\+/, '');
+  ctx.font = '8px "Silkscreen", monospace';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  const h = 10, iw = econ ? Math.round(h * econ.img.naturalWidth / econ.img.naturalHeight) : 0;
+  const tw = Math.ceil(ctx.measureText(label).width);
+  const cw = tw + (econ ? iw + 2 : 0), bw = cw + 6, bh = 12;
+  const left = Math.round(x - cw / 2), bx = left - 3, by = Math.round(y - bh / 2);
+
+  if (!isMinus) { // gains: plain colored text; costs get the box
+    ctx.fillStyle = '#060a0d'; ctx.fillText(label, left + 1, y + 1);
+    ctx.fillStyle = color;
+  } else {
+    ctx.fillStyle = RES_BOX_BG[color] || color;
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = RES_BOX_TEXT;
+    ctx.strokeStyle = '#091015'; ctx.lineWidth = 2; ctx.lineJoin = 'round';
+    ctx.strokeText(label, left, y); // dark outline; the fill below covers its inner half
+  }
+  ctx.fillText(label, left, y);
+
+  if (econ) {
+    const ix = left + tw + 2, iy = Math.round(y - h / 2), sil = iconSilhouette(econ.img);
+    for (const [dx, dy] of [[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]]) ctx.drawImage(sil, ix + dx, iy + dy, iw, h);
+    ctx.drawImage(econ.img, ix, iy, iw, h);
+  }
+}
 
 function isoSort(items) {
   items.sort((a, b) => {
@@ -43,13 +98,22 @@ function isoSort(items) {
   return out;
 }
 
+const RES_BOX_TEXT = '#ffffff'; // Text color on cost boxes
+const RES_BOX_BG = {
+  '#f5c451': '#f5c451', // Gold (light gold)
+  '#fde047': '#fef08a', // Wheat (light yellow)
+  '#cbd5e1': '#e2e8f0', // Stone (light gray)
+  '#67e8f9': '#a5f3fc', // Charge (light cyan)
+  '#c4b5fd': '#ddd6fe'  // Chrono Charge (light purple)
+};
+
 const PX_FONT = {
   '0':['.##.','#..#','#..#','#..#','.##.'], '1':['.##.','#.#.','..#.','..#.','####'],
   '2':['###.','...#','.##.','#...','####'], '3':['###.','...#','.##.','...#','###.'],
   '4':['#..#','#..#','####','...#','...#'], '5':['####','#...','###.','...#','###.'],
   '6':['.###','#...','###.','#..#','.##.'], '7':['####','...#','..#.','.#..','.#..'],
   '8':['.##.','#..#','.##.','#..#','.##.'], '9':['.##.','#..#','.###','...#','###.'],
-  '-':['....','....','###.','....','....']
+  '-':['....','....','###.','....','....'], '+':['....','..#.','.###','..#.','....']
 };
 function drawPixelNum(g, str, cx, cy, sz, col) {
   const totalW = str.length * 5 * sz - sz, x0 = cx - totalW / 2, y0 = cy - 2.5 * sz, pad = sz * 0.75;
@@ -117,6 +181,14 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
     const mz = getHeight(state, mt.gx, mt.gy), pt = isoPos(mt.gx + mt.w / 2, mt.gy + mt.h / 2, mz);
     if (pt.x >= x0 - 80 && pt.x <= x1 + 80 && pt.y >= y0 - 80 && pt.y <= y1 + 80) items.push({ kind:'mt', x1:mt.gx, y1:mt.gy, x2:mt.gx + mt.w, y2:mt.gy + mt.h, z1:mz, z2:mz + 3, cx:mt.gx + mt.w / 2, cy:mt.gy + mt.h / 2, cz:mz, obj:mt, mz });
   }
+  if (state.td?.portals) {
+    for (const pt of state.td.portals) {
+      const pz = getHeight(state, pt.gx, pt.gy), ip = isoPos(pt.gx + 2, pt.gy + 2, pz);
+      if (ip.x >= x0 - 80 && ip.x <= x1 + 80 && ip.y >= y0 - 80 && ip.y <= y1 + 80) {
+        items.push({ kind:'pt', x1:pt.gx, y1:pt.gy, x2:pt.gx + 4, y2:pt.gy + 4, z1:pz, z2:pz + 2, cx:pt.gx + 2, cy:pt.gy + 2, cz:pz, obj:pt, pz });
+      }
+    }
+  }
   for (const ch of state.chests) {
     const gx = ch.x / TILE, gy = ch.y / TILE, cz0 = getHeight(state, Math.floor(gx), Math.floor(gy)), pt = isoPos(gx, gy, cz0);
     if (pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1) items.push({ kind:'ch', x1:gx - 0.25, y1:gy - 0.25, x2:gx + 0.25, y2:gy + 0.25, z1:cz0, z2:cz0 + 1, cx:gx, cy:gy, cz:cz0, obj:ch, cz0 });
@@ -127,7 +199,7 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
   }
   for (const u of state.units) {
     const gx = u.x / TILE, gy = u.y / TILE, z = getHeight(state, Math.floor(gx), Math.floor(gy)), pt = isoPos(gx, gy, z);
-    if (pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1) {
+    if (pt.x >= x0 - 60 && pt.x <= x1 + 60 && pt.y >= y0 - 60 && pt.y <= y1 + 80) {
       const fly = data.UNITS[u.unitId]?.flying ? 2 : 0;
       items.push({ kind:'u', x1:gx - 0.25, y1:gy - 0.25, x2:gx + 0.25, y2:gy + 0.25, z1:z + fly, z2:z + fly + 1.5, cx:gx + (fly ? 1.5 : 0), cy:gy + (fly ? 1.5 : 0), cz:z + fly, obj:u, pt });
     }
@@ -150,6 +222,10 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
     } else if (it.kind === 'mt') {
       ctx.save(); if (it.mz) ctx.translate(0, -it.mz * ELEV_PX);
       ART.drawMapTower(ctx, it.obj, effZoom); ctx.restore();
+    } else if (it.kind === 'pt') {
+      ctx.save(); if (it.pz) ctx.translate(0, -it.pz * ELEV_PX);
+      if (ART.drawPortal) ART.drawPortal(ctx, it.obj, state.time, effZoom);
+      ctx.restore();
     } else if (it.kind === 'ch') {
       ctx.save(); if (it.cz0) ctx.translate(0, -it.cz0 * ELEV_PX);
       ART.drawChest(ctx, it.obj, state.time, TILE, effZoom); ctx.restore();
@@ -162,9 +238,10 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
         ctx.save(); ctx.globalAlpha = alpha; ctx.translate(0, -liftY); ART.drawBuilding(ctx, b, c, effZoom); ctx.restore();
       } else {
         ART.drawBuilding(ctx, b, c, effZoom);
-        const top = ART.gridToIso(b.gx + b.w / 2, b.gy + b.h / 2), zOff = b.w >= 5 ? 46 : (b.w >= 4 ? 36 : 28), bw = 34;
-        ctx.fillStyle = '#090d14'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw, 3);
-        ctx.fillStyle = b.owner === state.myId ? '#4ade80' : '#fb7185'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw * Math.max(0, b.hp / b.maxHp), 3);
+        const top = ART.gridToIso(b.gx + b.w / 2, b.gy + b.h / 2), zOff = b.w >= 7 ? 56 : (b.w >= 5 ? 46 : (b.w >= 4 ? 36 : 28)), bw = b.cardId === 'crystal' ? 48 : 34;
+        ctx.fillStyle = '#090d14'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw, 3.5);
+        ctx.fillStyle = b.cardId === 'crystal' ? '#38bdf8' : (b.owner === state.myId ? '#4ade80' : '#fb7185');
+        ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw * Math.max(0, b.hp / b.maxHp), 3.5);
         if (b.oh > 0) { ctx.fillStyle = '#67e8f9'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 9, bw * Math.min(1, b.oh / 50), 2); }
         const hasUnitSpawn = c && c.bType === 'barracks' && c.unit;
         const hasCardSpawn = c && c.spawnCard && c.cardInterval > 0;
@@ -180,7 +257,8 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
       }
       ctx.restore();
     } else {
-      const u = it.obj, def = data.UNITS[u.unitId] || { r:9, sz:22 }, p = it.pt;
+      const u = it.obj, rawDef = data.UNITS[u.unitId] || { r:9, sz:22 }, p = it.pt;
+      const def = u.isBoss ? { ...rawDef, sz: rawDef.sz * 3, r: Math.min(26, rawDef.r * 1.6) } : rawDef;
       const dropping = u.dropT !== undefined && u.dropT < u.dropDur;
       if (state.selectedUnits.has(u.id)) {
         ctx.strokeStyle = u.order?.type === 'patrol' ? '#38bdf8' : '#4ade80'; ctx.lineWidth = 1.8;
@@ -193,11 +271,13 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
         ctx.restore();
       } else {
         ART.drawUnit(ctx, u, def, p.x, p.y);
-        if (u.hp < u.maxHp || u.oh > 0 || def.titan || def.flying) {
-          const w = def.r * 2 + 2, hpY = p.y - (u.unitId === 'airship' ? def.sz * 1.06 : def.sz * 0.95);
-          ctx.fillStyle = '#090d14'; ctx.fillRect(p.x - w / 2, hpY, w, 3);
-          ctx.fillStyle = u.owner === 3 ? '#f5c451' : (u.owner === state.myId ? '#4ade80' : '#fb7185');
-          ctx.fillRect(p.x - w / 2, hpY, w * Math.max(0, u.hp / u.maxHp), 3);
+        if (u.isBoss || u.hp < u.maxHp || u.oh > 0 || def.titan || def.flying) {
+          const w = u.isBoss ? 52 : (def.r * 2 + 2);
+          const hpY = p.y - (u.unitId === 'airship' ? def.sz * 1.06 : def.sz * (u.isBoss ? 0.72 : 0.95));
+          ctx.fillStyle = '#090d14'; ctx.fillRect(p.x - w / 2, hpY, w, u.isBoss ? 4.5 : 3);
+          ctx.fillStyle = u.owner === 3 ? (u.isWave ? '#fb7185' : '#f5c451') : (u.owner === state.myId ? '#4ade80' : '#fb7185');
+          ctx.fillRect(p.x - w / 2, hpY, w * Math.max(0, u.hp / u.maxHp), u.isBoss ? 4.5 : 3);
+          if (u.isBoss) { ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 1; ctx.strokeRect(p.x - w / 2, hpY, w, 4.5); }
           if (u.oh > 0) { ctx.fillStyle = '#67e8f9'; ctx.fillRect(p.x - w / 2, hpY - 2.5, w * Math.min(1, u.oh / 25), 2); }
         }
       }
@@ -239,9 +319,11 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
       ctx.restore();
     } else {
       const badUnit = c.kind === 'unit' && !data.UNITS[c.unit]?.flying && !findOpenSpot(state, mouse.wx, mouse.wy);
+      const cb = c.kind === 'spell' ? getCardBuffs(data, state, state.myId, dragCard.id) : { dmg:0, rad:0 };
+      const effRad = c.kind === 'spell' ? Math.min(260, (c.radius || 90) + cb.rad) : (c.radius || 28);
       const gz = getHeight(state, mouse.gx, mouse.gy);
       ctx.save(); if (gz) ctx.translate(0, -gz * ELEV_PX);
-      ART.drawIsoEllipse(ctx, mouse.wx / TILE, mouse.wy / TILE, (c.radius || 28) / TILE, badUnit || c.kind === 'spell' ? 'rgba(251,113,133,0.18)' : 'rgba(103,232,249,0.16)', badUnit || c.kind === 'spell' ? '#fb7185' : '#67e8f9');
+      ART.drawIsoEllipse(ctx, mouse.wx / TILE, mouse.wy / TILE, effRad / TILE, badUnit || c.kind === 'spell' ? 'rgba(251,113,133,0.18)' : 'rgba(103,232,249,0.16)', badUnit || c.kind === 'spell' ? '#fb7185' : '#67e8f9');
       ctx.restore();
     }
   }
@@ -253,8 +335,33 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
     ctx.fillRect(Math.round(pt.x - pw / 2), Math.round(pt.y - 10 - ph / 2), pw, ph);
   }
   for (const ef of state.effects) {
-    const p = ef.t / ef.dur, ez = ef.x !== undefined ? getHeight(state, Math.floor(ef.x / TILE), Math.floor(ef.y / TILE)) : 0;
-    ctx.save(); ctx.globalAlpha = ef.type === 'dmg' ? Math.min(1, (1 - p) * 1.6) : (1 - p);
+    const p = ef.t / ef.dur;
+    if (ef.type === 'bolt') {
+      const p1 = isoPos(ef.x1 / TILE, ef.y1 / TILE, getHeight(state, Math.floor(ef.x1 / TILE), Math.floor(ef.y1 / TILE)));
+      const p2 = isoPos(ef.x2 / TILE, ef.y2 / TILE, getHeight(state, Math.floor(ef.x2 / TILE), Math.floor(ef.y2 / TILE)));
+      if ((p1.x < x0 && p2.x < x0) || (p1.x > x1 && p2.x > x1) || (p1.y < y0 && p2.y < y0) || (p1.y > y1 && p2.y > y1)) continue;
+      ctx.save(); ctx.globalAlpha = 1 - p;
+      const y1p = p1.y - 12, y2p = p2.y - 12, segs = 4;
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(p1.x, y1p);
+      for (let s = 1; s < segs; s++) {
+        const f = s / segs, j = Math.sin((ef.t * 45) + s * 9.7 + ef.x1) * 7;
+        ctx.lineTo(p1.x + (p2.x - p1.x) * f + j, y1p + (y2p - y1p) * f - Math.abs(j) * 0.5);
+      }
+      ctx.lineTo(p2.x, y2p);
+      ctx.strokeStyle = ef.color; ctx.lineWidth = 3.2; ctx.stroke();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+    const ez = ef.x !== undefined ? getHeight(state, Math.floor(ef.x / TILE), Math.floor(ef.y / TILE)) : 0;
+    const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
+    const pad = ef.type === 'ring' ? (ef.r || 2) * 32 : 90;
+    if (pt.x < x0 - pad || pt.x > x1 + pad || pt.y < y0 - pad || pt.y > y1 + pad) continue;
+
+    // Econ popups stay solid for 80% of their life, then fade over the last 20%
+    const isEcon = ef.type === 'rtxt' || (ef.type === 'text' && ECON_RE.test(ef.text));
+    ctx.save(); ctx.globalAlpha = isEcon ? Math.max(0, Math.min(1, (1 - p) / 0.2)) : ef.type === 'dmg' ? Math.min(1, (1 - p) * 1.6) : (1 - p);
     if (ef.type === 'ring') {
       if (ez) ctx.translate(0, -ez * ELEV_PX);
       if (ef.fill) {
@@ -263,28 +370,22 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
         ctx.restore();
       }
       ART.drawIsoEllipse(ctx, ef.x / TILE, ef.y / TILE, ef.r * (0.4 + 0.6 * p), null, ef.color);
-    } else if (ef.type === 'bolt') {
-      const p1 = isoPos(ef.x1 / TILE, ef.y1 / TILE, getHeight(state, Math.floor(ef.x1 / TILE), Math.floor(ef.y1 / TILE)));
-      const p2 = isoPos(ef.x2 / TILE, ef.y2 / TILE, getHeight(state, Math.floor(ef.x2 / TILE), Math.floor(ef.y2 / TILE)));
-      const y1 = p1.y - 12, y2 = p2.y - 12, segs = 4;
-      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      ctx.beginPath(); ctx.moveTo(p1.x, y1);
-      for (let s = 1; s < segs; s++) {
-        const f = s / segs, j = Math.sin((ef.t * 45) + s * 9.7 + ef.x1) * 7;
-        ctx.lineTo(p1.x + (p2.x - p1.x) * f + j, y1 + (y2 - y1) * f - Math.abs(j) * 0.5);
-      }
-      ctx.lineTo(p2.x, y2);
-      ctx.strokeStyle = ef.color; ctx.lineWidth = 3.2; ctx.stroke();
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.2; ctx.stroke();
     } else if (ef.type === 'dust') {
-      const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
       ctx.fillStyle = '#94a3b8'; ctx.beginPath(); ctx.arc(pt.x + ef.vx * ef.t, pt.y + ef.vy * ef.t, ef.r * (0.6 + p * 0.9), 0, Math.PI * 2); ctx.fill();
     } else if (ef.type === 'dmg') {
-      const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
       drawPixelNum(ctx, ef.text, pt.x + ef.vx * ef.t + ((ef.scary && ef.big) ? Math.sin(ef.t * 60) * 1.1 : 0), pt.y - ef.z - (Math.sin(p * Math.PI) * 14 + p * 8), ef.big ? (ef.scary ? 1.55 : 1.45) : (ef.scary ? 1.25 : 1.1), ef.color);
+    } else if (isEcon) {
+      // random offset picked once per popup, so it doesn't shake while rising
+      ef._jx ??= (Math.random() - 0.5) * 20;
+      ef._jy ??= (Math.random() - 0.5) * 6;
+      const lift = ef.type === 'rtxt' ? 26 + (ef.oy || 0) + ef.t * 18 : 28 + ef.t * 20;
+      drawEconPopup(ctx, ef.text, ef.color, Math.round(pt.x + ef._jx), Math.round(pt.y - lift + ef._jy));
     } else {
-      const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
-      ctx.fillStyle = ef.color; ctx.font = '15px "Jersey 10", monospace'; ctx.textAlign = 'center'; ctx.fillText(ef.text, pt.x, pt.y - 24 - ef.t * 20);
+      const tx = Math.round(pt.x), ty = Math.round(pt.y - 24 - ef.t * 20);
+      ctx.font = '11px "Silkscreen", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#060a0d'; ctx.fillText(ef.text, tx + 1, ty + 1);
+      ctx.fillStyle = ef.color; ctx.fillText(ef.text, tx, ty);
     }
     ctx.restore();
   }
@@ -307,8 +408,24 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
     ctx.fillStyle = me && op ? '#c4b5fd' : (me ? '#67e8f9' : (op ? '#fb7185' : '#fff'));
     ctx.fillRect(m.x + pt.x * sx - 2, m.y + pt.y * sy - 2, 4, 4);
   }
-  for (const b of state.buildings) { const pt = ART.gridToIso(b.gx + b.w / 2, b.gy + b.h / 2); ctx.fillStyle = b.owner === state.myId ? '#5eead4' : '#fb7185'; ctx.fillRect(m.x + pt.x * sx - 2, m.y + pt.y * sy - 2, 4, 4); }
-  for (const u of state.units) { const pt = ART.gridToIso(u.x / TILE, u.y / TILE); ctx.fillStyle = u.owner === 3 ? '#f5c451' : (u.owner === state.myId ? '#a5f3fc' : '#fecdd3'); ctx.fillRect(m.x + pt.x * sx - 1, m.y + pt.y * sy - 1, 2, 2); }
+  if (state.td?.portals) {
+    for (const pt0 of state.td.portals) {
+      const pt = ART.gridToIso(pt0.gx + 2, pt0.gy + 2);
+      ctx.fillStyle = '#c084fc'; ctx.fillRect(m.x + pt.x * sx - 2, m.y + pt.y * sy - 2, 4, 4);
+    }
+  }
+  for (const b of state.buildings) {
+    const pt = ART.gridToIso(b.gx + b.w / 2, b.gy + b.h / 2);
+    ctx.fillStyle = b.cardId === 'crystal' ? '#38bdf8' : (b.owner === state.myId ? '#5eead4' : '#fb7185');
+    const sz = b.cardId === 'crystal' ? 5 : 4;
+    ctx.fillRect(m.x + pt.x * sx - sz / 2, m.y + pt.y * sy - sz / 2, sz, sz);
+  }
+  for (const u of state.units) {
+    const pt = ART.gridToIso(u.x / TILE, u.y / TILE);
+    ctx.fillStyle = u.owner === 3 ? (u.isWave ? '#fb7185' : '#f5c451') : (u.owner === state.myId ? '#a5f3fc' : '#fecdd3');
+    const sz = u.isBoss ? 4 : 2;
+    ctx.fillRect(m.x + pt.x * sx - sz / 2, m.y + pt.y * sy - sz / 2, sz, sz);
+  }
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
   ctx.strokeRect(m.x + cam.x * sx, m.y + cam.y * sy, (viewW / cam.zoom) * sx, (viewH / cam.zoom) * sy);
 

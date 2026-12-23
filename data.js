@@ -4,6 +4,7 @@ export const SOFT_HAND = 7;
 export const MAX_HAND = 15;
 export const DRAW_INT = 4.0;
 export const MAX_HEIGHT = 8;
+export const REROLL_BASE = 10;
 
 export const CLS_TAG = {
   swarm: 'Swarm (1.35× vs Ranged/Siege)',
@@ -75,7 +76,7 @@ export function parseSpellEffects(card) {
     card.id === 'repair' ? 'repair' :
     card.id === 'chronomancer' ? 'chrono' :
     card.id === 'banner' ? 'buff' :
-    (card.raiseVal > 0 || card.craterVal > 0) ? '' : 'damage'
+    (card.raiseVal > 0 || card.craterVal > 0 || card.drawCount > 0) ? '' : 'damage'
   );
   const effs = new Map();
   for (const part of String(raw).toLowerCase().split(/[+|]/)) {
@@ -86,6 +87,7 @@ export function parseSpellEffects(card) {
   }
   if (card.craterVal > 0 && !effs.has('crater')) effs.set('crater', card.craterVal);
   if (card.raiseVal > 0 && !effs.has('raise')) effs.set('raise', card.raiseVal);
+  if (card.drawCount > 0 && !effs.has('draw')) effs.set('draw', card.drawCount);
   return effs;
 }
 
@@ -114,7 +116,8 @@ export async function loadGameData() {
       onDeathVal: numVal(r.onDeathVal, r.id === 'dryad' ? 40 : 0),
       onDeathRad: numVal(r.onDeathRad, r.id === 'dryad' ? 130 : 85),
       burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0),
-      chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75)
+      chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75),
+      mobTier: numVal(r.mobTier, 0), mobWeight: numVal(r.mobWeight, 10), mobBoss: boolVal(r.mobBoss)
     };
     UNIT_NAMES[r.id] = r.name || r.id;
   }
@@ -132,6 +135,7 @@ export async function loadGameData() {
       interval: hasVal(r.interval) ? Math.max(0.5, numVal(r.interval, 8.0)) : 0,
       spawnCard: spCard, cardCount: Math.max(1, Math.floor(numVal(r.cardCount, 1))), cardInterval: cIv,
       cardBurner: boolVal(r.cardBurner),
+      buffCard: r.buffCard || '', buffCardDmg: numVal(r.buffCardDmg, 0), buffCardRad: numVal(r.buffCardRad, 0),
       range: numVal(r.range, 0), dmg: numVal(r.dmg, 0), cd: Math.max(0.1, numVal(r.cd, 1.0)), splash: numVal(r.splash, 0),
       healPerSec: numVal(r.healPerSec, 0), healRadius: numVal(r.healRadius, 120),
       adjGold: numVal(r.adjGold, 0), adjDmg: numVal(r.adjDmg, 0), adjArmor: numVal(r.adjArmor, 0), adjSpawn: numVal(r.adjSpawn, 0),
@@ -161,6 +165,9 @@ export async function loadGameData() {
     if (hasVal(r.cardCount)) card.cardCount = Math.max(1, Math.floor(numVal(r.cardCount, 1))); else if (sDef && sDef.spawnCard) card.cardCount = sDef.cardCount;
     if (hasVal(r.cardInterval)) card.cardInterval = Math.max(0.5, numVal(r.cardInterval, 10)); else if (sDef && sDef.cardInterval) card.cardInterval = sDef.cardInterval;
     if (boolVal(r.cardBurner)) card.cardBurner = true; else if (sDef && sDef.cardBurner) card.cardBurner = true;
+    if (hasVal(r.buffCard)) card.buffCard = r.buffCard; else if (sDef && sDef.buffCard) card.buffCard = sDef.buffCard;
+    if (hasVal(r.buffCardDmg)) card.buffCardDmg = numVal(r.buffCardDmg, 0); else if (sDef && sDef.buffCardDmg) card.buffCardDmg = sDef.buffCardDmg;
+    if (hasVal(r.buffCardRad)) card.buffCardRad = numVal(r.buffCardRad, 0); else if (sDef && sDef.buffCardRad) card.buffCardRad = sDef.buffCardRad;
     if (hasVal(r.range)) card.range = numVal(r.range, 0); else if (sDef && sDef.range) card.range = sDef.range;
     if (hasVal(r.dmg)) card.dmg = numVal(r.dmg, 0); else if (sDef && sDef.dmg) card.dmg = sDef.dmg;
     if (hasVal(r.cd)) card.cd = Math.max(0.1, numVal(r.cd, 1.0)); else if (sDef && sDef.range) card.cd = sDef.cd;
@@ -203,6 +210,7 @@ export async function loadGameData() {
         drawSpd: numVal(r.drawSpd, 0), opDrawSlow: numVal(r.opDrawSlow, 0),
         unit: card.unit || '', count: card.count || 1, interval: card.interval || 0,
         spawnCard: sc, cardCount: card.cardCount || 1, cardInterval: scIv, cardBurner: !!card.cardBurner,
+        buffCard: card.buffCard || '', buffCardDmg: card.buffCardDmg || 0, buffCardRad: card.buffCardRad || 0,
         range: card.range || 0, dmg: card.dmg || 0, cd: card.cd || 1.0, splash: card.splash || 0,
         healPerSec: structId === 'sanctum' ? 20 : (structId === 'shrine' ? 11 : 0),
         healRadius: structId === 'sanctum' ? 155 : 120,
@@ -221,6 +229,19 @@ export async function loadGameData() {
     const sw = numVal(r.shopWeight, 0);
     if (sw > 0) SHOP_WEIGHTS.push([card.id, sw]);
     if (boolVal(r.chest)) CHEST_POOL.push(card.id);
+  }
+
+  if (!STRUCTURES.crystal) {
+    STRUCTURES.crystal = {
+      id:'crystal', name:'Crown Crystal', bType:'support', w:7, h:7, hp:3000,
+      income:0, wheatIncome:0, stoneIncome:0, drawSpd:0, opDrawSlow:0,
+      unit:'', count:1, interval:0, spawnCard:'', cardCount:1, cardInterval:0, cardBurner:false,
+      buffCard:'', buffCardDmg:0, buffCardRad:0,
+      range:0, dmg:0, cd:1, splash:0, healPerSec:0, healRadius:0,
+      adjGold:0, adjDmg:0, adjArmor:0, adjSpawn:0, tauntRadius:0, veinHalf:false,
+      workerUnit:'', workerCount:0, sprite:'crystal', projColor:'', projSize:0, projSpd:0,
+      burnDps:0, burnDur:0, chain:0, chainRange:130, chainMult:0.75
+    };
   }
 
   const UNIT_LIST = Object.keys(UNITS), UNIT_IDX = Object.fromEntries(UNIT_LIST.map((k, i) => [k, i]));

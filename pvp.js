@@ -1,9 +1,9 @@
 // pvp.js — Binary Unit Packing & Host/Guest PvP Synchronization
 import { TILE, TOWER_DEFS } from './data.js';
 import {
-  addBolt, addDmgNum, addRing, addText, applyCrater, applyRaise, burnCardAtBldg,
-  flattenFootprint, giveCardToHand, killPropById, playHandCard,
-  reorderHandCard, rollShop, sfxAt, spawnDust
+  addBolt, addDmgNum, addHealNum, addResText, addRing, addText, applyCrater, applyRaise,
+  burnCardAtBldg, buyShopCard, flattenFootprint, giveCardToHand, killPropById,
+  playHandCard, reorderHandCard, rerollShopCards, sfxAt, spawnDust
 } from './sim.js';
 
 function packUnitsB64(data, units) {
@@ -41,7 +41,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
     dp: [...state.destroyedProps],
     g: state.gold[2], inc: state.income[2], wh: state.wheat[2], whi: state.wheatInc[2],
     st: state.stone[2], sti: state.stoneInc[2], lb: state.lumber[2], tb: state.towerBonus[2],
-    p2: { h:p2.hand, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop },
+    p2: { h:p2.hand, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop, rt:p2.rerollTier || 0 },
     ev: state.netEvents, over: state.over ? (state.buildings.some(b => b.owner === 1) ? 1 : 2) : 0
   }, !hasCrit);
   state.netEvents = [];
@@ -62,6 +62,13 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
       dropT: prev ? prev.dropT : (isWarm ? 0 : 1), dropDur: 0.28, landed: prev ? prev.landed : !isWarm
     };
   });
+
+  for (const v of state.veins) {
+    if (!v.covered && state.buildings.some(b => b.gx <= v.gx + v.w - 1 && b.gx + b.w - 1 >= v.gx && b.gy <= v.gy + v.h - 1 && b.gy + b.h - 1 >= v.gy)) {
+      v.covered = true;
+      window.ART?.invalidateArea?.(v.gx, v.gy, v.gx + v.w, v.gy + v.h);
+    }
+  }
 
   if (Array.isArray(m.dp)) {
     for (const pid of m.dp) if (!state.destroyedProps.has(pid)) killPropById(state, pid, 0, false, false);
@@ -85,7 +92,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
         hp, maxHp, oh, facing: (f1 & 4) ? 1 : -1, inWater: !!(f1 & 8), dmg: def.dmg, armor: def.armor + (def.worker ? 0 : (state.bonuses[owner]?.armor || 0)),
         bannerTimer: (f1 & 32) ? 1 : 0, slowTimer: (f1 & 64) ? 1 : 0, burnTimer: (f1 & 128) ? 1 : 0, charmTimer: (f2 & 1) ? 1 : 0, onRoad: !!(f2 & 2),
         order: (f1 & 16) ? { type:'patrol' } : null, walkPhase: prev ? prev.walkPhase : Math.random() * 6,
-        dropT, dropDur: 0.28, landed
+        dropT, dropDur: 0.28, landed, isWave: false, isBoss: false
       };
     }
     state.units = nextU;
@@ -104,13 +111,15 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   state.towerBonus[2] = m.tb;
 
   const p2 = state.p[2];
-  const handChanged = JSON.stringify(p2.hand) !== JSON.stringify(m.p2.h) || JSON.stringify(p2.shop) !== JSON.stringify(m.p2.sh);
+  const nextRt = m.p2.rt || 0;
+  const handChanged = JSON.stringify(p2.hand) !== JSON.stringify(m.p2.h) || JSON.stringify(p2.shop) !== JSON.stringify(m.p2.sh) || (p2.rerollTier || 0) !== nextRt;
   if (!isDragging || m.p2.h.length !== p2.hand.length) p2.hand = m.p2.h;
-  p2.drawCount = m.p2.dc; p2.discCount = m.p2.ds; p2.drawTimer = m.p2.dt; p2.shop = m.p2.sh;
+  p2.drawCount = m.p2.dc; p2.discCount = m.p2.ds; p2.drawTimer = m.p2.dt; p2.shop = m.p2.sh; p2.rerollTier = nextRt;
   if (handChanged && !isDragging) ui.onHudDirty?.();
 
   for (const ev of m.ev) {
     if (ev.t === 'dmg') addDmgNum(state, { x:ev.x, y:ev.y, owner:ev.own }, ev.v, ev.isB, false);
+    else if (ev.t === 'heal') addHealNum(state, { x:ev.x, y:ev.y }, ev.v, ev.isB, false);
     else if (ev.t === 'ring') addRing(state, ev.x, ev.y, ev.r, ev.col, false, ev.f || null, ev.d || 0.45);
     else if (ev.t === 'bolt') addBolt(state, ev.x1, ev.y1, ev.x2, ev.y2, ev.col, false);
     else if (ev.t === 'crater') applyCrater(data, state, ev.x, ev.y, ev.r, ev.lv || 1, false);
@@ -118,6 +127,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     else if (ev.t === 'flat') flattenFootprint(state, ev.gx, ev.gy, ev.w, ev.h, ev.z, false);
     else if (ev.t === 'propKill') killPropById(state, ev.id, 0, false, true);
     else if (ev.t === 'txt') addText(state, ev.x, ev.y, ev.s, ev.col, false);
+    else if (ev.t === 'rtxt') addResText(state, ev.x, ev.y, ev.s, ev.col, state.myId, ev.oy || 0, false);
     else if (ev.t === 'dust') spawnDust(state, ev.x, ev.y, false, ev.c ?? 7, ev.s ?? 7);
     else if (ev.t === 'sfx') sfxAt(state, ev.k, ev.x, ev.y, false);
     else if (ev.t === 'draw') { ui.onDrawAnim?.(ev.id); ui.onSfxUI?.('draw'); }
@@ -152,13 +162,10 @@ export function handleHostAction(data, state, ui, msg) {
     if (idx >= 0 && idx < p2.hand.length) p2.discardPile.push(p2.hand.splice(idx, 1)[0]);
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'BUY') {
-    const id = p2.shop[msg.idx];
-    if (id && data.CARDS[id] && state.gold[2] >= data.CARDS[id].cost) {
-      state.gold[2] -= data.CARDS[id].cost; giveCardToHand(data, state, ui, 2, id); p2.shop[msg.idx] = rollShop(data, state);
-    }
+    buyShopCard(data, state, ui, 2, msg.idx);
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'REROLL') {
-    if (state.gold[2] >= 8) { state.gold[2] -= 8; p2.shop = [rollShop(data, state), rollShop(data, state), rollShop(data, state), rollShop(data, state)].filter(Boolean); }
+    rerollShopCards(data, state, ui, 2);
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'ORDER') {
     const set = new Set(msg.ids); let idx = 0, total = set.size || 1;

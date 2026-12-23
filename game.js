@@ -1,9 +1,9 @@
-// game.js — Entry Point, Input, Contextual Card Dragging, Spacebar Flip/Reroll, Card Burner Drop & Main Loop
+// game.js — Entry Point, Defense Mode Default, Card Buff UI, Topbar Tooltips, Input & Main Loop
 import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, CLS_TAG, PROP_DEFS, loadGameData } from './data.js';
 import {
-  getStructDef, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein,
+  getStructDef, getCardBuffs, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein,
   findOpenSpot, canPlace, initMatch, giveCardToHand, playHandCard, reorderHandCard,
-  burnCardAtBldg, rollShop, addRing, sfxAt, stepSimulation
+  burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, addRing, sfxAt, stepSimulation
 } from './sim.js';
 import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
 import { isoToGridH, mmRect, draw } from './render.js';
@@ -11,9 +11,9 @@ import { isoToGridH, mmRect, draw } from './render.js';
 const cvs = document.getElementById('game'), ctx = cvs.getContext('2d');
 const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
 
-let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 };
+let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'defense';
 let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:1.85 }, speedMult = 1, paused = false;
-let snapTimer = 0, chestAutoTimer = 0, rematch = { me:false, op:false }, pingT = 0;
+let snapTimer = 0, chestAutoTimer = 0, toastTimer = null, rematch = { me:false, op:false }, pingT = 0;
 let keys = {}, dragCard = null, rightDrag = null, miniDrag = false, shopOpen = false, chestOpen = false;
 let mouse = { sx:0, sy:0, ix:0, iy:0, wx:0, wy:0, gx:-1, gy:-1, down:false, dragStart:null, dragging:false };
 let lastErr = '';
@@ -32,6 +32,24 @@ function clampCam() {
   const vw = viewW / cam.zoom, vh = viewH / cam.zoom;
   cam.x = Math.max(-140, Math.min(Math.max(0, worldSz.w - vw + 140), cam.x));
   cam.y = Math.max(-120, Math.min(Math.max(0, worldSz.h - vh + 120), cam.y));
+}
+
+function showToast(text, borderColor = '#38bdf8', textColor = '#e0f2fe') {
+  const el = document.getElementById('tier-toast');
+  if (!el) return;
+  el.style.borderColor = borderColor;
+  el.style.color = textColor;
+  el.textContent = text;
+  el.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3200);
+}
+
+function showTierToast(tier, dropped = false, crystalsLeft = 0) {
+  if (dropped) {
+    showToast(`CRYSTAL SHATTERED! (${crystalsLeft} LEFT)`, '#38bdf8', '#a5f3fc');
+    sfxUI('lose');
+  }
 }
 
 function flyDrawAnim(cid) {
@@ -76,30 +94,45 @@ const ui = {
   onHudDirty: () => renderHUD(),
   onDrawAnim: (cid) => flyDrawAnim(cid),
   onSfxUI: (k) => sfxUI(k),
+  onTierUp: (tier, dropped, leftC) => showTierToast(tier, dropped, leftC),
   onChestOpen: (choices) => openChestModal(choices),
-  onReseedGuest: (seed) => initGame('guest', seed),
+  onReseedGuest: (seed) => initGame('guest', seed, 'skirmish'),
   onGameOver: (won) => {
     shopOpen = false; chestOpen = false;
     document.getElementById('shop-modal').style.display = 'none';
     document.getElementById('chest-modal').style.display = 'none';
     sfxUI(won ? 'win' : 'lose');
-    document.getElementById('otitle').textContent = won ? 'VICTORY!' : 'DEFEAT';
-    document.getElementById('otitle').style.color = won ? '#4ade80' : '#fb7185';
-    document.getElementById('omsg').textContent = won ? 'All enemy buildings destroyed!' : 'Your buildings were destroyed.';
+    if (state?.gameMode === 'defense') {
+      document.getElementById('otitle').textContent = 'CRYSTALS SHATTERED';
+      document.getElementById('otitle').style.color = '#fb7185';
+      document.getElementById('omsg').textContent = `Survived to Wave ${state.td?.wave || 1}.`;
+    } else {
+      document.getElementById('otitle').textContent = won ? 'VICTORY!' : 'DEFEAT';
+      document.getElementById('otitle').style.color = won ? '#4ade80' : '#fb7185';
+      document.getElementById('omsg').textContent = won ? 'All enemy buildings destroyed!' : 'Your buildings were destroyed.';
+    }
     document.getElementById('overlay').style.display = 'flex';
     if (state?.pvpMode === 'host') sendHostSnapshot(data, state, true);
   }
 };
 
-function initGame(mode = null, seedOverride = null) {
-  const diff = document.getElementById('ai-diff').value || 'chill';
+function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
+  curGameMode = mode ? 'skirmish' : gameMode;
+  const isChill = curGameMode === 'chill';
+  const diff = isChill ? 'chill' : 'normal';
   dragCard = null; shopOpen = false; chestOpen = false; paused = false; speedMult = 1;
   rematch = { me:false, op:false };
+  clearTimeout(toastTimer);
+  const toastEl = document.getElementById('tier-toast'); if (toastEl) toastEl.style.display = 'none';
   const againBtn = document.getElementById('b-again');
   againBtn.disabled = false;
   againBtn.textContent = mode ? 'Play Again (Rematch)' : 'Play Again';
 
-  ['b-pause','b-1x','b-2x','ai-diff'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !!mode; });
+  ['b-pause','b-1x','b-2x'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !!mode; });
+  document.getElementById('b-chill').classList.toggle('active', isChill);
+  document.getElementById('b-defense').classList.toggle('active', curGameMode === 'defense' && !mode);
+  document.getElementById('pill-eb').style.display = curGameMode === 'defense' ? 'none' : '';
+  document.getElementById('pill-wave').style.display = curGameMode === 'defense' ? '' : 'none';
   document.getElementById('b-pause').classList.remove('active');
   document.getElementById('b-1x').classList.add('active');
   document.getElementById('b-2x').classList.remove('active');
@@ -107,8 +140,10 @@ function initGame(mode = null, seedOverride = null) {
   document.getElementById('b-pvp-leave').style.display = mode ? 'inline-block' : 'none';
   ['ghost','drag-card-float','shop-modal','chest-modal','overlay'].forEach(id => document.getElementById(id).style.display = 'none');
 
-  const res = initMatch(data, ui, { mode, diff, seedOverride });
+  // Chill is a skirmish vs AI where the AI's units start on the Peaceful stance
+  const res = initMatch(data, ui, { mode, diff, seedOverride, gameMode: isChill ? 'skirmish' : curGameMode });
   state = res.state;
+  if (isChill) state.peaceful[2] = true;
   terrainCvs = res.terrainCvs;
   if (mode === 'host') window.NET.send({ type:'SEED', seed: state.seed });
 
@@ -120,6 +155,7 @@ function initGame(mode = null, seedOverride = null) {
   cam.y = p0.y - (viewH / cam.zoom) * 0.5;
   clampCam();
   renderHUD();
+  if (curGameMode === 'defense' && !mode) showToast('DEFEND THE CRYSTALS.', '#38bdf8', '#e0f2fe');
 }
 
 function buildCardEl(c, isShop = false) {
@@ -130,7 +166,16 @@ function buildCardEl(c, isShop = false) {
   const tag = document.createElement('div'); tag.className = 'ctag';
   const baseTag = c.kind === 'building' ? `${c.w}×${c.h} Bldg` : (!isShop && c.rare ? 'Rare' : c.kind);
   tag.innerHTML = `<span>${baseTag}</span>${c.exhaust ? '<span class="cexhaust">EXHAUST</span>' : ''}`;
-  const desc = document.createElement('div'); desc.className = 'cdesc'; desc.textContent = c.desc;
+  const desc = document.createElement('div'); desc.className = 'cdesc';
+  const cb = (state && c.kind === 'spell') ? getCardBuffs(data, state, state.myId, c.id) : { dmg:0, rad:0 };
+  if (cb.dmg > 0 || cb.rad > 0) {
+    const parts = [];
+    if (cb.dmg > 0) parts.push(`+${cb.dmg} DMG`);
+    if (cb.rad > 0) parts.push(`+${cb.rad} AoE`);
+    desc.innerHTML = `<span>${c.desc} <span style="color:var(--grn);font-weight:700">(${parts.join(', ')})</span></span>`;
+  } else {
+    desc.textContent = c.desc;
+  }
   div.append(art, tag, desc);
   return div;
 }
@@ -144,6 +189,11 @@ function renderHUD() {
   const ds = state.pvpMode === 'guest' ? (ps.discCount ?? 0) : ps.discardPile.length;
   document.getElementById('u-deck').textContent = `${dc} | ${ds}`;
   document.getElementById('shop-gold').textContent = `(${Math.floor(state.gold[state.myId])}g)`;
+
+  const rCost = getRerollCost(ps);
+  const rrBtn = document.getElementById('b-reroll');
+  rrBtn.textContent = `Reroll (${rCost}g)`;
+  rrBtn.style.opacity = state.gold[state.myId] >= rCost ? '1' : '0.45';
 
   ps.hand.forEach((id, idx) => {
     const c = data.CARDS[id]; if (!c) return;
@@ -166,14 +216,21 @@ function renderHUD() {
   });
 
   ps.shop.forEach((id, idx) => {
-    const c = data.CARDS[id]; if (!c) return;
+    if (!id || !data.CARDS[id]) {
+      const empty = document.createElement('div');
+      empty.className = 'card empty-slot';
+      empty.textContent = 'SOLD';
+      sr.appendChild(empty);
+      return;
+    }
+    const c = data.CARDS[id];
     const ok = state.gold[state.myId] >= c.cost, div = buildCardEl(c, true);
     if (!ok) div.classList.add('dim');
     div.onclick = () => {
       if (state.gold[state.myId] < c.cost) return;
       sfxUI('buy');
       if (state.pvpMode === 'guest') window.NET.send({ type:'BUY', idx });
-      else { state.gold[state.myId] -= c.cost; giveCardToHand(data, state, ui, state.myId, id); ps.shop[idx] = rollShop(data, state); renderHUD(); }
+      else buyShopCard(data, state, ui, state.myId, idx);
     };
     sr.appendChild(div);
   });
@@ -258,23 +315,41 @@ function hitProp(pr) {
 
 function showTooltip(e) {
   const tip = document.getElementById('tip');
+  const pill = e.target?.closest?.('#topbar [data-tip]');
+  if (pill && !dragCard && !shopOpen && !chestOpen) {
+    tip.style.display = 'block';
+    tip.style.left = Math.min(window.innerWidth - 280, Math.max(8, e.clientX + 10)) + 'px';
+    tip.style.top = (e.clientY + 18) + 'px';
+    tip.textContent = pill.dataset.tip;
+    return;
+  }
   if (!state || e.target !== cvs || dragCard || mouse.dragging || rightDrag?.moved || shopOpen || chestOpen) { tip.style.display = 'none'; return; }
 
-  let hovU = null, bestUD = 18;
+  const placeTip = (html) => {
+    tip.style.display = 'block';
+    tip.style.left = Math.min(window.innerWidth - 280, e.clientX + 12) + 'px';
+    tip.style.top = Math.max(8, e.clientY - 10) + 'px';
+    tip.innerHTML = html;
+  };
+
+  let hovU = null, bestUD = 28;
   for (const u of state.units) {
     const def = data.UNITS[u.unitId]; if (!def) continue;
     const pt = isoPos(u.x / TILE, u.y / TILE, getHeight(state, Math.floor(u.x / TILE), Math.floor(u.y / TILE)));
-    const cy = pt.y - (def.flying ? def.sz * 0.42 : def.sz * 0.25);
+    const sz = u.isBoss ? def.sz * 3 : def.sz;
+    const r = u.isBoss ? Math.min(26, def.r * 1.6) : def.r;
+    const cy = pt.y - (def.flying ? sz * 0.42 : sz * (u.isBoss ? 0.45 : 0.25));
     const d = Math.hypot(pt.x - mouse.ix, cy - mouse.iy);
-    if (d <= Math.max(14, def.r + 6) && d < bestUD) { bestUD = d; hovU = u; }
+    if (d <= Math.max(14, r + 6) && d < bestUD) { bestUD = d; hovU = u; }
   }
   if (hovU) {
     const def = data.UNITS[hovU.unitId], bns = state.bonuses[hovU.owner] || { dmg:1, move:1 };
-    const own = hovU.owner === 3 ? '<span style="color:var(--gold)">Neutral</span>' : (hovU.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : '<span style="color:var(--red)">Enemy</span>');
+    const own = hovU.isWave ? '<span style="color:var(--red)">Wave Mob</span>' : (hovU.owner === 3 ? '<span style="color:var(--gold)">Neutral</span>' : (hovU.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : '<span style="color:var(--red)">Enemy</span>'));
     const dmg = Math.round((hovU.dmg ?? def.dmg) * bns.dmg * (hovU.bannerTimer > 0 ? 1.45 : 1));
     const arm = hovU.armor ?? def.armor;
     const spd = hovU.slowTimer > 0 ? 0 : Math.round(def.spd * bns.move * (hovU.inWater ? 0.5 : (hovU.onRoad ? 1.12 : 1)) * (hovU.bannerTimer > 0 ? 1.5 : 1));
     const tags = [];
+    if (hovU.isBoss) tags.push('<span style="color:var(--gold)">★ 3× Boss</span>');
     if (def.ap) tags.push('AP'); if (def.splash > 0) tags.push('Splash');
     if (def.flying) tags.push('<span style="color:var(--cyn)">Flying</span>');
     if (hovU.unitId === 'blacksmith') tags.push('<span style="color:var(--gold)">Repairs & +50 OH</span>');
@@ -287,8 +362,7 @@ function showTooltip(e) {
     else if (hovU.onRoad) tags.push('<span style="color:#d6b37c">Road +12% Spd</span>');
     const ohStr = hovU.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(hovU.oh)} OH)</span>` : '';
 
-    tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY - 10) + 'px';
-    tip.innerHTML = `<b>${data.UNIT_NAMES[hovU.unitId] || hovU.unitId}</b> — ${own}<br><span style="color:var(--mut);font-size:11px">${CLS_TAG[def.cls] || def.cls}</span><br>HP: <b>${Math.ceil(hovU.hp)}/${hovU.maxHp}</b>${ohStr} • DMG: <b>${dmg}</b><br>Armor: <b>${arm}</b> • Spd: <b>${spd}</b>` + (tags.length ? `<br><span style="font-size:11px">${tags.join(' • ')}</span>` : '');
+    placeTip(`<b>${hovU.isBoss ? '★ ' : ''}${data.UNIT_NAMES[hovU.unitId] || hovU.unitId}</b> — ${own}<br><span style="color:var(--mut);font-size:11px">${CLS_TAG[def.cls] || def.cls}</span><br>HP: <b>${Math.ceil(hovU.hp)}/${hovU.maxHp}</b>${ohStr} • DMG: <b>${dmg}</b><br>Armor: <b>${arm}</b> • Spd: <b>${spd}</b>` + (tags.length ? `<br><span style="font-size:11px">${tags.join(' • ')}</span>` : ''));
     return;
   }
 
@@ -296,8 +370,7 @@ function showTooltip(e) {
   if (mt) {
     const me = state.myId === 1 ? mt.p1 : mt.p2, op = state.myId === 1 ? mt.p2 : mt.p1;
     const st = (me && op) ? '<span style="color:var(--pur)">Both Active</span>' : (me ? '<span style="color:var(--blue)">You Active</span>' : (op ? '<span style="color:var(--red)">Enemy Active</span>' : '<span style="color:var(--gold)">Neutral</span>'));
-    tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY - 10) + 'px';
-    tip.innerHTML = `<b>${mt.name}</b> (${st})<br><span style="color:var(--cyn)">${mt.desc}</span><br><span style="color:var(--mut);font-size:11px">Neutral monument—both sides can share its 4-tile ring.</span>`;
+    placeTip(`<b>${mt.name}</b> (${st})<br><span style="color:var(--cyn)">${mt.desc}</span><br><span style="color:var(--mut);font-size:11px">Neutral monument—both sides can share its 4-tile ring.</span>`);
     return;
   }
 
@@ -308,15 +381,22 @@ function showTooltip(e) {
     const own = b.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : '<span style="color:var(--red)">Enemy</span>';
     const ohStr = b.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(b.oh)} OH)</span>` : '';
     let extra = '';
+    if (b.cardId === 'crystal') extra += '<br><span style="color:var(--cyn)">Keep at least 1 Crystal alive!</span>';
     if (sd?.veinHalf || b.cardId === 'mine') extra += mineOnVein(state, b) ? '<br><span style="color:var(--gold)">On Vein (100% yield)</span>' : '<br><span style="color:var(--mut)">Off Vein (50% yield)</span>';
     if (sd?.cardBurner && b.owner === state.myId) extra += '<br><span style="color:#fb923c">Drop a card here to remove it from your deck.</span>';
+    if (sd?.buffCard) {
+      const targetName = data.CARDS[sd.buffCard]?.name || sd.buffCard;
+      const parts = [];
+      if (sd.buffCardDmg > 0) parts.push(`+${sd.buffCardDmg} DMG`);
+      if (sd.buffCardRad > 0) parts.push(`+${sd.buffCardRad} AoE`);
+      if (parts.length) extra += `<br><span style="color:var(--grn)">Buffs ${targetName}: ${parts.join(', ')}</span>`;
+    }
     if (sd?.spawnCard && sd.cardInterval > 0) {
       const rem = Math.max(0, sd.cardInterval - (b.cardTimer || 0)).toFixed(1);
       const spName = data.CARDS[sd.spawnCard]?.name || sd.spawnCard;
       extra += `<br><span style="color:var(--cyn)">Spawns ${sd.cardCount > 1 ? `${sd.cardCount}× ` : ''}${spName} every ${sd.cardInterval}s (${rem}s)</span>`;
     }
-    tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY - 10) + 'px';
-    tip.innerHTML = `<b>${name}</b> — ${own}<br>HP: ${Math.ceil(b.hp)}/${b.maxHp}${ohStr}` + (desc ? `<br><span style="color:#d0e0da">${desc}</span>` : '') + extra;
+    placeTip(`<b>${name}</b> — ${own}<br>HP: ${Math.ceil(b.hp)}/${b.maxHp}${ohStr}` + (desc ? `<br><span style="color:#d0e0da">${desc}</span>` : '') + extra);
     return;
   }
 
@@ -324,8 +404,7 @@ function showTooltip(e) {
   if (pr) {
     const pd = PROP_DEFS[pr.pk] || { name:'Terrain Prop' };
     const yStr = pr.lumber > 0 ? `<span style="color:#a3e635">+${pr.lumber} Lumber</span>` : `<span style="color:#cbd5e1">+${pr.stone} Stone</span>`;
-    tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY - 10) + 'px';
-    tip.innerHTML = `<b>${pd.name}</b> — <span style="color:var(--gold)">Destructible</span><br>HP: <b>${Math.ceil(pr.hp)}/${pr.maxHp}</b>${pr.armor ? ` • Armor: <b>${pr.armor}</b>` : ''}<br>Yield: ${yStr}<br><span style="color:var(--mut);font-size:11px">Select units &amp; left-click to harvest.</span>`;
+    placeTip(`<b>${pd.name}</b> — <span style="color:var(--gold)">Destructible</span><br>HP: <b>${Math.ceil(pr.hp)}/${pr.maxHp}</b>${pr.armor ? ` • Armor: <b>${pr.armor}</b>` : ''}<br>Yield: ${yStr}<br><span style="color:var(--mut);font-size:11px">Select units &amp; left-click to harvest.</span>`);
     return;
   }
 
@@ -336,7 +415,7 @@ cvs.addEventListener('wheel', e => {
   if (!state) return;
   e.preventDefault(); updateCoords(e);
   const ixB = mouse.ix, iyB = mouse.iy;
-  cam.zoom = Math.max(1.4, Math.min(3.8, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
+  cam.zoom = Math.max(1, Math.min(3.8, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
   cam.x = ixB - mouse.sx / cam.zoom; cam.y = iyB - mouse.sy / cam.zoom; clampCam();
 }, { passive: false });
 
@@ -458,8 +537,9 @@ window.addEventListener('mouseup', e => {
   if (e.button === 0 && mouse.down) {
     const hitUnit = (u) => {
       const pt = isoPos(u.x / TILE, u.y / TILE, getHeight(state, Math.floor(u.x / TILE), Math.floor(u.y / TILE))), def = data.UNITS[u.unitId] || { r:9, sz:22 };
-      const lift = def.flying ? def.sz * 0.42 : 4;
-      return Math.min(Math.hypot(pt.x - mouse.ix, pt.y - mouse.iy), Math.hypot(pt.x - mouse.ix, (pt.y - lift) - mouse.iy)) <= def.r + 12;
+      const sz = u.isBoss ? def.sz * 3 : def.sz, r = u.isBoss ? Math.min(26, def.r * 1.6) : def.r;
+      const lift = def.flying ? sz * 0.42 : (u.isBoss ? sz * 0.35 : 4);
+      return Math.min(Math.hypot(pt.x - mouse.ix, pt.y - mouse.iy), Math.hypot(pt.x - mouse.ix, (pt.y - lift) - mouse.iy)) <= r + 12;
     };
     if (mouse.dragging && mouse.dragStart) {
       const x1 = Math.min(mouse.dragStart.ix, mouse.ix), x2 = Math.max(mouse.dragStart.ix, mouse.ix);
@@ -505,24 +585,24 @@ if (window.NET) {
   window.NET.setHandlers({
     onCode: (code) => { document.getElementById('pvp-code-box').style.display = 'block'; document.getElementById('pvp-code').textContent = code; },
     onStatus: (s) => { document.getElementById('pvp-status').textContent = s; },
-    onConnected: (role) => { document.getElementById('pvp-modal').style.display = 'none'; initGame(role); },
+    onConnected: (role) => { document.getElementById('pvp-modal').style.display = 'none'; initGame(role, null, 'skirmish'); },
     onData: (msg) => {
       if (!state) return;
-      if (msg.type === 'SEED' && state.pvpMode === 'guest') { initGame('guest', msg.seed); return; }
+      if (msg.type === 'SEED' && state.pvpMode === 'guest') { initGame('guest', msg.seed, 'skirmish'); return; }
       if (msg.type === 'REMATCH_REQ') {
         rematch.op = true;
-        if (rematch.me && state.pvpMode === 'host') { initGame('host'); sendHostSnapshot(data, state, true); }
+        if (rematch.me && state.pvpMode === 'host') { initGame('host', null, 'skirmish'); sendHostSnapshot(data, state, true); }
         else document.getElementById('omsg').textContent = 'Opponent wants a rematch! Click Play Again to continue.';
         return;
       }
-      if (msg.type === 'REMATCH_START' && state.pvpMode === 'guest') { initGame('guest'); return; }
+      if (msg.type === 'REMATCH_START' && state.pvpMode === 'guest') { initGame('guest', null, 'skirmish'); return; }
       if (state.pvpMode === 'host') handleHostAction(data, state, ui, msg);
       else if (state.pvpMode === 'guest' && msg.type === 'SNAP') applyGuestSnapshot(data, state, ui, msg, !!(dragCard && dragCard.started));
     },
     onClose: (reason) => {
       document.getElementById('pvp-status').textContent = reason;
       document.getElementById('pvp-code-box').style.display = 'none';
-      if (state?.pvpMode) { alert(reason); initGame(null); }
+      if (state?.pvpMode) { alert(reason); initGame(null, null, curGameMode); }
     }
   });
 }
@@ -533,18 +613,28 @@ document.getElementById('b-pvp-close').onclick = () => togglePvp(false);
 document.getElementById('b-pvp-host').onclick = () => window.NET.host();
 document.getElementById('b-pvp-join').onclick = () => window.NET.join(document.getElementById('pvp-join-in').value);
 document.getElementById('pvp-join-in').onkeydown = (e) => { if (e.key === 'Enter') window.NET.join(e.target.value); };
-document.getElementById('b-pvp-leave').onclick = () => { window.NET.close(); togglePvp(false); initGame(null); };
+document.getElementById('b-pvp-leave').onclick = () => { window.NET.close(); togglePvp(false); initGame(null, null, curGameMode); };
 
 const toggleShop = (force) => { shopOpen = force !== undefined ? force : !shopOpen; document.getElementById('shop-modal').style.display = shopOpen ? 'flex' : 'none'; if (shopOpen && state) renderHUD(); };
 const toggleMute = () => { if (!window.SFX) return; const m = window.SFX.toggleMute(), b = document.getElementById('b-sfx'); if (b) { b.textContent = m ? '🔇 Muted' : '🔊 SFX'; b.classList.toggle('active', !m); } };
 
 function rerollShop() {
-  if (!state || state.gold[state.myId] < 8) return;
+  if (!state) return;
+  const rCost = getRerollCost(state.p[state.myId]);
+  if (state.gold[state.myId] < rCost) return;
   sfxUI('reroll');
   if (state.pvpMode === 'guest') window.NET.send({ type:'REROLL' });
-  else { state.gold[state.myId] -= 8; state.p[state.myId].shop = [rollShop(data, state), rollShop(data, state), rollShop(data, state), rollShop(data, state)].filter(Boolean); renderHUD(); }
+  else rerollShopCards(data, state, ui, state.myId);
 }
 
+document.getElementById('b-defense').onclick = () => {
+  if (state?.pvpMode) window.NET.close();
+  initGame(null, null, curGameMode === 'defense' ? 'skirmish' : 'defense');
+};
+document.getElementById('b-chill').onclick = () => {
+  if (state?.pvpMode) window.NET.close();
+  initGame(null, null, 'chill');
+};
 document.getElementById('b-shop').onclick = () => toggleShop();
 document.getElementById('b-shop-close').onclick = () => toggleShop(false);
 document.getElementById('shop-modal').onclick = e => { if (e.target.id === 'shop-modal') toggleShop(false); };
@@ -587,12 +677,11 @@ document.getElementById('b-pause').onclick = () => { if (state && !state.pvpMode
 document.getElementById('b-1x').onclick = () => { if (state && !state.pvpMode) { speedMult = 1; document.getElementById('b-1x').classList.add('active'); document.getElementById('b-2x').classList.remove('active'); } };
 document.getElementById('b-2x').onclick = () => { if (state && !state.pvpMode) { speedMult = 2; document.getElementById('b-2x').classList.add('active'); document.getElementById('b-1x').classList.remove('active'); } };
 document.getElementById('b-guide').onclick = () => { const g = document.getElementById('guide'); g.style.display = g.style.display === 'block' ? 'none' : 'block'; };
-document.getElementById('ai-diff').onchange = () => { if (state && !state.pvpMode) initGame(null); };
-document.getElementById('b-reset').onclick = () => { if (state?.pvpMode) window.NET.close(); initGame(null); };
+document.getElementById('b-reset').onclick = () => { if (state?.pvpMode) window.NET.close(); initGame(null, null, curGameMode); };
 document.getElementById('b-again').onclick = () => {
-  if (!state?.pvpMode) { initGame(null); return; }
+  if (!state?.pvpMode) { initGame(null, null, curGameMode); return; }
   rematch.me = true; document.getElementById('b-again').disabled = true;
-  if (state.pvpMode === 'host' && rematch.op) { initGame('host'); sendHostSnapshot(data, state, true); }
+  if (state.pvpMode === 'host' && rematch.op) { initGame('host', null, 'skirmish'); sendHostSnapshot(data, state, true); }
   else { window.NET.send({ type:'REMATCH_REQ' }); document.getElementById('omsg').textContent = 'Rematch requested — waiting for opponent...'; }
 };
 
@@ -649,9 +738,18 @@ function loop(now) {
     const lb = state.lumber[myId], plEl = document.getElementById('pill-lumber');
     if (plEl) { plEl.style.display = lb > 0 ? '' : 'none'; document.getElementById('u-lb').textContent = Math.floor(lb); }
     document.getElementById('u-pb').textContent = state.buildings.filter(b => b.owner === myId).length;
-    document.getElementById('u-eb').textContent = state.buildings.filter(b => b.owner === state.opId).length;
+    if (state.gameMode === 'defense' && state.td) {
+      const td = state.td, waveEl = document.getElementById('u-wave');
+      if (td.phase === 'active') waveEl.textContent = `Wave ${td.wave} • ${Math.ceil(td.phaseTimer)}s`;
+      else if (td.phase === 'cleanup') waveEl.textContent = `Wave ${td.wave} • Clear (${state.units.filter(u => u.isWave).length})`;
+      else waveEl.textContent = `Wave ${td.wave} Clear • Rest ${Math.ceil(td.phaseTimer)}s`;
+    } else {
+      document.getElementById('u-eb').textContent = state.buildings.filter(b => b.owner === state.opId).length;
+    }
     document.getElementById('u-tw').textContent = `${state.towerBonus[myId]}/${state.mapTowers.length}${state.peaceful[myId] ? ' 🕊' : ''}`;
     document.getElementById('shop-gold').textContent = `(${Math.floor(state.gold[myId])}g)`;
+    const rCost = getRerollCost(ps), rrBtn = document.getElementById('b-reroll');
+    if (rrBtn) { rrBtn.textContent = `Reroll (${rCost}g)`; rrBtn.style.opacity = state.gold[myId] >= rCost ? '1' : '0.45'; }
     document.getElementById('draw-bar').style.width = ps.hand.length >= SOFT_HAND ? '100%' : `${Math.min(100, (ps.drawTimer / DRAW_INT) * 100)}%`;
     const sc = document.getElementById('shop-row').children;
     ps.shop.forEach((id, i) => { if (sc[i] && data.CARDS[id]) sc[i].classList.toggle('dim', state.gold[myId] < data.CARDS[id].cost); });
@@ -666,7 +764,7 @@ setInterval(() => {
 }, 50);
 
 loadGameData()
-  .then((loaded) => { data = loaded; initGame(null); last = performance.now(); requestAnimationFrame(loop); })
+  .then((loaded) => { data = loaded; initGame(null, null, 'defense'); last = performance.now(); requestAnimationFrame(loop); })
   .catch((err) => {
     console.error(err);
     document.getElementById('otitle').textContent = 'STARTUP ERROR';

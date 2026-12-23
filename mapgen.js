@@ -1,4 +1,4 @@
-// mapgen.js — Symmetrical Procedural Map & Destructible Prop Generator
+// mapgen.js — Symmetrical Procedural Map, Defense Crystal Layout, Portal Terrain Builder & Destructible Props
 import { TILE, PROP_DEFS } from './data.js';
 
 export function mulberry32(a) {
@@ -16,7 +16,7 @@ export function shuffle(arr, rng = Math.random) {
   return a;
 }
 
-export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
+export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = 'skirmish') {
   const rng = mulberry32(seed | 0);
   const MC = 4, OX = 4, OY = 2, MW = 90, MH = 60;
   const mLand = Array.from({ length: MH }, () => Array(MW).fill(false));
@@ -57,7 +57,8 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
 
   const arch = Math.floor(rng() * 4), highVoid = rng() < 0.22;
   const voidThresh = highVoid ? (0.50 + rng() * 0.06) : (arch === 0 ? 0.32 : arch === 1 ? 0.36 : arch === 2 ? 0.40 : 0.43) + rng() * 0.05;
-  const b1x = 12 + Math.floor(rng() * 7), b1y = 14 + Math.floor(rng() * 32);
+  const b1x = gameMode === 'defense' ? 15 : (12 + Math.floor(rng() * 7));
+  const b1y = gameMode === 'defense' ? 30 : (14 + Math.floor(rng() * 32));
 
   for (let y = 2; y < MH - 2; y++) for (let x = 2; x < MW - 2; x++) {
     const nx = Math.abs(x - MW / 2) / (MW * 0.48), ny = Math.abs(y - MH / 2) / (MH * 0.48);
@@ -69,6 +70,10 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
   }
 
   stampMRect(b1x, b1y, 4, 4, 2);
+
+  // In Defense mode, stamp 3 wide-spread Crystal sanctuaries on the West side + connecting paths
+  const crystalMacroSpots = gameMode === 'defense' ? [[12, 10], [16, 30], [12, 50]] : [];
+  for (const [cx, cy] of crystalMacroSpots) stampMRect(cx, cy, 4, 4, 2);
 
   const roadPts = [];
   const carveCorridor = (x0, y0, x1, y1, amp, ph, rad) => {
@@ -85,6 +90,10 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
     roadPts.push(pts);
   };
 
+  if (gameMode === 'defense') {
+    carveCorridor(12, 10, 16, 30, 1.5, rng() * 6, 2);
+    carveCorridor(16, 30, 12, 50, 1.5, rng() * 6, 2);
+  }
   const wpTopY = 9 + Math.floor(rng() * 10), wpMidY = Math.round(MH / 2 + (rng() - 0.5) * 14);
   const wpMidX = Math.round(MW * (0.36 + rng() * 0.12)), laneW = highVoid ? 2 : 3;
   carveCorridor(b1x, b1y, wpMidX, wpTopY, 2.5, rng() * 6, laneW);
@@ -124,9 +133,11 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
     }
   }
 
+  const nearCrystalMacro = (x, y) => crystalMacroSpots.some(([cx, cy]) => Math.hypot(x - cx, y - cy) < 6);
   const elevThresh = 0.62 + rng() * 0.08;
   for (let y = 2; y < MH - 2; y++) for (let x = 2; x < MW - 2; x++) {
     if (!mLand[y][x]) continue;
+    if (nearCrystalMacro(x, y)) continue;
     if (Math.hypot(x - b1x, y - b1y) < 7 || Math.hypot(x - (MW - 1 - b1x), y - (MH - 1 - b1y)) < 7) continue;
     if (nElev(x, y) >= elevThresh) { mHeight[y][x] = 4; mDepth[y][x] = 3; }
   }
@@ -137,7 +148,7 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
     if (same < 2) mHeight[y][x] = 2;
   }
   for (let y = 2; y < MH - 2; y++) for (let x = 2; x < MW - 2; x++) {
-    if (!mLand[y][x] || mHeight[y][x] !== 2) continue;
+    if (!mLand[y][x] || mHeight[y][x] !== 2 || nearCrystalMacro(x, y)) continue;
     const adjHigh = [[1,0],[-1,0],[0,1],[0,-1]].some(([dx, dy]) => mLand[y + dy]?.[x + dx] && mHeight[y + dy][x + dx] === 4);
     if (adjHigh && ((x + y) % 5 === 0 || (x % 6 === 0 && y % 6 <= 1))) setMSym(x, y, 3, 2);
   }
@@ -171,8 +182,23 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
     }
   }
 
+  const crystals = crystalMacroSpots.map(([mx, my]) => ({
+    gx: (OX + mx * MC - 2) & ~1,
+    gy: (OY + my * MC - 2) & ~1
+  }));
+  // Ensure clean flat 11x11 dry ground under & around each 7x7 Crystal
+  for (const cr of crystals) {
+    for (let y = cr.gy - 2; y < cr.gy + 9; y++) for (let x = cr.gx - 2; x < cr.gx + 9; x++) {
+      if (y >= 2 && y < ROWS - 2 && x >= 2 && x < COLS - 2) {
+        land[y][x] = true; water[y][x] = false; heights[y][x] = 2; depths[y][x] = 2;
+      }
+    }
+  }
+
   const p1Start = { gx: OX + b1x * MC + 2, gy: OY + b1y * MC + 2 };
   const p2Start = { gx: COLS - 1 - p1Start.gx, gy: ROWS - 1 - p1Start.gy };
+  const nearCrystalTile = (gx, gy, pad = 10) => crystals.some(c => gx >= c.gx - pad && gx < c.gx + 7 + pad && gy >= c.gy - pad && gy < c.gy + 7 + pad);
+
   const riverCount = 1 + Math.floor(rng() * 2);
   for (let rIdx = 0; rIdx < riverCount; rIdx++) {
     let wx = OX + (22 + Math.floor(rng() * 42)) * MC, wy = OY + (10 + Math.floor(rng() * 40)) * MC;
@@ -182,9 +208,10 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
       const gx = Math.round(wx), gy = Math.round(wy);
       if (Math.hypot(gx - p1Start.gx, gy - p1Start.gy) < 22 || Math.hypot(gx - p2Start.gx, gy - p2Start.gy) < 22) continue;
       for (const [cx, cy] of [[gx, gy], [COLS - 1 - gx, ROWS - 1 - gy]]) {
+        if (nearCrystalTile(cx, cy, 6)) continue;
         for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
           const x = cx + ox, y = cy + oy;
-          if (x >= 2 && x < COLS - 2 && y >= 2 && y < ROWS - 2 && land[y][x] && !roads[y][x] && ox * ox + oy * oy <= 5) {
+          if (x >= 2 && x < COLS - 2 && y >= 2 && y < ROWS - 2 && land[y][x] && !roads[y][x] && !nearCrystalTile(x, y, 4) && ox * ox + oy * oy <= 5) {
             water[y][x] = true; if (heights[y][x] >= 2) heights[y][x] = Math.max(0, heights[y][x] - 1);
           }
         }
@@ -196,6 +223,7 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
   const towerOk = (gx, gy) => {
     if (gx < 10 || gx >= COLS - 14 || gy < 10 || gy >= ROWS - 14) return false;
     if (Math.hypot(gx - p1Start.gx, gy - p1Start.gy) < 26 || Math.hypot(gx - p2Start.gx, gy - p2Start.gy) < 26) return false;
+    if (nearCrystalTile(gx, gy, 8)) return false;
     if (towers.some(t => Math.hypot(t.gx - gx, t.gy - gy) < 28)) return false;
     const baseH = heights[gy][gx];
     for (let y = gy; y < gy + 4; y++) for (let x = gx; x < gx + 4; x++) {
@@ -221,6 +249,7 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
   const veinOk = (gx, gy) => {
     if (gx < 8 || gx >= COLS - 12 || gy < 8 || gy >= ROWS - 12) return false;
     if (Math.hypot(gx - p1Start.gx, gy - p1Start.gy) < 12 || Math.hypot(gx - p2Start.gx, gy - p2Start.gy) < 12) return false;
+    if (nearCrystalTile(gx, gy, 5)) return false;
     if (towers.some(t => gx <= t.gx + 7 && gx + 3 >= t.gx - 4 && gy <= t.gy + 7 && gy + 3 >= t.gy - 4)) return false;
     if (veins.some(v => Math.hypot(v.gx - gx, v.gy - gy) < 22)) return false;
     const baseH = heights[gy + 1][gx + 1];
@@ -247,6 +276,7 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
     if (col < 4 || col >= COLS - 6 || r < 4 || r >= ROWS - 6) return false;
     if (Math.hypot(col + 1 - p1Start.gx, r + 1 - p1Start.gy) < 15) return false;
     if (Math.hypot(col + 1 - p2Start.gx, r + 1 - p2Start.gy) < 15) return false;
+    if (nearCrystalTile(col, r, 4)) return false;
     if (towers.some(t => col <= t.gx + t.w + 2 && col + 2 >= t.gx - 2 && r <= t.gy + t.h + 2 && r + 2 >= t.gy - 2)) return false;
     if (veins.some(v => col <= v.gx + v.w + 1 && col + 2 >= v.gx - 1 && r <= v.gy + v.h + 1 && r + 2 >= v.gy - 1)) return false;
     const h0 = heights[r][col];
@@ -281,13 +311,11 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
     return true;
   };
 
-  // Ruins (restrained: ~14 symmetrical pairs)
   for (let tries = 0, cnt = 0; tries < 140 && cnt < 14; tries++) {
     const rx = (16 + Math.floor(rng() * (COLS / 2 - 20))) & ~1;
     const ry = (12 + Math.floor(rng() * (ROWS - 24))) & ~1;
     if (addPropSym(rx, ry, rng() < 0.5 ? 'ruin1' : 'ruin2')) cnt++;
   }
-  // Rocks (~38 symmetrical clusters of 1-3 blocks)
   for (let tries = 0, clusters = 0; tries < 220 && clusters < 38; tries++) {
     const rx = (12 + Math.floor(rng() * (COLS / 2 - 14))) & ~1;
     const ry = (10 + Math.floor(rng() * (ROWS - 20))) & ~1;
@@ -298,7 +326,6 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
       addPropSym(rx + (Math.floor(rng() * 3) - 1) * 2, ry + (Math.floor(rng() * 3) - 1) * 2, rng() < 0.5 ? 'rock1' : 'rock2');
     }
   }
-  // Forest groves (lots of trees) + scattered solo trees
   for (let tries = 0, groves = 0; tries < 260 && groves < 32; tries++) {
     const gx = (10 + Math.floor(rng() * (COLS / 2 - 12))) & ~1;
     const gy = (8 + Math.floor(rng() * (ROWS - 16))) & ~1;
@@ -316,5 +343,82 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244) {
     if (addPropSym(tx, ty, rng() < 0.55 ? 'tree1' : 'tree2')) solo++;
   }
 
-  return { cols: COLS, rows: ROWS, land, rocks, water, roads, heights, depths, veins, towers, props, p1: p1Start, p2: p2Start };
+  return { cols: COLS, rows: ROWS, land, rocks, water, roads, heights, depths, veins, towers, props, crystals, p1: p1Start, p2: p2Start };
+}
+
+export function ensurePortalTerrain(state, portals, crystals) {
+  if (!portals.length || !crystals.length) return false;
+  const { cols: COLS, rows: ROWS, land, rocks, water, roads, heights, depths } = state;
+  let minX = COLS, minY = ROWS, maxX = 0, maxY = 0, changed = false;
+
+  const isOccupied = (x, y) => (
+    state.buildings.some(b => x >= b.gx && x < b.gx + b.w && y >= b.gy && y < b.gy + b.h) ||
+    state.mapTowers.some(t => x >= t.gx && x < t.gx + t.w && y >= t.gy && y < t.gy + t.h) ||
+    state.veins.some(v => x >= v.gx && x < v.gx + v.w && y >= v.gy && y < v.gy + v.h)
+  );
+
+  const stampPad2x2 = (cx, cy) => {
+    const bx = cx & ~1, by = cy & ~1;
+    if (bx < 4 || bx >= COLS - 6 || by < 4 || by >= ROWS - 6) return;
+    for (let y = by; y < by + 2; y++) for (let x = bx; x < bx + 2; x++) {
+      if (isOccupied(x, y)) continue;
+      if (!land[y][x] || water[y][x] || rocks[y][x] || heights[y][x] !== 2) {
+        if (rocks[y][x]) {
+          const pr = state.props.find(p => x >= p.col && x < p.col + 2 && y >= p.r && y < p.r + 2);
+          if (pr) continue;
+        }
+        land[y][x] = true; water[y][x] = false; roads[y][x] = false; heights[y][x] = 2; depths[y][x] = 2;
+        minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+        changed = true;
+      }
+    }
+  };
+
+  for (const pt of portals) {
+    for (let oy = 0; oy < 4; oy += 2) for (let ox = 0; ox < 4; ox += 2) stampPad2x2(pt.gx + ox, pt.gy + oy);
+  }
+
+  // BFS from all living Crystals to check walkable connectivity
+  const reach = new Uint8Array(COLS * ROWS);
+  const q = new Int32Array(COLS * ROWS);
+  let head = 0, tail = 0;
+  for (const c of crystals) {
+    for (let y = c.gy - 1; y <= c.gy + c.h; y++) for (let x = c.gx - 1; x <= c.gx + c.w; x++) {
+      if (x >= 0 && x < COLS && y >= 0 && y < ROWS && land[y][x] && !rocks[y][x]) {
+        const idx = y * COLS + x;
+        if (!reach[idx]) { reach[idx] = 1; q[tail++] = idx; }
+      }
+    }
+  }
+  while (head < tail) {
+    const idx = q[head++], x = idx % COLS, y = (idx / COLS) | 0, h0 = heights[y][x];
+    if (x+1 < COLS && land[y][x+1] && !rocks[y][x+1] && Math.abs(heights[y][x+1]-h0)<=1 && !reach[idx+1]) { reach[idx+1] = 1; q[tail++] = idx+1; }
+    if (x-1 >= 0   && land[y][x-1] && !rocks[y][x-1] && Math.abs(heights[y][x-1]-h0)<=1 && !reach[idx-1]) { reach[idx-1] = 1; q[tail++] = idx-1; }
+    if (y+1 < ROWS && land[y+1][x] && !rocks[y+1][x] && Math.abs(heights[y+1][x]-h0)<=1 && !reach[idx+COLS]) { reach[idx+COLS] = 1; q[tail++] = idx+COLS; }
+    if (y-1 >= 0   && land[y-1][x] && !rocks[y-1][x] && Math.abs(heights[y-1][x]-h0)<=1 && !reach[idx-COLS]) { reach[idx-COLS] = 1; q[tail++] = idx-COLS; }
+  }
+
+  // If any portal is unreachable on foot, bridge new terrain from portal toward nearest Crystal until connected
+  for (const pt of portals) {
+    const px = pt.gx + 1, py = pt.gy + 1;
+    if (reach[py * COLS + px]) continue;
+    let bestC = crystals[0], bestD = Infinity;
+    for (const c of crystals) {
+      const d = Math.hypot((c.gx + c.w / 2) - px, (c.gy + c.h / 2) - py);
+      if (d < bestD) { bestD = d; bestC = c; }
+    }
+    const tx = Math.round(bestC.gx + bestC.w / 2), ty = Math.round(bestC.gy + bestC.h / 2);
+    const steps = Math.max(Math.abs(tx - px), Math.abs(ty - py), 1);
+    for (let s = 0; s <= steps; s++) {
+      const bx = Math.round(px + (tx - px) * (s / steps)) & ~1;
+      const by = Math.round(py + (ty - py) * (s / steps)) & ~1;
+      if (reach[by * COLS + bx]) break;
+      for (let oy = -2; oy <= 2; oy += 2) for (let ox = -2; ox <= 2; ox += 2) stampPad2x2(bx + ox, by + oy);
+    }
+  }
+
+  if (changed && window.ART?.invalidateArea) {
+    window.ART.invalidateArea(minX - 2, minY - 2, maxX + 2, maxY + 2);
+  }
+  return changed;
 }

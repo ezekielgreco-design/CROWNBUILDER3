@@ -118,7 +118,7 @@ window.SFX = (() => {
     const dx = ix - camCX, dy = iy - camCY;
     const maxD = Math.hypot(viewW, viewH) * 0.62;
     const d = Math.hypot(dx, dy);
-    if (d >= maxD) return; // Completely mute off-screen / far-away sounds
+    if (d >= maxD) return;
 
     const norm = Math.max(0, (d - maxD * 0.18) / (maxD * 0.82));
     const vol = Math.pow(1 - norm, 2.2);
@@ -141,6 +141,12 @@ window.SFX = (() => {
       tone(340, 520, 0.08, 'triangle', 0.15, 0);
     } else if (kind === 'order') {
       tone(520, 640, 0.05, 'sine', 0.10, 0);
+    } else if (kind === 'waveStart') {
+      tone(196, 262, 0.20, 'triangle', 0.24, 0);
+      tone(294, 392, 0.26, 'triangle', 0.26, 0, 0.13);
+    } else if (kind === 'tierUp') {
+      tone(220, 294, 0.16, 'sawtooth', 0.14, 0);
+      tone(330, 440, 0.24, 'sawtooth', 0.16, 0, 0.11);
     } else if (kind === 'chest') {
       [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.18, 'triangle', 0.22, 0, i * 0.065));
     } else if (kind === 'win') {

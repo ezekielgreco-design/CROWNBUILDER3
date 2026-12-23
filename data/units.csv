@@ -1,7 +1,7 @@
 id,name,cls,hp,dmg,armor,ap,spd,range,cd,splash,r,sz,flying,titan,worker,wild,projColor,projSize,projSpd,onDeath,onDeathVal,onDeathRad,chain,mobTier,mobWeight,mobBoss
 ghost,Bomb Ghost,swarm,25,1,0,0,20,20,1,0,9,22,1,0,0,0,,,,explode,70,40,,,,
 farmer,Farmer,swarm,38,4,0,0,28,20,1.1,0,8,20,0,0,1,0,,,,,,,,,,
-librarian,Librarian,swarm,38,2,0,0,28,20,1.1,0,8,22,0,0,1,0,,,,,,,,,,
+librarian,Librarian,swarm,38,100,0,0,28,130,2,0,8,22,0,0,1,0,#f664ea,7,150,,,,,,,1
 crossbow,Crossbowman,ranged,50,13,0,1,52,152,1.05,0,9,22,0,0,0,0,,5,350,,,,,,,
 wizard,Wizard,ranged,50,50,0,1,40,152,2,0,9,22,0,0,0,0,#f664ea,7,245,,,,,,,
 militia,Militia,swarm,64,10,0,0,68,24,0.75,0,9,22,0,0,0,0,,,,,,,,,,
@@ -16,11 +16,11 @@ assassin,Shadow Assassin,swarm,315,25,0,1,92,24,0.55,0,10,23,0,1,0,0,,,,,,,,,,
 bear,Wild Bear,armored,340,22,3,0,54,26,1.05,0,12,26,0,0,0,1,,,,,,,,,,
 airship,Sky Airship,siege,420,34,2,0,58,155,1.75,38,17,56,1,0,0,0,#f5c451,10,245,,,,,,,
 paladin,Sunbound Paladin,armored,840,24,6,0,62,28,0.9,22,12,26,0,1,0,0,,,,,,,,,,
-wyvern,Crimson Wyvern,siege,1540,38,2,0,74,120,1.15,44,15,42,1,1,0,0,#fb923c,8,245,,,,,2,3,0
-colossus,Iron Colossus,armored,2520,48,7,0,38,32,1.25,40,16,36,0,1,0,0,,,,,,,,3,3,0
-shadowdragon,Shadow Dragon,siege,3000,60,5,0,74,120,1.3,44,15,56,1,1,0,0,#3a1126,11,245,,,,,5,4,0
-eclipse,Eclipse Colossus,armored,3220,62,9,1,44,34,1.15,48,17,50,0,1,0,0,,,,,,,,4,3,0
-suntitan,Sun Titan,armored,7777,35,9,0,20,32,1.25,15,16,56,0,1,0,0,,,,,,,,5,1,0
-goblin,Goblin,swarm,50,9,0,0,68,24,0.5,0,9,22,0,0,0,0,,,,,,,,1,8,0
+wyvern,Crimson Wyvern,siege,1540,38,2,0,74,120,1.15,44,15,42,1,1,0,0,#fb923c,8,245,,,,,3,2,1
+colossus,Iron Colossus,armored,2520,48,7,0,38,32,1.25,40,16,36,0,1,0,0,,,,,,,,2,2,1
+shadowdragon,Shadow Dragon,siege,3000,60,5,0,74,120,1.3,44,15,56,1,1,0,0,#3a1126,11,245,,,,,5,2,1
+eclipse,Eclipse Colossus,armored,3220,62,9,1,44,34,1.15,48,17,50,0,1,0,0,,,,,,,,4,2,1
+suntitan,Sun Titan,armored,7777,35,9,0,20,32,1.25,15,16,56,0,1,0,0,,,,,,,,5,1,1
+goblin,Goblin,swarm,50,9,0,0,68,24,0.5,0,9,22,0,0,0,0,,,,,,,,1,9,0
 ,,,,,,,,,,,,,,,,,,,,,,,,,,
-goblinking,Goblin King,armored,2500,48,7,0,58,26,1,10,11,30,0,0,0,0,,,,,,,,1,2,0
+goblinking,Goblin King,armored,560,48,7,0,58,26,1,10,11,30,0,0,0,0,,,,,,,,1,3,1

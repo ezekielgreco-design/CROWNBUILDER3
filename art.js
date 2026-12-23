@@ -1,4 +1,4 @@
-// art.js — 3D Cubed Height Terrain, Hanging Islands, Waterfalls, Ice Cube Freeze, Burn/Charm Overlays, Building Flip & 2x Chunked Cache
+// art.js — 3D Cubed Height Terrain, Hanging Islands, Waterfalls, Ice Cube Freeze, Crystal/Portal Art, Vein Cover & 2x Chunked Cache
 window.ART = (() => {
   const ISO_W = 28, ISO_H = 14, ELEV_PX = 7;
   let COLS = 370, ROWS = 244, OX = ROWS * (ISO_W / 2), OY = 70;
@@ -14,7 +14,8 @@ window.ART = (() => {
     'airship','blacksmith','farmer','miner','deer','bear','dryad','wizard','ghost','shadowdragon',
     'farm','mine','quarry','windmill','wall','barracks','range','stable','siegeworks','airship_yard',
     'forge','clockwork','watchtower','shrine','estate','spire','maptower','sanctum','monolith','midas','chest',
-    'wizardhome','hauntedtree','barrage','banner','repair','frost_nova','chronomancer','pot_of_greed','change'
+    'crystal','portal','wizardhome','hauntedtree','barrage','banner','repair','frost_nova','chronomancer','pot_of_greed','change',
+    'gold','wheat','stone','lumber','charge' // econ popup icons
   ];
 
   const IMG = {}, MASK_CACHE = {}, MIP_CACHE = {};
@@ -53,11 +54,13 @@ window.ART = (() => {
   for (const k of KEYS) ensureSprite(k);
   const hasImg = k => { const im = ensureSprite(k); return !!(im && im.ok); };
 
+  const getIcon = k => hasImg(k) ? IMG[k] : null;
+
   function setLocalOwner(id) { LOCAL_OWNER = id; }
   function setHeights(heights, depths = null) { curHeights = heights; curDepths = depths; }
 
-  function getGlowMask(key, owner) {
-    if (owner !== 1 && owner !== 2) return null;
+  function getGlowMask(key, owner, isWave = false) {
+    if (owner !== 1 && owner !== 2 && !(owner === 3 && isWave)) return null;
     const side = owner === LOCAL_OWNER ? 1 : 2;
     const ck = `${key}_${side}`;
     if (MASK_CACHE[ck]) return MASK_CACHE[ck];
@@ -106,9 +109,9 @@ window.ART = (() => {
   }
   function hash(x, y) { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); }
 
-  function teamCols(owner) {
+  function teamCols(owner, isWave = false) {
     if (owner === LOCAL_OWNER) return { main:'#38bdf8', glow:'#a5f3fc', dark:'#0e7490' };
-    if (owner === 1 || owner === 2) return { main:'#fb7185', glow:'#fecdd3', dark:'#9f1239' };
+    if (owner === 1 || owner === 2 || (owner === 3 && isWave)) return { main:'#fb7185', glow:'#fecdd3', dark:'#9f1239' };
     return { main:'#d97706', glow:'#fde68a', dark:'#78350f' };
   }
 
@@ -396,8 +399,10 @@ window.ART = (() => {
         const vz = curHeights?.[v.gy]?.[v.gx] ?? 0;
         g.save(); if (vz) g.translate(0, -vz * ELEV_PX);
         drawIsoPoly(g, v.gx, v.gy, v.w, v.h, 'rgba(245,196,81,0.69)', '#f5c451', 1.2);
-        drawIsoBox(g, v.gx + 0.6, v.gy + 0.6, 1.1, 1.1, 8, '#fde047', '#b45309', '#f5c451', '#451a03');
-        drawIsoBox(g, v.gx + 1.5, v.gy + 1.3, 0.9, 0.9, 6, '#f5c451', '#92400e', '#d97706', '#451a03');
+        if (!v.covered) {
+          drawIsoBox(g, v.gx + 0.6, v.gy + 0.6, 1.1, 1.1, 8, '#fde047', '#b45309', '#f5c451', '#451a03');
+          drawIsoBox(g, v.gx + 1.5, v.gy + 1.3, 0.9, 0.9, 6, '#f5c451', '#92400e', '#d97706', '#451a03');
+        }
         g.restore();
       }
     }
@@ -507,6 +512,23 @@ window.ART = (() => {
     g.fillStyle = '#497d60'; g.fillRect(Math.round(p.x - 12), Math.round(p.y - 10), 9, 6);
   }
 
+  function drawPortal(g, pt, t, zoom = 1.85) {
+    const pulse = 0.85 + Math.sin(t * 4 + pt.id) * 0.15;
+    const cx = pt.gx + 2, cy = pt.gy + 2;
+    drawIsoPoly(g, pt.gx, pt.gy, 4, 4, pt.warn > 0 ? 'rgba(251,113,133,0.16)' : 'rgba(192,132,252,0.18)', pt.warn > 0 ? '#fb7185' : '#c084fc', 1.6);
+    const p = gridToIso(cx, cy);
+    if (hasImg('portal')) {
+      const im = IMG.portal, sPt = gridToIso(pt.gx + 4, pt.gy + 4);
+      const w = 4 * ISO_W * 1.12, h = w * (im.naturalHeight / im.naturalWidth);
+      drawImgResampled(g, im, p.x - w / 2, sPt.y - h + 2 + Math.sin(t * 3 + pt.id) * 1.5, w, h, 'portal', zoom);
+      return;
+    }
+    drawIsoEllipse(g, cx, cy, 1.8 * pulse, pt.warn > 0 ? 'rgba(251,113,133,0.30)' : 'rgba(168,85,247,0.35)', '#f43f5e');
+    drawIsoEllipse(g, cx, cy, 0.95 * pulse, 'rgba(15,23,42,0.85)', '#e879f9');
+    g.fillStyle = pt.warn > 0 ? '#fda4af' : '#f0abfc';
+    g.fillRect(Math.round(p.x - 3), Math.round(p.y - 8 - Math.sin(t * 5 + pt.id) * 3), 6, 6);
+  }
+
   function drawChest(g, ch, t, tile = 20, zoom = 1.85) {
     const p = gridToIso(ch.x / tile, ch.y / tile), bob = Math.sin(t * 4 + ch.id) * 2;
     drawIsoEllipse(g, ch.x / tile, ch.y / tile, 1.1, 'rgba(245,196,81,0.18)', 'rgba(245,196,81,0.65)');
@@ -542,7 +564,11 @@ window.ART = (() => {
       return;
     }
 
-    if (b.cardId === 'farm' || b.cardId === 'estate') {
+    if (b.cardId === 'crystal') {
+      drawIsoBox(g, b.gx + 0.4, b.gy + 0.4, b.w - 0.8, b.h - 0.8, 12, '#475569', '#1e293b', '#334155', '#0f172a');
+      drawIsoBox(g, b.gx + 1.4, b.gy + 1.4, b.w - 2.8, b.h - 2.8, 42, '#67e8f9', '#0284c7', '#38bdf8', '#082f49');
+      g.fillStyle = '#e0f2fe'; g.fillRect(Math.round(p.x - 6), Math.round(p.y - 58), 12, 14);
+    } else if (b.cardId === 'farm' || b.cardId === 'estate') {
       drawIsoPoly(g, b.gx + 0.15, b.gy + 0.15, b.w - 0.3, b.h - 0.3, '#3d7055', null);
       drawIsoPoly(g, b.gx + 0.35, b.gy + 0.35, b.w - 0.7, b.h - 0.7, b.cardId === 'estate' ? '#f472b6' : '#eab308', '#254735', 1);
       drawIsoBox(g, b.gx + 0.4, b.gy + 0.4, 1.4, 1.4, 16, tc.main, '#36485e', '#4b627d', '#1c2633');
@@ -621,7 +647,8 @@ window.ART = (() => {
   }
 
   function drawUnit(g, u, def, ix, iy, shadowY = iy) {
-    const tc = teamCols(u.owner), bob = u.slowTimer > 0 ? 0 : Math.sin(u.walkPhase) * 1.1;
+    const isWave = !!u.isWave;
+    const tc = teamCols(u.owner, isWave), bob = u.slowTimer > 0 ? 0 : Math.sin(u.walkPhase) * 1.1;
     const isAir = u.unitId === 'airship';
     const spriteKey = def.sprite || u.unitId;
     const prevS = g.imageSmoothingEnabled;
@@ -642,7 +669,7 @@ window.ART = (() => {
       const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
       const lift = isAir ? 7 : 0;
       const dx = Math.round(-w / 2), dy = Math.round(-h + 3 - lift), dw = Math.round(w), dh = Math.round(h);
-      const mask = (u.owner === 1 || u.owner === 2) ? getGlowMask(spriteKey, u.owner) : null;
+      const mask = (u.owner === 1 || u.owner === 2 || (u.owner === 3 && isWave)) ? getGlowMask(spriteKey, u.owner, isWave) : null;
 
       g.save();
       g.translate(Math.round(ix), Math.round(iy + bob));
@@ -664,7 +691,7 @@ window.ART = (() => {
     g.save();
     g.translate(Math.round(ix), Math.round(iy - def.sz * 0.22 + bob));
     g.scale(u.facing * 0.62, 0.62);
-    if (u.owner === 1 || u.owner === 2) { g.shadowColor = u.owner === LOCAL_OWNER ? '#38bdf8' : '#ff4d6d'; g.shadowBlur = 4; }
+    if (u.owner === 1 || u.owner === 2 || (u.owner === 3 && isWave)) { g.shadowColor = u.owner === LOCAL_OWNER ? '#38bdf8' : '#ff4d6d'; g.shadowBlur = 4; }
 
     if (u.unitId === 'militia') {
       g.fillStyle = '#1e293b'; g.fillRect(-4, -3, 8, 10); g.fillStyle = tc.main; g.fillRect(-5, -1, 4, 6);
@@ -810,9 +837,9 @@ window.ART = (() => {
   }
 
   return {
-    ISO_W, ISO_H, ELEV_PX, hasFreezeCube: true,
+    ISO_W, ISO_H, ELEV_PX, hasFreezeCube: true, getIcon,
     setGrid, getWorldSize, setLocalOwner, setHeights, registerSprites,
     gridToIso, isoToGrid, buildProps, drawProp, buildTerrain, drawTerrain, drawElevBlock,
-    drawIsoPoly, drawIsoEllipse, drawMapTower, drawChest, drawBuilding, drawUnit, paintCardArt, invalidateArea
+    drawIsoPoly, drawIsoEllipse, drawMapTower, drawPortal, drawChest, drawBuilding, drawUnit, paintCardArt, invalidateArea
   };
 })();

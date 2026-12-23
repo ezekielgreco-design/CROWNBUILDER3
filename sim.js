@@ -1,9 +1,28 @@
-// sim.js — Core Simulation, Terrain Modifiers, Destructible Props, Card Burner/Spawner, Building Flip, Combat & AI
-import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, TOWER_DEFS, AI_PROFILES, parseSpellEffects } from './data.js';
-import { mulberry32, shuffle, generateProceduralMap } from './mapgen.js';
+// sim.js — Core Simulation, Defense Wave Director, Shop Reroll Economy, Card Buffs, Terrain Modifiers & AI
+import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, REROLL_BASE, TOWER_DEFS, AI_PROFILES, parseSpellEffects } from './data.js';
+import { mulberry32, shuffle, generateProceduralMap, ensurePortalTerrain } from './mapgen.js';
 
 export const getStructDef = (data, id) => data.STRUCTURES[id] || data.CARDS[id];
 export const getHeight = (state, gx, gy) => (state?.heights && gx >= 0 && gx < state.cols && gy >= 0 && gy < state.rows) ? state.heights[gy][gx] : 0;
+export const getRerollCost = (ps) => REROLL_BASE * Math.pow(2, ps?.rerollTier || 0);
+export const getTierMult = (tier) => tier <= 5 ? 1 : Math.pow(1.5, tier - 5);
+
+export function getCardBuffs(data, state, owner, cardId) {
+  let dmg = 0, rad = 0;
+  if (!state || !cardId) return { dmg, rad };
+  const cid = cardId.toLowerCase();
+  for (const b of state.buildings) {
+    if (b.owner !== owner) continue;
+    const sd = getStructDef(data, b.cardId);
+    if (!sd?.buffCard) continue;
+    const targets = String(sd.buffCard).toLowerCase().split('|').map(s => s.trim());
+    if (targets.includes('*') || targets.includes(cid)) {
+      dmg += sd.buffCardDmg || 0;
+      rad += sd.buffCardRad || 0;
+    }
+  }
+  return { dmg, rad };
+}
 
 export function isoPos(gx, gy, z = 0) {
   const p = window.ART.gridToIso(gx, gy);
@@ -13,7 +32,7 @@ export function isoPos(gx, gy, z = 0) {
 export const isBlocked = (state, gx, gy) => gx < 0 || gx >= state.cols || gy < 0 || gy >= state.rows || !state.land[gy][gx] || state.rocks[gy][gx];
 export const isWater = (state, gx, gy) => gx >= 0 && gx < state.cols && gy >= 0 && gy < state.rows && state.water[gy][gx];
 export const isRoad = (state, gx, gy) => gx >= 0 && gx < state.cols && gy >= 0 && gy < state.rows && !!state.roads?.[gy]?.[gx];
-export const canStepHeight = (state, gx0, gy0, gx1, gy1) => !isBlocked(state, gx1, gy1) && Math.abs(getHeight(state, gx1, gy1) - getHeight(state, gx0, gy0)) <= 1;
+export const canStepHeight = (state, gx0, gy0, gx1, gy1, maxStep = 1) => !isBlocked(state, gx1, gy1) && Math.abs(getHeight(state, gx1, gy1) - getHeight(state, gx0, gy0)) <= maxStep;
 const inRect = (gx, gy, r) => gx >= r.gx && gx < r.gx + r.w && gy >= r.gy && gy < r.gy + r.h;
 export const isVein = (state, gx, gy) => state.veins.some(v => inRect(gx, gy, v));
 export const getBldgAt = (state, gx, gy) => state.buildings.find(b => inRect(gx, gy, b));
@@ -42,6 +61,17 @@ export function addRing(state, x, y, r, color, netEv = true, fill = null, dur = 
 export function addText(state, x, y, text, color, netEv = true) {
   state.effects.push({ type:'text', x, y, text, color, t:0, dur:1.0 });
   if (netEv && state.pvpMode === 'host') state.netEvents.push({ t:'txt', x:Math.round(x), y:Math.round(y), s:text, col:color });
+}
+
+export function addResText(state, x, y, text, color, owner = 1, oy = 0, netEv = true) {
+  if (state.effects.length > 200) return;
+  if (owner && owner !== state.myId) {
+    if (netEv && state.pvpMode === 'host' && owner === 2 && state.netEvents.length < 40) {
+      state.netEvents.push({ t:'rtxt', x:Math.round(x), y:Math.round(y), s:text, col:color, oy:Math.round(oy) });
+    }
+    return;
+  }
+  state.effects.push({ type:'rtxt', x, y, text, color, oy, t:0, dur:1.85 });
 }
 
 export function addBolt(state, x1, y1, x2, y2, color = '#67e8f9', netEv = true) {
@@ -75,6 +105,19 @@ export function addDmgNum(state, t, dmg, isB, netEv = true) {
   });
 }
 
+export function addHealNum(state, t, amt, isB, netEv = true) {
+  const v = Math.round(amt);
+  if (v <= 0 || state.effects.length > 150) return;
+  if (netEv && state.pvpMode === 'host' && state.netEvents.length < 28) {
+    state.netEvents.push({ t:'heal', x:Math.round(t.x), y:Math.round(t.y), v, isB });
+  }
+  state.effects.push({
+    type:'dmg', x: t.x + (Math.random() - 0.5) * 14, y: t.y + (Math.random() - 0.5) * 10, z: isB ? 22 : 10,
+    vx: (Math.random() - 0.5) * 10, text: `+${v}`, color: '#4ade80',
+    scary: false, big: v >= 24, t: 0, dur: 0.7
+  });
+}
+
 export function rollShop(data, state) {
   const early = !state || state.time < 60;
   let pool = early ? data.SHOP_WEIGHTS.filter(([id]) => data.CARDS[id] && data.CARDS[id].kind !== 'unit') : data.SHOP_WEIGHTS.filter(([id]) => !!data.CARDS[id]);
@@ -89,21 +132,45 @@ export function rollShop(data, state) {
 function makePlayerState(data) {
   const deck = data.STARTER_DECK.length ? shuffle(data.STARTER_DECK) : Object.keys(data.CARDS).slice(0, 10);
   return {
-    drawPile: deck, discardPile: [], hand: [], drawTimer: 0,
+    drawPile: deck, discardPile: [], hand: [], drawTimer: 0, rerollTier: 0,
     shop: [rollShop(data, null), rollShop(data, null), rollShop(data, null), rollShop(data, null)].filter(Boolean),
     drawCount: deck.length, discCount: 0, pendingChest: null
   };
 }
 
-export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride = null } = {}) {
+export function buyShopCard(data, state, ui, owner, idx) {
+  const ps = state.p[owner];
+  const id = ps?.shop[idx];
+  if (!id || !data.CARDS[id] || state.gold[owner] < data.CARDS[id].cost) return false;
+  state.gold[owner] -= data.CARDS[id].cost;
+  ps.shop[idx] = null;
+  giveCardToHand(data, state, ui, owner, id);
+  if (owner === state.myId) ui.onHudDirty?.();
+  return true;
+}
+
+export function rerollShopCards(data, state, ui, owner) {
+  const ps = state.p[owner];
+  if (!ps) return false;
+  const cost = getRerollCost(ps);
+  if (state.gold[owner] < cost) return false;
+  state.gold[owner] -= cost;
+  ps.rerollTier = (ps.rerollTier || 0) + 1;
+  ps.shop = [rollShop(data, state), rollShop(data, state), rollShop(data, state), rollShop(data, state)];
+  if (owner === state.myId) ui.onHudDirty?.();
+  return true;
+}
+
+export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride = null, gameMode = 'defense' } = {}) {
+  const activeMode = mode ? 'skirmish' : gameMode;
   const myId = mode === 'guest' ? 2 : 1, opId = myId === 1 ? 2 : 1;
   if (window.ART?.setLocalOwner) window.ART.setLocalOwner(myId);
 
   const prof = AI_PROFILES[diff] || AI_PROFILES.chill;
   const seed = seedOverride !== null ? seedOverride : Math.floor(Math.random() * 2147483647);
   const cols = 370, rows = 244;
-  const map = generateProceduralMap(seed, cols, rows);
-  const { land, rocks, water, roads, heights, depths, veins, towers: rawTowers, props, p1: p1Start, p2: p2Start } = map;
+  const map = generateProceduralMap(seed, cols, rows, activeMode);
+  const { land, rocks, water, roads, heights, depths, veins, towers: rawTowers, props, crystals, p1: p1Start, p2: p2Start } = map;
 
   const mapRng = mulberry32(seed ^ 0x9e3779b9);
   const shuffledBonuses = shuffle(Object.keys(TOWER_DEFS), mapRng);
@@ -114,7 +181,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
 
   const state = {
     cols, rows, ww: cols * TILE, wh: rows * TILE,
-    pvpMode: mode, myId, opId, netEvents: [],
+    pvpMode: mode, gameMode: activeMode, myId, opId, netEvents: [],
     time: 0, over: false, diff, seed, land, rocks, water, roads, heights, depths,
     props, destroyedProps: new Set(),
     gold: { 1: 75, 2: mode ? 75 : prof.startGold },
@@ -131,18 +198,35 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
     buildings: [], units: [], projectiles: [], effects: [],
     p: { 1: makePlayerState(data), 2: makePlayerState(data) },
     aiPlayTimer: 2.0, aiShopTimer: prof.shopInt, selectedUnits: new Set(), nextId: 1,
-    flow: { 1: null, 2: null, timer: 0 }, sh: { cols: 0, rows: 0, buckets: [] }, p1Start, p2Start
+    flow: { 1: null, 2: null, 3: null, timer: 0 },
+    flowTitan: { 1: null, 2: null, 3: null },
+    sh: { cols: 0, rows: 0, buckets: [] }, p1Start, p2Start,
+    td: activeMode === 'defense' ? {
+      wave: 1, tier: 1, phase: 'active', phaseTimer: 45, waveDur: 45, tierTimer: 0,
+      spawnCd: 3.0, bossSpawned: 0, bossTarget: 1, antiStuckDmg: 25, antiStuckTick: 0, portals: []
+    } : null
   };
 
   if (mode !== 'guest') {
-    for (let i = 0; i < 4; i++) { drawCardToHand(data, state, ui, 1, false); drawCardToHand(data, state, ui, 2, false); }
+    for (let i = 0; i < 4; i++) {
+      drawCardToHand(data, state, ui, 1, false);
+      if (activeMode !== 'defense') drawCardToHand(data, state, ui, 2, false);
+    }
     const pickBldg = (pref, bType) => data.STRUCTURES[pref] ? pref : Object.keys(data.STRUCTURES).find(k => data.STRUCTURES[k].bType === bType);
     const stB = pickBldg('barracks', 'barracks') || Object.keys(data.STRUCTURES)[0];
     const stE = pickBldg('farm', 'econ');
     const stT = pickBldg('watchtower', 'support');
-    if (stB) { placeNear(data, state, 1, stB, p1Start.gx, p1Start.gy); placeNear(data, state, 2, stB, p2Start.gx, p2Start.gy); }
-    if (stE) { placeNear(data, state, 1, stE, p1Start.gx - 5, p1Start.gy - 8); placeNear(data, state, 2, stE, p2Start.gx + 5, p2Start.gy - 8); }
-    if (stT) { placeNear(data, state, 1, stT, p1Start.gx + 8, p1Start.gy + 1); if (mode === 'host' || prof.startTower) placeNear(data, state, 2, stT, p2Start.gx - 6, p2Start.gy + 1); }
+
+    if (activeMode === 'defense') {
+      for (const cr of crystals) placeNear(data, state, 1, 'crystal', cr.gx, cr.gy);
+      if (stB) placeNear(data, state, 1, stB, p1Start.gx + 8, p1Start.gy - 2);
+      if (stE) placeNear(data, state, 1, stE, p1Start.gx + 10, p1Start.gy - 10);
+      if (stT) placeNear(data, state, 1, stT, p1Start.gx + 14, p1Start.gy + 4);
+    } else {
+      if (stB) { placeNear(data, state, 1, stB, p1Start.gx, p1Start.gy); placeNear(data, state, 2, stB, p2Start.gx, p2Start.gy); }
+      if (stE) { placeNear(data, state, 1, stE, p1Start.gx - 5, p1Start.gy - 8); placeNear(data, state, 2, stE, p2Start.gx + 5, p2Start.gy - 8); }
+      if (stT) { placeNear(data, state, 1, stT, p1Start.gx + 8, p1Start.gy + 1); if (mode === 'host' || prof.startTower) placeNear(data, state, 2, stT, p2Start.gx - 6, p2Start.gy + 1); }
+    }
     if (data.UNITS.deer)  for (let i = 0; i < 8; i++) spawnWildlife(data, state, 'deer');
     if (data.UNITS.bear)  for (let i = 0; i < 5; i++) spawnWildlife(data, state, 'bear');
     if (data.UNITS.dryad) for (let i = 0; i < 4; i++) spawnWildlife(data, state, 'dryad');
@@ -150,6 +234,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
 
   if (window.ART.setHeights) window.ART.setHeights(heights, depths);
   const terrainCvs = window.ART.buildTerrain(cols, rows, land, rocks, water, veins, roads, heights, depths);
+  if (activeMode === 'defense') startDefenseWave(data, state, ui, true);
   if (mode !== 'guest') recomputeFlow(state);
   return { state, terrainCvs };
 }
@@ -166,7 +251,7 @@ export function giveCardToHand(data, state, ui, owner, id) {
   if (owner === state.myId) ui.onHudDirty?.();
 }
 
-export function drawCardToHand(data, state, ui, owner, animate = true, ignoreSoftCap = false) {
+export function drawCardToHand(data, state, ui, owner, animate = true, ignoreSoftCap = false, isTimedDraw = false) {
   const ps = state.p[owner];
   if (!ignoreSoftCap && ps.hand.length >= SOFT_HAND) return false;
   if (ps.drawPile.length === 0) {
@@ -177,6 +262,7 @@ export function drawCardToHand(data, state, ui, owner, animate = true, ignoreSof
   if (!data.CARDS[cid]) return false;
   if (ps.hand.length >= MAX_HAND) { ps.discardPile.push(cid); if (owner === state.myId) ui.onSfxUI?.('draw'); return false; }
   ps.hand.push(cid);
+  if (isTimedDraw && ps.rerollTier > 0) ps.rerollTier = Math.max(0, ps.rerollTier - 1);
   if (animate) {
     if (owner === state.myId) { ui.onDrawAnim?.(cid); ui.onSfxUI?.('draw'); }
     else if (state.pvpMode === 'host' && owner === 2) state.netEvents.push({ t:'draw', id:cid });
@@ -286,6 +372,12 @@ export function placeBuilding(data, state, owner, structId, gx, gy, free = false
     dropT: free ? 1 : 0, dropDur: 0.28, landed: !!free
   };
   state.buildings.push(bObj);
+  for (const v of state.veins) {
+    if (!v.covered && rectsNear(bObj, v, 0)) {
+      v.covered = true;
+      window.ART?.invalidateArea?.(v.gx, v.gy, v.gx + v.w, v.gy + v.h);
+    }
+  }
   const wUnit = c.workerUnit || (structId === 'forge' ? 'blacksmith' : (structId === 'quarry' ? 'miner' : ((structId === 'farm' || structId === 'estate') ? 'farmer' : '')));
   const wCount = c.workerUnit ? (c.workerCount || 1) : (structId === 'forge' ? 1 : (structId === 'quarry' ? 2 : 3));
   if (wUnit && data.UNITS[wUnit]) {
@@ -306,24 +398,60 @@ function placeNear(data, state, owner, structId, gx, gy) {
   return false;
 }
 
-function buildFlow(state, targetOwner) {
+function buildFlow(state, targetOwner, maxStep = 1) {
   const { cols: COLS, rows: ROWS } = state;
   const dist = new Int16Array(COLS * ROWS).fill(-1), q = new Int32Array(COLS * ROWS);
-  let head = 0, tail = 0;
-  for (const b of state.buildings) if (b.owner === targetOwner)
+  let head = 0, tail = 0, seeded = 0;
+  for (const b of state.buildings) if (b.owner === targetOwner) {
     for (let y = b.gy; y < b.gy + b.h; y++) for (let x = b.gx; x < b.gx + b.w; x++) {
-      const idx = y * COLS + x; if (dist[idx] === -1) { dist[idx] = 0; q[tail++] = idx; }
+      const idx = y * COLS + x; if (dist[idx] === -1) { dist[idx] = 0; q[tail++] = idx; seeded++; }
     }
+  }
+  if (seeded === 0) {
+    for (const u of state.units) {
+      const isEnemy = u.owner === targetOwner || (targetOwner === 2 && u.isWave && u.owner === 3);
+      if (!isEnemy || u.hp <= 0) continue;
+      const ux = Math.max(0, Math.min(COLS - 1, Math.floor(u.x / TILE)));
+      const uy = Math.max(0, Math.min(ROWS - 1, Math.floor(u.y / TILE)));
+      let sx = -1, sy = -1;
+      for (let rad = 0; rad <= 4 && sx === -1; rad++) {
+        for (let dy = -rad; dy <= rad && sx === -1; dy++) for (let dx = -rad; dx <= rad; dx++) {
+          const nx = ux + dx, ny = uy + dy;
+          if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS && state.land[ny][nx] && !state.rocks[ny][nx]) { sx = nx; sy = ny; break; }
+        }
+      }
+      if (sx !== -1) {
+        const idx = sy * COLS + sx; if (dist[idx] === -1) { dist[idx] = 0; q[tail++] = idx; seeded++; }
+      }
+    }
+    if (seeded === 0 && targetOwner === 2 && state.td?.portals?.length) {
+      for (const pt of state.td.portals) {
+        for (let y = pt.gy; y < pt.gy + 4; y++) for (let x = pt.gx; x < pt.gx + 4; x++) {
+          if (x >= 0 && x < COLS && y >= 0 && y < ROWS && state.land[y][x] && !state.rocks[y][x]) {
+            const idx = y * COLS + x; if (dist[idx] === -1) { dist[idx] = 0; q[tail++] = idx; seeded++; }
+          }
+        }
+      }
+    }
+  }
   while (head < tail) {
     const idx = q[head++], d = dist[idx], x = idx % COLS, y = (idx / COLS) | 0, h0 = state.heights[y][x];
-    if (x+1 < COLS && state.land[y][x+1] && !state.rocks[y][x+1] && Math.abs(state.heights[y][x+1]-h0)<=1 && dist[idx+1] === -1) { dist[idx+1] = d+1; q[tail++] = idx+1; }
-    if (x-1 >= 0   && state.land[y][x-1] && !state.rocks[y][x-1] && Math.abs(state.heights[y][x-1]-h0)<=1 && dist[idx-1] === -1) { dist[idx-1] = d+1; q[tail++] = idx-1; }
-    if (y+1 < ROWS && state.land[y+1][x] && !state.rocks[y+1][x] && Math.abs(state.heights[y+1][x]-h0)<=1 && dist[idx+COLS] === -1) { dist[idx+COLS] = d+1; q[tail++] = idx+COLS; }
-    if (y-1 >= 0   && state.land[y-1][x] && !state.rocks[y-1][x] && Math.abs(state.heights[y-1][x]-h0)<=1 && dist[idx-COLS] === -1) { dist[idx-COLS] = d+1; q[tail++] = idx-COLS; }
+    if (x+1 < COLS && state.land[y][x+1] && !state.rocks[y][x+1] && Math.abs(state.heights[y][x+1]-h0)<=maxStep && dist[idx+1] === -1) { dist[idx+1] = d+1; q[tail++] = idx+1; }
+    if (x-1 >= 0   && state.land[y][x-1] && !state.rocks[y][x-1] && Math.abs(state.heights[y][x-1]-h0)<=maxStep && dist[idx-1] === -1) { dist[idx-1] = d+1; q[tail++] = idx-1; }
+    if (y+1 < ROWS && state.land[y+1][x] && !state.rocks[y+1][x] && Math.abs(state.heights[y+1][x]-h0)<=maxStep && dist[idx+COLS] === -1) { dist[idx+COLS] = d+1; q[tail++] = idx+COLS; }
+    if (y-1 >= 0   && state.land[y-1][x] && !state.rocks[y-1][x] && Math.abs(state.heights[y-1][x]-h0)<=maxStep && dist[idx-COLS] === -1) { dist[idx-COLS] = d+1; q[tail++] = idx-COLS; }
   }
   return dist;
 }
-export function recomputeFlow(state) { state.flow[1] = buildFlow(state, 2); state.flow[2] = buildFlow(state, 1); }
+
+export function recomputeFlow(state) {
+  state.flow[1] = buildFlow(state, 2, 1);
+  state.flow[2] = buildFlow(state, 1, 1);
+  state.flow[3] = state.gameMode === 'defense' ? state.flow[2] : null;
+  state.flowTitan[1] = buildFlow(state, 2, 3);
+  state.flowTitan[2] = buildFlow(state, 1, 3);
+  state.flowTitan[3] = state.gameMode === 'defense' ? state.flowTitan[2] : null;
+}
 
 const adjBldgs = (state, b, fn) => state.buildings.filter(o => o.owner === b.owner && o.id !== b.id && rectsNear(b, o, 2) && (!fn || fn(o)));
 
@@ -354,7 +482,7 @@ function findNearestEnemyUnit(state, x, y, maxR, myOwner, skipWild = true) {
       const bkt = sh.buckets[rowOff + cx];
       for (let k = 0; k < bkt.length; k++) {
         const e = state.units[bkt[k]];
-        if (e.owner === myOwner || (skipWild && e.owner === 3)) continue;
+        if (e.owner === myOwner || (skipWild && e.owner === 3 && !e.isWave)) continue;
         const dx = e.x - x, dy = e.y - y, d2 = dx * dx + dy * dy;
         if (d2 <= bestD2) { bestD2 = d2; best = e; }
       }
@@ -363,14 +491,37 @@ function findNearestEnemyUnit(state, x, y, maxR, myOwner, skipWild = true) {
   return best;
 }
 
+function canWalkToProp(state, x0, y0, pr) {
+  const dx = pr.x - x0, dy = pr.y - y0, dist = Math.hypot(dx, dy);
+  if (dist < 40) return true;
+  const steps = Math.ceil(dist / 16);
+  let prevH = getHeight(state, Math.floor(x0 / TILE), Math.floor(y0 / TILE));
+  for (let i = 1; i < steps; i++) {
+    const f = i / steps;
+    if (f * dist > dist - 28) break;
+    const sx = x0 + dx * f, sy = y0 + dy * f;
+    const gx = Math.floor(sx / TILE), gy = Math.floor(sy / TILE);
+    if (gx < 0 || gx >= state.cols || gy < 0 || gy >= state.rows || !state.land[gy][gx]) return false;
+    const h = state.heights[gy][gx];
+    if (Math.abs(h - prevH) > 1) return false;
+    prevH = h;
+  }
+  return true;
+}
+
+export function unitRadius(data, u) {
+  const base = data.UNITS[u.unitId]?.r || 9;
+  return u.isBoss ? Math.min(26, Math.round(base * 1.6)) : base;
+}
+
 export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1, armor:0 }, homeBldg = null, fromCard = false) {
-  const def = data.UNITS[unitId]; if (!def) return;
+  const def = data.UNITS[unitId]; if (!def) return null;
   const bns = state.bonuses[owner] || { hpMult:1, armor:0, overheal:0 };
   let ux = Math.max(TILE * 2, Math.min(state.ww - TILE * 2, x + (Math.random() - 0.5) * 22));
   let uy = Math.max(TILE * 2, Math.min(state.wh - TILE * 2, y + (Math.random() - 0.5) * 22));
   if (!def.flying && isBlocked(state, Math.floor(ux / TILE), Math.floor(uy / TILE))) { ux = x; uy = y; }
   const maxHp = Math.round(def.hp * (def.worker ? 1 : bns.hpMult));
-  state.units.push({
+  const u = {
     id: state.nextId++, owner, unitId, x: ux, y: uy, hp: maxHp, maxHp,
     oh: def.worker ? 0 : bns.overheal,
     dmg: Math.round(def.dmg * bonus.dmgMult), armor: def.armor + bonus.armor + (def.worker ? 0 : bns.armor),
@@ -379,8 +530,11 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
     facing: owner === 1 ? 1 : -1, walkPhase: Math.random() * 6, order: null,
     homeId: homeBldg ? homeBldg.id : null, homeX: homeBldg ? homeBldg.x : ux, homeY: homeBldg ? homeBldg.y : uy,
     wanderX: ux, wanderY: uy, wanderTimer: Math.random() * 2,
-    dropT: fromCard ? 0 : 1, dropDur: 0.28, landed: !fromCard
-  });
+    dropT: fromCard ? 0 : 1, dropDur: 0.28, landed: !fromCard,
+    isWave: false, isBoss: false, combatIdleT: 0, targetPropId: null, minerStallT: 0
+  };
+  state.units.push(u);
+  return u;
 }
 
 function spawnWildlife(data, state, kind) {
@@ -395,9 +549,210 @@ function spawnWildlife(data, state, kind) {
         atkCd: 0, bannerTimer: 0, slowTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0, burnOwner: 0,
         charmTimer: 0, charmOrigOwner: 0, inWater: false, onRoad: false,
         facing: Math.random() < 0.5 ? 1 : -1, walkPhase: Math.random() * 6, order: null,
-        fleeTimer: 0, aggroId: null, wanderTimer: Math.random() * 3, dropT: 1, dropDur: 0.28, landed: true
+        fleeTimer: 0, aggroId: null, wanderTimer: Math.random() * 3, dropT: 1, dropDur: 0.28, landed: true,
+        isWave: false, isBoss: false, combatIdleT: 0
       });
       return;
+    }
+  }
+}
+
+function pickWavePortals(state, count) {
+  const crystals = state.buildings.filter(b => b.cardId === 'crystal');
+  const anchors = crystals.length ? crystals : state.buildings.filter(b => b.owner === 1);
+  const portals = [];
+  const minDist = 48;
+  const okSpot = (gx, gy, strictLand) => {
+    if (gx < 10 || gx >= state.cols - 14 || gy < 10 || gy >= state.rows - 14) return false;
+    if (anchors.some(c => Math.hypot((gx + 2) - (c.gx + c.w / 2), (gy + 2) - (c.gy + c.h / 2)) < minDist)) return false;
+    if (portals.some(p => Math.hypot(p.gx - gx, p.gy - gy) < 32)) return false;
+    for (let y = gy; y < gy + 4; y++) for (let x = gx; x < gx + 4; x++) {
+      if (getBldgAt(state, x, y) || getTowerAt(state, x, y) || isVein(state, x, y)) return false;
+      if (strictLand && (!state.land[y]?.[x] || state.rocks[y][x] || state.water[y][x])) return false;
+    }
+    return true;
+  };
+  for (let i = 0; i < count; i++) {
+    let picked = null;
+    for (let t = 0; t < 160; t++) {
+      const gx = (12 + Math.floor(Math.random() * (state.cols - 28))) & ~1;
+      const gy = (12 + Math.floor(Math.random() * (state.rows - 28))) & ~1;
+      if (okSpot(gx, gy, true)) { picked = { id: i + 1, gx, gy, x: (gx + 2) * TILE, y: (gy + 2) * TILE, warn: 2.5 }; break; }
+    }
+    if (!picked) {
+      for (let t = 0; t < 120; t++) {
+        const gx = (18 + Math.floor(Math.random() * (state.cols - 40))) & ~1;
+        const gy = (14 + Math.floor(Math.random() * (state.rows - 32))) & ~1;
+        if (okSpot(gx, gy, false)) { picked = { id: i + 1, gx, gy, x: (gx + 2) * TILE, y: (gy + 2) * TILE, warn: 2.5 }; break; }
+      }
+    }
+    if (picked) portals.push(picked);
+  }
+  if (ensurePortalTerrain(state, portals, anchors)) state.flow.timer = 0;
+  return portals;
+}
+
+function startDefenseWave(data, state, ui, isInitial = false) {
+  const td = state.td;
+  if (!td) return;
+  const pCount = td.wave <= 2 ? 2 : 3;
+  td.waveDur = Math.min(75, 45 + (td.wave - 1) * 5);
+  td.phase = 'active';
+  td.phaseTimer = td.waveDur;
+  td.bossSpawned = 0;
+  td.bossTarget = td.wave <= 3 ? 1 : 2;
+  td.antiStuckDmg = 25;
+  td.antiStuckTick = 0;
+  td.spawnCd = 2.6;
+  td.portals = pickWavePortals(state, pCount);
+  for (const pt of td.portals) addRing(state, pt.x, pt.y, 2.5, '#fb7185');
+  state.flow.timer = 0;
+  if (!isInitial) ui.onSfxUI?.('waveStart');
+}
+
+function rollWaveMobId(data, tier, asBoss = false) {
+  const all = Object.entries(data.UNITS).filter(([, u]) => u.mobTier > 0 && u.mobTier <= tier);
+  if (!all.length) return null;
+  let pool = asBoss ? all.filter(([, u]) => u.mobBoss) : all;
+  if (asBoss && !pool.length) {
+    pool = [...all].sort((a, b) => b[1].hp - a[1].hp).slice(0, 2);
+  }
+  const tot = pool.reduce((s, [, u]) => s + Math.max(0.1, u.mobWeight || 10), 0);
+  let r = Math.random() * tot;
+  for (const [id, u] of pool) { r -= Math.max(0.1, u.mobWeight || 10); if (r <= 0) return id; }
+  return pool[0][0];
+}
+
+function spawnWaveMob(data, state, portal, asBoss = false) {
+  const td = state.td;
+  const unitId = rollWaveMobId(data, td.tier, asBoss);
+  if (!unitId) return null;
+  const def = data.UNITS[unitId];
+  const tierMult = getTierMult(td.tier);
+  const bossHpMult = asBoss ? 4.5 : 1;
+  const bossDmgMult = asBoss ? 2.0 : 1;
+  const u = spawnUnit(data, state, 3, unitId, portal.x, portal.y, { dmgMult: tierMult * bossDmgMult, armor: asBoss ? 3 : 0 }, null, true);
+  if (!u) return null;
+  u.isWave = true;
+  u.isBoss = !!asBoss;
+  u.combatIdleT = 0;
+  u.hp = Math.round(def.hp * tierMult * bossHpMult);
+  u.maxHp = u.hp;
+  u.dmg = Math.round(def.dmg * tierMult * bossDmgMult);
+  u.facing = -1;
+  if (asBoss) {
+    addRing(state, u.x, u.y, 2.8, '#fb7185');
+    addText(state, u.x, u.y, `BOSS: ${data.UNIT_NAMES[unitId] || unitId}!`, '#fb7185');
+    sfxAt(state, 'levelup', u.x, u.y);
+  }
+  return u;
+}
+
+function warpBoss(state, u) {
+  const crystals = state.buildings.filter(b => b.cardId === 'crystal');
+  const targets = crystals.length ? crystals : state.buildings.filter(b => b.owner === 1);
+  if (!targets.length) { u.combatIdleT = 0; return; }
+  const fg = state.flowTitan?.[3] || state.flow[3] || state.flow[2];
+  let dest = null;
+  if (fg) {
+    for (let t = 0; t < 160; t++) {
+      const ref = targets[Math.floor(Math.random() * targets.length)];
+      const gx = ref.gx + Math.floor(Math.random() * 28) - 14;
+      const gy = ref.gy + Math.floor(Math.random() * 28) - 14;
+      if (gx >= 2 && gx < state.cols - 2 && gy >= 2 && gy < state.rows - 2 && state.land[gy][gx] && !state.rocks[gy][gx] && !state.water[gy][gx]) {
+        const d = fg[gy * state.cols + gx];
+        if (d >= 7 && d <= 20) { dest = { x: (gx + 0.5) * TILE, y: (gy + 0.5) * TILE }; break; }
+      }
+    }
+  }
+  if (!dest) {
+    const ref = targets[Math.floor(Math.random() * targets.length)];
+    for (let rad = 2; rad <= 10 && !dest; rad++) {
+      for (let dy = -rad; dy <= rad && !dest; dy++) for (let dx = -rad; dx <= rad; dx++) {
+        const gx = ref.gx + Math.floor(ref.w / 2) + dx, gy = ref.gy + Math.floor(ref.h / 2) + dy;
+        if (gx >= 2 && gx < state.cols - 2 && gy >= 2 && gy < state.rows - 2 && state.land[gy][gx] && !state.rocks[gy][gx]) {
+          dest = { x: (gx + 0.5) * TILE, y: (gy + 0.5) * TILE }; break;
+        }
+      }
+    }
+  }
+  if (dest) {
+    addRing(state, u.x, u.y, 2.2, '#c084fc');
+    u.x = dest.x; u.y = dest.y; u.order = null; u.combatIdleT = 0;
+    addRing(state, u.x, u.y, 2.4, '#fb7185');
+    addText(state, u.x, u.y, 'BOSS WARP!', '#fb7185');
+    sfxAt(state, 'levelup', u.x, u.y);
+  } else {
+    u.combatIdleT = 0;
+  }
+}
+
+function updateDefense(data, state, ui, dt) {
+  const td = state.td;
+  if (!td) return;
+
+  for (const pt of td.portals) if (pt.warn > 0) pt.warn = Math.max(0, pt.warn - dt);
+
+  if (td.phase === 'active') {
+    td.tierTimer += dt;
+    if (td.tierTimer >= 45) {
+      td.tierTimer -= 45;
+      td.tier++;
+      ui.onTierUp?.(td.tier, false);
+    }
+
+    td.phaseTimer -= dt;
+    const prog = Math.min(1, Math.max(0, 1 - td.phaseTimer / td.waveDur));
+    const readyPortals = td.portals.filter(p => p.warn <= 0);
+
+    if (readyPortals.length && (td.spawnCd -= dt) <= 0) {
+      const baseInt = prog < 0.35 ? 2.3 : (prog < 0.75 ? 1.4 : 0.9);
+      const rateScale = Math.max(0.45, 1 - (td.wave - 1) * 0.05);
+      td.spawnCd = baseInt * rateScale * (0.85 + Math.random() * 0.3);
+      const pt = readyPortals[Math.floor(Math.random() * readyPortals.length)];
+      const cnt = prog >= 0.75 ? 2 : 1;
+      for (let i = 0; i < cnt; i++) spawnWaveMob(data, state, pt, false);
+
+      if (prog >= 0.78 && td.bossSpawned < td.bossTarget) {
+        td.bossSpawned++;
+        spawnWaveMob(data, state, pt, true);
+      }
+    }
+
+    if (td.phaseTimer <= 0) {
+      while (td.bossSpawned < td.bossTarget && td.portals.length) {
+        td.bossSpawned++;
+        spawnWaveMob(data, state, td.portals[Math.floor(Math.random() * td.portals.length)], true);
+      }
+      td.phase = 'cleanup';
+      td.phaseTimer = 0;
+      td.antiStuckDmg = 25;
+      td.antiStuckTick = 0;
+    }
+  } else if (td.phase === 'cleanup') {
+    const waveMobs = state.units.filter(u => u.isWave);
+    if (waveMobs.length === 0) {
+      td.phase = 'rest';
+      td.phaseTimer = 7.0;
+      td.portals = [];
+      state.flow.timer = 0;
+    } else if (waveMobs.length < 5) {
+      const nonBoss = waveMobs.filter(u => !u.isBoss);
+      if (nonBoss.length > 0 && (td.antiStuckTick += dt) >= 1.2) {
+        td.antiStuckTick -= 1.2;
+        for (const u of nonBoss) {
+          dealRaw(u, td.antiStuckDmg);
+          addDmgNum(state, u, td.antiStuckDmg, false);
+          addRing(state, u.x, u.y, 0.9, '#f5c451');
+        }
+        td.antiStuckDmg *= 2;
+      }
+    }
+  } else if (td.phase === 'rest') {
+    td.phaseTimer -= dt;
+    if (td.phaseTimer <= 0) {
+      td.wave++;
+      startDefenseWave(data, state, ui, false);
     }
   }
 }
@@ -429,7 +784,8 @@ export function killPropById(state, propId, creditOwner = 0, netEv = true, showF
   return prop;
 }
 
-function applyPropDmg(state, prop, raw, cls, ap, attOwner = 0) {
+function applyPropDmg(state, prop, raw, cls, ap, attOwner = 0, attUnit = null) {
+  if (attUnit) attUnit.combatIdleT = 0;
   const bns = state.bonuses[attOwner] || { dmg:1, siege:1 };
   let d = raw * bns.dmg * ((cls === 'siege' || cls === 'titan') ? (prop.kind === 'tree' ? 1.25 : 1.65) : 1.0);
   if (!ap && prop.armor) d = Math.max(2, d - prop.armor);
@@ -456,6 +812,8 @@ function applyBurn(state, u, dps, dur, attOwner = 0) {
 }
 
 function applyDmg(data, state, t, raw, cls, ap, isB, attOwner = 0, playSfx = true, attUnit = null, burnDps = 0, burnDur = 0) {
+  if (attUnit) attUnit.combatIdleT = 0;
+  if (!isB) t.combatIdleT = 0;
   const bns = state.bonuses[attOwner] || { dmg:1, siege:1 };
   let d;
   if (isB) d = raw * bns.dmg * (cls==='siege'||cls==='titan' ? 1.65 : 1.0) * bns.siege;
@@ -465,7 +823,7 @@ function applyDmg(data, state, t, raw, cls, ap, isB, attOwner = 0, playSfx = tru
     if (attUnit && burnDps <= 0) { const aDef = data.UNITS[attUnit.unitId]; if (aDef && aDef.burnDps > 0) { burnDps = aDef.burnDps; burnDur = aDef.burnDur || 4; } }
     if (burnDps > 0) applyBurn(state, t, burnDps, burnDur || 4, attOwner);
   }
-  if (!isB && t.owner === 3) {
+  if (!isB && t.owner === 3 && !t.isWave) {
     if (attOwner === 1 || attOwner === 2) t.lastHitOwner = attOwner;
     if (attUnit) { if (t.unitId === 'deer') t.fleeTimer = 3.5; else t.aggroId = attUnit.id; }
   }
@@ -483,7 +841,7 @@ function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwne
     if (!src || !src.inWater) return;
     let bolts = 0;
     for (const e of state.units) {
-      if (e.owner === attOwner || e.owner === 3 || !e.inWater || data.UNITS[e.unitId]?.flying || hitIds.has(e.id)) continue;
+      if (e.owner === attOwner || (e.owner === 3 && !e.isWave) || !e.inWater || data.UNITS[e.unitId]?.flying || hitIds.has(e.id)) continue;
       hitIds.add(e.id);
       applyDmg(data, state, e, baseDmg * mult, 'ranged', true, false, attOwner, false);
       if (bolts++ < 10) addBolt(state, src.x, src.y, e.x, e.y, '#38bdf8');
@@ -500,7 +858,7 @@ function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwne
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       for (const ui of sh.buckets[cy * sh.cols + cx]) {
         const e = state.units[ui];
-        if (e.owner === attOwner || e.owner === 3 || e.hp <= 0 || hitIds.has(e.id)) continue;
+        if (e.owner === attOwner || (e.owner === 3 && !e.isWave) || e.hp <= 0 || hitIds.has(e.id)) continue;
         const dx = e.x - cur.x, dy = e.y - cur.y, d2 = dx * dx + dy * dy;
         if (d2 <= bestD2) { bestD2 = d2; next = e; }
       }
@@ -610,20 +968,22 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
     return true;
   }
   if (c.kind === 'spell') {
-    const effs = parseSpellEffects(c), rad = c.radius || 90;
+    const cb = getCardBuffs(data, state, owner, cardId);
+    const effs = parseSpellEffects(c), rad = Math.min(260, (c.radius || 90) + cb.rad);
+    const spellDmg = (c.dmg !== undefined ? c.dmg : 80) + cb.dmg;
     if (effs.has('damage')) {
       const bCol = c.freeze ? '#67e8f9' : (c.burnDps ? '#fb923c' : '#fb7185');
       addRing(state, wx, wy, rad / TILE, bCol, true, bCol, 0.32);
       sfxAt(state, c.freeze ? 'frost' : 'boom', wx, wy);
       for (const u of state.units) if (u.owner !== owner && Math.hypot(u.x - wx, u.y - wy) <= rad) {
-        applyDmg(data, state, u, c.dmg || 80, 'siege', true, false, owner, false);
+        applyDmg(data, state, u, spellDmg, 'siege', true, false, owner, false);
         if (c.freeze) u.slowTimer = Math.max(u.slowTimer, c.freeze);
         if (c.burnDps > 0) applyBurn(state, u, c.burnDps, c.burnDur || 4, owner);
       }
-      for (const b of state.buildings) if (b.owner !== owner && Math.hypot(b.x - wx, b.y - wy) <= rad) applyDmg(data, state, b, (c.dmg || 80) * 0.5, 'siege', true, true, owner, false);
+      for (const b of state.buildings) if (b.owner !== owner && Math.hypot(b.x - wx, b.y - wy) <= rad) applyDmg(data, state, b, spellDmg * 0.5, 'siege', true, true, owner, false);
       for (let pi = state.props.length - 1; pi >= 0; pi--) {
         const pr = state.props[pi];
-        if (Math.hypot(pr.x - wx, pr.y - wy) <= rad) applyPropDmg(state, pr, (c.dmg || 80) * 0.65, 'siege', true, owner);
+        if (Math.hypot(pr.x - wx, pr.y - wy) <= rad) applyPropDmg(state, pr, spellDmg * 0.65, 'siege', true, owner);
       }
     }
     if (effs.has('crater')) {
@@ -640,7 +1000,7 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
       buildSpatialGrid(state);
       const tgt = findNearestEnemyUnit(state, wx, wy, rad, owner, true);
       addRing(state, wx, wy, rad / TILE, '#67e8f9'); sfxAt(state, 'frost', wx, wy);
-      const dmg = c.dmg || 70;
+      const dmg = (c.dmg !== undefined ? c.dmg : 70) + cb.dmg;
       if (tgt) {
         addBolt(state, wx, wy, tgt.x, tgt.y, '#67e8f9');
         applyDmg(data, state, tgt, dmg, 'ranged', true, false, owner, false);
@@ -661,9 +1021,13 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
       addRing(state, wx, wy, rad / TILE, '#c084fc'); sfxAt(state, 'levelup', wx, wy);
       let cnt = 0;
       for (const u of state.units) if (u.owner !== owner && Math.hypot(u.x - wx, u.y - wy) <= rad) {
-        if (!(u.charmTimer > 0)) u.charmOrigOwner = u.owner;
-        u.owner = owner; u.charmTimer = c.dur ? c.dur : 0;
-        u.order = null; u.aggroId = null; u.stallT = 0; u.facing = owner === 1 ? 1 : -1;
+        if (state.gameMode === 'defense' && u.isWave && !u.isBoss) {
+          u.owner = owner; u.isWave = false; u.charmTimer = 0; u.charmOrigOwner = 0;
+        } else {
+          if (!(u.charmTimer > 0)) u.charmOrigOwner = u.owner;
+          u.owner = owner; u.charmTimer = c.dur ? c.dur : (u.isBoss ? 9 : 0);
+        }
+        u.order = null; u.aggroId = null; u.targetPropId = null; u.stallT = 0; u.facing = owner === 1 ? 1 : -1;
         state.selectedUnits.delete(u.id); cnt++;
       }
       if (cnt > 0) addText(state, wx, wy, `CONVERTED ${cnt}!`, '#c084fc');
@@ -672,12 +1036,23 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
       addRing(state, wx, wy, rad / TILE, effs.has('chrono') ? '#c4b5fd' : '#f5c451'); sfxAt(state, 'levelup', wx, wy);
       for (const u of state.units) if (u.owner === owner && Math.hypot(u.x - wx, u.y - wy) <= rad) u.bannerTimer = Math.max(u.bannerTimer, c.dur || 8);
       if (effs.has('chrono')) for (const b of state.buildings) if (b.owner === owner) {
-        const sd = getStructDef(data, b.cardId); if (sd?.bType === 'barracks') b.timer = sd.interval || 8;
+        const sd = getStructDef(data, b.cardId);
+        if (sd?.bType === 'barracks') {
+          const iv = sd.interval || 8, prevT = b.timer;
+          b.timer = iv;
+          const chgPct = Math.round(((b.timer - prevT) / iv) * 100);
+          if (chgPct > 0) addResText(state, b.x, b.y, `+${chgPct} Charge`, '#c4b5fd', b.owner, 0);
+        }
       }
     }
     if (effs.has('repair')) {
       addRing(state, wx, wy, rad / TILE, '#4ade80'); sfxAt(state, 'heal', wx, wy);
-      for (const b of state.buildings) if (b.owner === owner && Math.hypot(b.x - wx, b.y - wy) <= rad) b.hp = Math.min(b.maxHp, b.hp + (c.heal || 150));
+      for (const b of state.buildings) if (b.owner === owner && Math.hypot(b.x - wx, b.y - wy) <= rad) {
+        const before = b.hp;
+        b.hp = Math.min(b.maxHp, b.hp + (c.heal || 150));
+        const healed = b.hp - before;
+        if (healed >= 1) addHealNum(state, b, healed, true);
+      }
     }
     if (effs.has('draw')) {
       const cnt = c.drawCount || 2;
@@ -704,11 +1079,12 @@ export function playHandCard(data, state, ui, owner, idx, wx, wy, exactGx = null
   return false;
 }
 
-function clampGroundUnit(state, u, def, prevX = u.x, prevY = u.y) {
+function clampGroundUnit(state, u, def, prevX = u.x, prevY = u.y, radOverride = null, maxStep = 1) {
   if (def.flying) return;
+  const r = radOverride ?? def.r;
   const pgx = Math.floor(prevX / TILE), pgy = Math.floor(prevY / TILE);
   const gx0 = Math.floor(u.x / TILE), gy0 = Math.floor(u.y / TILE);
-  const cliff = (nx, ny) => isBlocked(state, nx, ny) || (!isBlocked(state, pgx, pgy) && Math.abs(getHeight(state, nx, ny) - getHeight(state, pgx, pgy)) > 1);
+  const cliff = (nx, ny) => isBlocked(state, nx, ny) || (!isBlocked(state, pgx, pgy) && Math.abs(getHeight(state, nx, ny) - getHeight(state, pgx, pgy)) > maxStep);
   if (cliff(gx0, gy0)) {
     if (!cliff(gx0, pgy)) u.y = prevY;
     else if (!cliff(pgx, gy0)) u.x = prevX;
@@ -718,11 +1094,11 @@ function clampGroundUnit(state, u, def, prevX = u.x, prevY = u.y) {
   const gx = Math.floor(u.x / TILE), gy = Math.floor(u.y / TILE), ch = getHeight(state, gx, gy);
   for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
     const rx = gx + ox, ry = gy + oy;
-    if (isBlocked(state, rx, ry) || Math.abs(getHeight(state, rx, ry) - ch) > 1) {
+    if (isBlocked(state, rx, ry) || Math.abs(getHeight(state, rx, ry) - ch) > maxStep) {
       const cx = Math.max(rx * TILE, Math.min(u.x, (rx + 1) * TILE));
       const cy = Math.max(ry * TILE, Math.min(u.y, (ry + 1) * TILE));
       const dx = u.x - cx, dy = u.y - cy, d = Math.hypot(dx, dy);
-      if (d < def.r && d > 0.001) { u.x += (dx / d) * (def.r - d); u.y += (dy / d) * (def.r - d); }
+      if (d < r && d > 0.001) { u.x += (dx / d) * (r - d); u.y += (dy / d) * (r - d); }
     }
   }
 }
@@ -778,7 +1154,7 @@ function updateAI(data, state, ui, dt) {
   const prof = AI_PROFILES[state.diff], aiB = state.buildings.filter(b => b.owner === 2), ps = state.p[2];
   if (!aiB.length) return;
   const aiSlow = Math.max(0.25, state.drawMult?.[2] ?? 1);
-  if (ps.hand.length < SOFT_HAND && (ps.drawTimer += dt * aiSlow) >= prof.drawInt) { ps.drawTimer -= prof.drawInt; drawCardToHand(data, state, ui, 2, false); }
+  if (ps.hand.length < SOFT_HAND && (ps.drawTimer += dt * aiSlow) >= prof.drawInt) { ps.drawTimer -= prof.drawInt; drawCardToHand(data, state, ui, 2, false, false, true); }
   if ((state.aiPlayTimer -= dt) <= 0 && ps.hand.length > 0) {
     state.aiPlayTimer = prof.playInt * (0.8 + Math.random() * 0.4);
     let played = false;
@@ -791,8 +1167,13 @@ function updateAI(data, state, ui, dt) {
   }
   if ((state.aiShopTimer -= dt) <= 0) {
     state.aiShopTimer = prof.shopInt * (0.8 + Math.random() * 0.4);
-    const aff = data.SHOP_WEIGHTS.map(([id]) => id).filter(id => data.CARDS[id] && state.gold[2] >= data.CARDS[id].cost && (state.time >= 60 || data.CARDS[id].kind !== 'unit'));
-    if (aff.length) { const pick = aff[Math.floor(Math.random() * aff.length)]; state.gold[2] -= data.CARDS[pick].cost; giveCardToHand(data, state, ui, 2, pick); }
+    const aff = ps.shop.map((id, idx) => ({ id, idx })).filter(x => x.id && data.CARDS[x.id] && state.gold[2] >= data.CARDS[x.id].cost && (state.time >= 60 || data.CARDS[x.id].kind !== 'unit'));
+    if (aff.length) {
+      const pick = aff[Math.floor(Math.random() * aff.length)];
+      buyShopCard(data, state, ui, 2, pick.idx);
+    } else if (ps.shop.every(x => !x) || state.gold[2] >= getRerollCost(ps) + 90) {
+      rerollShopCards(data, state, ui, 2);
+    }
   }
 }
 
@@ -818,7 +1199,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
   const dt = rawDt * speedMult;
   state.time += dt;
-  if ((state.flow.timer -= dt) <= 0) { state.flow.timer = 2.6; recomputeFlow(state); }
+  if ((state.flow.timer -= dt) <= 0) { state.flow.timer = state.gameMode === 'defense' ? 1.2 : 2.6; recomputeFlow(state); }
 
   const tc = { 1:0, 2:0 };
   const bns = {
@@ -855,7 +1236,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   }
   if ((state.wildTimer -= dt) <= 0) {
     state.wildTimer = 35;
-    let wildCount = 0; for (const u of state.units) if (u.owner === 3) wildCount++;
+    let wildCount = 0; for (const u of state.units) if (u.owner === 3 && !u.isWave) wildCount++;
     const wildKinds = ['deer','deer','bear','dryad'].filter(k => data.UNITS[k]);
     if (wildCount < 16 && wildKinds.length) spawnWildlife(data, state, wildKinds[Math.floor(Math.random() * wildKinds.length)]);
   }
@@ -867,14 +1248,20 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     if (tr > 0) tauntBldgs.push({ b, tr });
   }
 
-  const prof = AI_PROFILES[state.diff], inc = { 1:0.6, 2: state.pvpMode ? 0.6 : prof.baseInc };
+  const prof = AI_PROFILES[state.diff], inc = { 1:0.6, 2: (state.pvpMode || state.gameMode === 'defense') ? 0.6 : prof.baseInc };
   const whInc = { 1:0, 2:0 }, stInc = { 1:0, 2:0 }, drawMult = { 1:1, 2:1 };
+  const econTrack = [];
   for (const b of state.buildings) {
     if (b.dropT !== undefined && b.dropT < b.dropDur) {
       b.dropT = Math.min(b.dropDur, b.dropT + dt);
       if (b.dropT >= b.dropDur && !b.landed) { b.landed = true; spawnDust(state, b.x, b.y); sfxAt(state, 'place', b.x, b.y); }
     }
-    if (bns[b.owner].regen > 0 && b.hp < b.maxHp) b.hp = Math.min(b.maxHp, b.hp + bns[b.owner].regen * dt);
+    if (bns[b.owner].regen > 0 && b.hp < b.maxHp) {
+      const gain = Math.min(b.maxHp - b.hp, bns[b.owner].regen * dt);
+      b.hp += gain;
+      b._regAcc = (b._regAcc || 0) + gain;
+      if (b._regAcc >= 3) { addHealNum(state, b, b._regAcc, true); b._regAcc = 0; }
+    }
     const c = getStructDef(data, b.cardId); if (!c) continue;
     if (c.drawSpd) bns[b.owner].drawSpd += c.drawSpd;
     if (c.opDrawSlow) drawMult[b.owner === 1 ? 2 : 1] *= Math.max(0.1, 1 - c.opDrawSlow);
@@ -883,9 +1270,13 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       const m = 1 + wm.reduce((s, w) => s + getStructDef(data, w.cardId).adjGold, 0);
       const veinMult = ((c.veinHalf || b.cardId === 'mine') && !mineOnVein(state, b)) ? 0.5 : 1.0;
       const aiMult = !state.pvpMode && b.owner === 2 ? prof.econMult : 1;
-      inc[b.owner] += (c.income || 0) * veinMult * m * aiMult;
-      whInc[b.owner] += (c.wheatIncome || 0) * m * aiMult;
-      stInc[b.owner] += (c.stoneIncome || 0) * m * aiMult;
+      const gBase = (c.income || 0) * veinMult * m * aiMult;
+      const wBase = (c.wheatIncome || 0) * m * aiMult;
+      const sBase = (c.stoneIncome || 0) * m * aiMult;
+      inc[b.owner] += gBase;
+      whInc[b.owner] += wBase;
+      stInc[b.owner] += sBase;
+      if (b.owner === 1 || state.pvpMode === 'host') econTrack.push({ b, gBase, wBase, sBase });
     }
     if (c.bType === 'barracks' && c.unit && data.UNITS[c.unit]) {
       const cl = adjBldgs(state, b, o => (getStructDef(data, o.cardId)?.adjSpawn || 0) > 0), iv = c.interval || 9.0;
@@ -898,18 +1289,32 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         const sx = b.x + (b.owner === 1 ? (b.w * TILE / 2 + 12) : -(b.w * TILE / 2 + 12));
         for (let i = 0; i < (c.count || 1); i++) spawnUnit(data, state, b.owner, c.unit, sx, b.y, { dmgMult:dmgM, armor:armB }, null, false);
 
-        let boosted = false;
+        let boosted = false, oy = 0, totalChargeGain = 0;
         if (state.wheat[b.owner] >= 6) {
-          state.wheat[b.owner] -= 6;
+          const wUsed = 6;
+          state.wheat[b.owner] -= wUsed;
+          const prevT = b.timer;
           b.timer = Math.min(iv * 0.9, b.timer + iv * 0.35);
+          totalChargeGain += (b.timer - prevT);
           addRing(state, b.x, b.y, Math.max(b.w, b.h) * 0.75, '#fde047');
+          addResText(state, b.x, b.y, `-${wUsed} Wheat`, '#fde047', b.owner, oy);
+          oy += 14;
           boosted = true;
         }
         if ((b.cardId === 'airship_yard' || c.unit === 'airship') && state.lumber[b.owner] >= 6) {
-          state.lumber[b.owner] -= 6;
+          const lUsed = 6;
+          state.lumber[b.owner] -= lUsed;
+          const prevT = b.timer;
           b.timer = Math.min(iv * 0.9, b.timer + iv * 0.35);
+          totalChargeGain += (b.timer - prevT);
           addRing(state, b.x, b.y, Math.max(b.w, b.h) * 0.88, '#a3e635');
+          addResText(state, b.x, b.y, `-${lUsed} Lumber`, '#a3e635', b.owner, oy);
+          oy += 14;
           boosted = true;
+        }
+        if (totalChargeGain > 0.01) {
+          const chgPct = Math.max(1, Math.round((totalChargeGain / iv) * 100));
+          addResText(state, b.x, b.y, `+${chgPct} Charge`, '#67e8f9', b.owner, oy);
         }
         if (!boosted) addRing(state, b.x, b.y, Math.max(b.w, b.h) * 0.6, b.owner === 1 ? '#5eead4' : '#fb7185');
         sfxAt(state, 'spawn', b.x, b.y);
@@ -958,7 +1363,12 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
         for (const ui of sh.buckets[cy * sh.cols + cx]) {
           const u = state.units[ui];
-          if (u.owner === b.owner && u.hp < u.maxHp && Math.hypot(u.x - b.x, u.y - b.y) <= rad) { u.hp = Math.min(u.maxHp, u.hp + h); ok = true; }
+          if (u.owner === b.owner && u.hp < u.maxHp && Math.hypot(u.x - b.x, u.y - b.y) <= rad) {
+            const before = u.hp;
+            u.hp = Math.min(u.maxHp, u.hp + h);
+            if (u.hp - before >= 1) addHealNum(state, u, u.hp - before, false);
+            ok = true;
+          }
         }
       }
       if (ok) { addRing(state, b.x, b.y, rad / TILE, 'rgba(74,222,128,0.45)'); sfxAt(state, 'heal', b.x, b.y); }
@@ -969,7 +1379,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   for (const ow of (state.pvpMode ? [1, 2] : [1])) {
     const ps = state.p[ow], effDraw = Math.max(0.25, bns[ow].drawSpd * drawMult[ow]);
     if (ps.hand.length < SOFT_HAND) {
-      if ((ps.drawTimer += dt * effDraw) >= DRAW_INT) { ps.drawTimer -= DRAW_INT; drawCardToHand(data, state, ui, ow, true); }
+      if ((ps.drawTimer += dt * effDraw) >= DRAW_INT) { ps.drawTimer -= DRAW_INT; drawCardToHand(data, state, ui, ow, true, false, true); }
     } else ps.drawTimer = 0;
   }
 
@@ -978,21 +1388,51 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   state.wheatInc = whInc; state.wheat[1] += whInc[1] * dt; state.wheat[2] += whInc[2] * dt;
   state.stoneInc = stInc; state.stone[1] += stInc[1] * dt; state.stone[2] += stInc[2] * dt;
 
+  for (const { b, gBase, wBase, sBase } of econTrack) {
+    const gRate = gBase * bns[b.owner].gold;
+    b._gAcc = (b._gAcc || 0) + gRate * dt;
+    b._wAcc = (b._wAcc || 0) + wBase * dt;
+    b._sAcc = (b._sAcc || 0) + sBase * dt;
+    if ((b._prodT = (b._prodT || 0) + dt) >= 1.2) {
+      b._prodT -= 3.0;
+      let oy = 0;
+      if (b._gAcc >= 1) { const v = Math.floor(b._gAcc); b._gAcc -= v; addResText(state, b.x, b.y, `+${v} Gold`, '#f5c451', b.owner, oy); oy += 14; }
+      if (b._wAcc >= 1) { const v = Math.floor(b._wAcc); b._wAcc -= v; addResText(state, b.x, b.y, `+${v} Wheat`, '#fde047', b.owner, oy); oy += 14; }
+      if (b._sAcc >= 1) { const v = Math.floor(b._sAcc); b._sAcc -= v; addResText(state, b.x, b.y, `+${v} Stone`, '#cbd5e1', b.owner, oy); oy += 14; }
+    }
+  }
+
   if ((state.stoneTick += dt) >= 0.5) {
     state.stoneTick -= 0.5;
-    for (const ow of [1, 2]) if (state.stone[ow] >= 2) {
-      let tgtB = null, lowPct = 1;
-      for (const b of state.buildings) if (b.owner === ow && b.hp < b.maxHp) { const pct = b.hp / b.maxHp; if (pct < lowPct) { lowPct = pct; tgtB = b; } }
-      if (tgtB) { state.stone[ow] -= 2; tgtB.hp = Math.min(tgtB.maxHp, tgtB.hp + 18); addRing(state, tgtB.x, tgtB.y, Math.max(tgtB.w, tgtB.h) * 0.5, '#cbd5e1'); }
+    for (const ow of [1, 2]) {
+      let budget = Math.min(10, Math.floor(state.stone[ow])); // 10 per 0.5s = 20 stone/sec cap
+      while (budget >= 1) {
+        let tgtB = null, lowPct = 1;
+        for (const b of state.buildings) if (b.owner === ow && b.hp < b.maxHp) { const pct = b.hp / b.maxHp; if (pct < lowPct) { lowPct = pct; tgtB = b; } }
+        if (!tgtB) break;
+        const missing = tgtB.maxHp - tgtB.hp;
+        const needed = Math.max(1, Math.ceil(missing / 9));
+        const used = Math.min(budget, needed);
+        const healed = Math.min(missing, used * 9);
+        state.stone[ow] -= used;
+        budget -= used;
+        tgtB.hp += healed;
+        addRing(state, tgtB.x, tgtB.y, Math.max(tgtB.w, tgtB.h) * 0.5, '#cbd5e1');
+        addResText(state, tgtB.x, tgtB.y, `-${used} Stone`, '#cbd5e1', ow, 0);
+        addHealNum(state, tgtB, healed, true);
+      }
     }
   }
 
   const uById = new Map(state.units.map(u => [u.id, u]));
   const bById = new Map(state.buildings.map(b => [b.id, b]));
   const propById = new Map(state.props.map(p => [p.id, p]));
+  const isResting = state.gameMode === 'defense' && state.td?.phase === 'rest';
 
   for (const u of state.units) {
     const def = data.UNITS[u.unitId]; if (!def) continue;
+    const effR = unitRadius(data, u);
+    const maxStep = (def.titan || u.isBoss) ? 3 : 1;
     if (u.dropT !== undefined && u.dropT < u.dropDur) {
       u.dropT = Math.min(u.dropDur, u.dropT + dt);
       if (u.dropT >= u.dropDur && !u.landed) { u.landed = true; spawnDust(state, u.x, u.y, true, 2, 4); sfxAt(state, 'place', u.x, u.y); }
@@ -1002,7 +1442,12 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
     const prevX = u.x, prevY = u.y;
     const myBns = bns[u.owner] || { move:1, atkSpd:1, range:1, regen:0 };
-    if (myBns.regen > 0 && u.hp < u.maxHp) u.hp = Math.min(u.maxHp, u.hp + myBns.regen * dt);
+    if (myBns.regen > 0 && u.hp < u.maxHp) {
+      const gain = Math.min(u.maxHp - u.hp, myBns.regen * dt);
+      u.hp += gain;
+      u._regAcc = (u._regAcc || 0) + gain;
+      if (u._regAcc >= 3) { addHealNum(state, u, u._regAcc, false); u._regAcc = 0; }
+    }
     if (u.bannerTimer > 0) u.bannerTimer -= dt;
     const frozen = u.slowTimer > 0;
     if (frozen) { u.slowTimer -= dt; if (u.slowTimer < 0) u.slowTimer = 0; }
@@ -1013,7 +1458,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         u.charmTimer = 0;
         if (u.charmOrigOwner) {
           u.owner = u.charmOrigOwner; u.charmOrigOwner = 0;
-          u.order = null; u.aggroId = null; u.stallT = 0; u.facing = u.owner === 1 ? 1 : -1;
+          u.order = null; u.aggroId = null; u.targetPropId = null; u.stallT = 0; u.combatIdleT = 0; u.facing = u.owner === 1 ? 1 : -1;
           state.selectedUnits.delete(u.id); addRing(state, u.x, u.y, 1.0, '#c084fc');
         }
       }
@@ -1029,7 +1474,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         u.burnTimer -= dt; u.burnTick = (u.burnTick || 0) + dt;
         if (u.burnTick >= 0.5) {
           u.burnTick -= 0.5; const bDmg = u.burnDps * 0.5; dealRaw(u, bDmg); addDmgNum(state, u, bDmg, false);
-          if (u.owner === 3 && (u.burnOwner === 1 || u.burnOwner === 2)) u.lastHitOwner = u.burnOwner;
+          if (u.owner === 3 && !u.isWave && (u.burnOwner === 1 || u.burnOwner === 2)) u.lastHitOwner = u.burnOwner;
         }
         if (u.burnTimer <= 0) { u.burnTimer = 0; u.burnDps = 0; u.burnTick = 0; }
       }
@@ -1059,7 +1504,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       }
     }
 
-    if (u.owner === 3) {
+    if (u.owner === 3 && !u.isWave) {
       if (u.unitId === 'deer') {
         if (u.fleeTimer > 0) u.fleeTimer -= dt;
         const scare = findNearestEnemyUnit(state, u.x, u.y, 85, 3, true);
@@ -1072,7 +1517,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           const dx = u.wanderX - u.x, dy = u.wanderY - u.y, d = Math.hypot(dx, dy);
           if (d > 8) { u.x += (dx / d) * moveSpd * 0.4 * dt; u.y += (dy / d) * moveSpd * 0.4 * dt; u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * 6; }
         }
-        clampGroundUnit(state, u, def, prevX, prevY); u._px = u.x; u._py = u.y;
+        clampGroundUnit(state, u, def, prevX, prevY, effR, maxStep); u._px = u.x; u._py = u.y;
         continue;
       }
       let wTgt = null;
@@ -1087,7 +1532,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       if (wTgt) {
         const dx = wTgt.x - u.x, dy = wTgt.y - u.y, dist = Math.hypot(dx, dy);
         if (Math.abs(dx - dy) > 1) u.facing = (dx - dy) >= 0 ? 1 : -1;
-        if (dist <= def.range + (data.UNITS[wTgt.unitId]?.r || 9)) {
+        if (dist <= def.range + unitRadius(data, wTgt)) {
           if (u.atkCd <= 0) {
             u.atkCd = def.cd;
             if (def.range > 40) {
@@ -1102,7 +1547,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         const dx = u.wanderX - u.x, dy = u.wanderY - u.y, d = Math.hypot(dx, dy);
         if (d > 8) { u.x += (dx / d) * moveSpd * 0.45 * dt; u.y += (dy / d) * moveSpd * 0.45 * dt; u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * 6; }
       }
-      clampGroundUnit(state, u, def, prevX, prevY); u._px = u.x; u._py = u.y;
+      clampGroundUnit(state, u, def, prevX, prevY, effR, maxStep); u._px = u.x; u._py = u.y;
       continue;
     }
 
@@ -1116,7 +1561,11 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           const dist = Math.hypot(need.x - u.x, need.y - u.y);
           if (dist <= Math.max(need.w, need.h) * TILE * 0.5 + 32) {
             u.workCd = 0.85;
-            if (need.hp < need.maxHp) need.hp = Math.min(need.maxHp, need.hp + 16);
+            if (need.hp < need.maxHp) {
+              const before = need.hp;
+              need.hp = Math.min(need.maxHp, need.hp + 16);
+              if (need.hp - before >= 1) addHealNum(state, need, need.hp - before, true);
+            }
             if (need.oh < 50) need.oh = Math.min(50, (need.oh || 0) + 15);
             addRing(state, need.x, need.y, Math.max(need.w, need.h) * 0.55, '#f5c451'); sfxAt(state, 'place', need.x, need.y);
           } else {
@@ -1128,8 +1577,10 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     }
 
     const isIdleWorker = u.unitId === 'farmer' || u.unitId === 'miner' || u.unitId === 'blacksmith';
+    let walkingToAutoProp = null;
     if (!bsBusy) {
       let tgt = null, isB = false, isProp = false, patrolGoal = null, movedByOrder = false;
+      if (u.order) u.targetPropId = null;
       if (u.order && u.order.type === 'move') {
         const dx = u.order.x - u.x, dy = u.order.y - u.y, d = Math.hypot(dx, dy);
         if (d < 12) { u.order = null; u.stallT = 0; u.wanderX = u.x; u.wanderY = u.y; }
@@ -1137,7 +1588,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           u.x += (dx / d) * moveSpd * dt; u.y += (dy / d) * moveSpd * dt;
           if (Math.abs(dx - dy) > 1) u.facing = (dx - dy) >= 0 ? 1 : -1;
           u.walkPhase += dt * (u.inWater ? 6 : 11);
-          clampGroundUnit(state, u, def, prevX, prevY);
+          clampGroundUnit(state, u, def, prevX, prevY, effR, maxStep);
           if (!def.flying && Math.hypot(u.x - prevX, u.y - prevY) < moveSpd * dt * 0.15) {
             u.stallT = (u.stallT || 0) + dt; if (u.stallT > 0.35) { u.order = null; u.stallT = 0; }
           } else u.stallT = 0;
@@ -1160,7 +1611,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           }
           if (!tgt) {
             const gx = pb.x + Math.cos(u.order.angle) * pRad, gy = pb.y + Math.sin(u.order.angle) * pRad;
-            if (!def.flying && !canStepHeight(state, ugx, ugy, Math.floor(gx / TILE), Math.floor(gy / TILE))) u.order.angle += dt * 3.5;
+            if (!def.flying && !canStepHeight(state, ugx, ugy, Math.floor(gx / TILE), Math.floor(gy / TILE), maxStep)) u.order.angle += dt * 3.5;
             else if (Math.hypot(gx - u.x, gy - u.y) < 42) u.order.angle += dt * (moveSpd / pRad);
             patrolGoal = { x: Math.max(TILE * 2, Math.min(state.ww - TILE * 2, pb.x + Math.cos(u.order.angle) * pRad)), y: Math.max(TILE * 2, Math.min(state.wh - TILE * 2, pb.y + Math.sin(u.order.angle) * pRad)) };
           }
@@ -1169,7 +1620,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
       const isFieldWorker = u.unitId === 'farmer' || u.unitId === 'miner';
       if (!movedByOrder && !tgt && !patrolGoal && u.unitId !== 'blacksmith') {
-        const scanR = isFieldWorker ? 95 : (state.peaceful[u.owner] ? 150 : 240);
+        const scanR = isFieldWorker ? 95 : ((state.peaceful[u.owner] || isResting) ? 150 : 240);
         if (!isFieldWorker && tauntBldgs.length) {
           let wallBest = Infinity;
           for (const tb of tauntBldgs) if (tb.b.owner !== u.owner) {
@@ -1178,9 +1629,26 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           }
         }
         if (!tgt) { tgt = findNearestEnemyUnit(state, u.x, u.y, scanR, u.owner, true); if (tgt) isB = false; }
-        if (!tgt && !isFieldWorker && !state.peaceful[u.owner]) {
+        if (!tgt && !isFieldWorker && !state.peaceful[u.owner] && !isResting) {
           let bb = 195;
           for (const b of state.buildings) if (b.owner !== u.owner) { const d = Math.hypot(b.x - u.x, b.y - u.y); if (d < bb) { bb = d; tgt = b; isB = true; } }
+        }
+        if (!tgt && u.unitId === 'miner') {
+          if (u.targetPropId) {
+            const curPr = propById.get(u.targetPropId);
+            if (curPr && curPr.hp > 0) { tgt = curPr; isProp = true; }
+            else u.targetPropId = null;
+          }
+          if (!tgt) {
+            let bestPr = null, bestD2 = 1200 * 1200;
+            for (const pr of state.props) {
+              if (pr.kind !== 'rock' || pr.hp <= 0) continue;
+              if (u.skipProps && (u.skipProps.get(pr.id) || 0) > state.time) continue;
+              const dx = pr.x - u.x, dy = pr.y - u.y, d2 = dx * dx + dy * dy;
+              if (d2 < bestD2 && canWalkToProp(state, u.x, u.y, pr)) { bestD2 = d2; bestPr = pr; }
+            }
+            if (bestPr) { u.targetPropId = bestPr.id; tgt = bestPr; isProp = true; u.minerStallT = 0; }
+          }
         }
       }
 
@@ -1188,9 +1656,10 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         if (tgt) {
           const dx = tgt.x - u.x, dy = tgt.y - u.y, dist = Math.hypot(dx, dy);
           if (Math.abs(dx - dy) > 1) u.facing = (dx - dy) >= 0 ? 1 : -1;
-          const pad = isProp ? (TILE * 1.25) : (isB ? (Math.max(tgt.w, tgt.h) * TILE * 0.45) : (data.UNITS[tgt.unitId]?.r || 9));
+          const pad = isProp ? (TILE * 1.25) : (isB ? (Math.max(tgt.w, tgt.h) * TILE * 0.45) : unitRadius(data, tgt));
           const effRng = def.range * (def.range > 40 ? myBns.range : 1);
           if (dist <= effRng + pad) {
+            u.minerStallT = 0;
             if (u.atkCd <= 0) {
               u.atkCd = def.cd; const dmg = u.dmg * (u.bannerTimer > 0 ? 1.45 : 1.0);
               if (def.range > 40) {
@@ -1198,39 +1667,51 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
                 const pSz = def.projSize || (def.splash ? 7 : 5), pCol = def.projColor || (u.unitId === 'wyvern' ? '#fb923c' : (u.unitId === 'airship' ? '#f5c451' : (def.splash ? '#fb923c' : (u.owner === 1 ? '#67e8f9' : '#fda4af')))), pSpd = def.projSpd || (def.splash ? 245 : 350);
                 state.projectiles.push({ owner:u.owner, x:u.x, y:u.y, target:tgt, tx:tgt.x, ty:tgt.y, isB, isProp, spd:pSpd, dmg, cls:def.cls, ap:def.ap, splash: isProp ? 0 : def.splash, color:pCol, pw:pSz, ph:def.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)), attUnit:u, burnDps: def.burnDps || 0, burnDur: def.burnDur || 0, chain: isProp ? 0 : (def.chain || 0), chainRange: def.chainRange || 130, chainMult: def.chainMult || 0.75 });
               } else if (isProp) {
-                applyPropDmg(state, tgt, dmg, def.cls, def.ap, u.owner);
+                applyPropDmg(state, tgt, dmg, def.cls, def.ap, u.owner, u);
               } else if (def.splash > 0) {
                 addRing(state, tgt.x, tgt.y, def.splash / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', tgt.x, tgt.y);
-                for (const e of state.units) if (e.owner !== u.owner && e.owner !== 3 && Math.hypot(e.x - tgt.x, e.y - tgt.y) <= def.splash) applyDmg(data, state, e, dmg, def.cls, def.ap, false, u.owner, false, u);
+                for (const e of state.units) if (e.owner !== u.owner && (e.owner !== 3 || e.isWave) && Math.hypot(e.x - tgt.x, e.y - tgt.y) <= def.splash) applyDmg(data, state, e, dmg, def.cls, def.ap, false, u.owner, false, u);
                 for (const b of state.buildings) if (b.owner !== u.owner && Math.hypot(b.x - tgt.x, b.y - tgt.y) <= def.splash) applyDmg(data, state, b, dmg, def.cls, def.ap, true, u.owner, false, u);
               } else {
                 applyDmg(data, state, tgt, dmg, def.cls, def.ap, isB, u.owner, true, u);
                 if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75);
               }
             }
-          } else { u.x += (dx / dist) * moveSpd * dt; u.y += (dy / dist) * moveSpd * dt; u.walkPhase += dt * (u.inWater ? 6 : 11); }
+          } else {
+            u.x += (dx / dist) * moveSpd * dt; u.y += (dy / dist) * moveSpd * dt; u.walkPhase += dt * (u.inWater ? 6 : 11);
+            if (isProp && u.targetPropId === tgt.id && !u.order) walkingToAutoProp = { tgt, nx: dx / dist, ny: dy / dist };
+          }
         } else if (patrolGoal) {
           const dx = patrolGoal.x - u.x, dy = patrolGoal.y - u.y, d = Math.hypot(dx, dy);
           if (d > 4) { u.x += (dx / d) * moveSpd * dt; u.y += (dy / d) * moveSpd * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * (u.inWater ? 6 : 11); }
-        } else if (isIdleWorker || state.peaceful[u.owner]) {
+        } else if (isIdleWorker || state.peaceful[u.owner] || isResting) {
           const ax = isIdleWorker ? u.homeX : u.wanderX, ay = isIdleWorker ? u.homeY : u.wanderY;
           if ((u.wanderTimer -= dt) <= 0) { u.wanderTimer = 2 + Math.random() * 3; const rSpan = isFieldWorker ? 95 : 70; u.wanderX = ax + (Math.random() - 0.5) * rSpan; u.wanderY = ay + (Math.random() - 0.5) * rSpan; }
           const dx = u.wanderX - u.x, dy = u.wanderY - u.y, d = Math.hypot(dx, dy);
           if (d > 8) { u.x += (dx / d) * moveSpd * 0.55 * dt; u.y += (dy / d) * moveSpd * 0.55 * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * 6; }
         } else if (def.flying) {
-          let bestB = null, bestBD = Infinity;
-          for (const b of state.buildings) if (b.owner !== u.owner) { const d = Math.hypot(b.x - u.x, b.y - u.y); if (d < bestBD) { bestBD = d; bestB = b; } }
-          if (bestB) { const dx = bestB.x - u.x, dy = bestB.y - u.y, d = Math.hypot(dx, dy); if (d > 1) { u.x += (dx / d) * moveSpd * dt; u.y += (dy / d) * moveSpd * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * 11; } }
+          let bestT = null, bestD = Infinity;
+          for (const b of state.buildings) if (b.owner !== u.owner) { const d = Math.hypot(b.x - u.x, b.y - u.y); if (d < bestD) { bestD = d; bestT = b; } }
+          if (!bestT) {
+            for (const e of state.units) if (e.owner !== u.owner && (e.owner !== 3 || e.isWave)) {
+              const d = Math.hypot(e.x - u.x, e.y - u.y); if (d < bestD) { bestD = d; bestT = e; }
+            }
+          }
+          if (!bestT && u.owner === 1 && state.td?.portals?.length) {
+            for (const pt of state.td.portals) { const d = Math.hypot(pt.x - u.x, pt.y - u.y); if (d < bestD) { bestD = d; bestT = pt; } }
+          }
+          if (bestT) { const dx = bestT.x - u.x, dy = bestT.y - u.y, d = Math.hypot(dx, dy); if (d > 1) { u.x += (dx / d) * moveSpd * dt; u.y += (dy / d) * moveSpd * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * 11; } }
         } else {
-          const fg = state.flow[u.owner], gx = Math.max(0, Math.min(state.cols - 1, ugx)), gy = Math.max(0, Math.min(state.rows - 1, ugy)), h0 = getHeight(state, gx, gy);
+          const fg = (maxStep > 1 && state.flowTitan?.[u.owner]) ? state.flowTitan[u.owner] : state.flow[u.owner];
+          const gx = Math.max(0, Math.min(state.cols - 1, ugx)), gy = Math.max(0, Math.min(state.rows - 1, ugy)), h0 = getHeight(state, gx, gy);
           const curD = fg ? fg[gy * state.cols + gx] : -1;
           if (curD > 0) {
             let bestD = curD, bx = gx, by = gy;
             for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]) {
               const nx = gx + dx, ny = gy + dy;
-              if (nx >= 0 && nx < state.cols && ny >= 0 && ny < state.rows && state.land[ny][nx] && !state.rocks[ny][nx] && Math.abs(state.heights[ny][nx] - h0) <= 1) {
+              if (nx >= 0 && nx < state.cols && ny >= 0 && ny < state.rows && state.land[ny][nx] && !state.rocks[ny][nx] && Math.abs(state.heights[ny][nx] - h0) <= maxStep) {
                 const nd = fg[ny * state.cols + nx];
-                if (nd >= 0 && nd < bestD && !(dx && dy && (!canStepHeight(state, gx, gy, nx, gy) || !canStepHeight(state, gx, gy, gx, ny)))) { bestD = nd; bx = nx; by = ny; }
+                if (nd >= 0 && nd < bestD && !(dx && dy && (!canStepHeight(state, gx, gy, nx, gy, maxStep) || !canStepHeight(state, gx, gy, gx, ny, maxStep)))) { bestD = nd; bx = nx; by = ny; }
               }
             }
             const tx = (bx + 0.5) * TILE, ty = (by + 0.5) * TILE, dx = tx - u.x, dy = ty - u.y, d = Math.hypot(dx, dy);
@@ -1241,16 +1722,48 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       }
     }
 
-    clampGroundUnit(state, u, def, prevX, prevY);
+    clampGroundUnit(state, u, def, prevX, prevY, effR, maxStep);
+
+    if (walkingToAutoProp) {
+      if (Math.hypot(u.x - prevX, u.y - prevY) < moveSpd * dt * 0.15) {
+        u.minerStallT = (u.minerStallT || 0) + dt;
+        if (u.minerStallT > 0.5) {
+          const blk = getPropAt(state, Math.floor((u.x + walkingToAutoProp.nx * 20) / TILE), Math.floor((u.y + walkingToAutoProp.ny * 20) / TILE));
+          if (blk && blk.kind === 'rock' && blk.id !== walkingToAutoProp.tgt.id && blk.hp > 0) {
+            u.targetPropId = blk.id;
+          } else {
+            if (!u.skipProps) u.skipProps = new Map();
+            u.skipProps.set(walkingToAutoProp.tgt.id, state.time + 6.0);
+            u.targetPropId = null;
+          }
+          u.minerStallT = 0;
+        }
+      } else {
+        u.minerStallT = 0;
+      }
+    }
+
+    if (u.isBoss && u.owner === 3 && !(u.charmTimer > 0)) {
+      const fg = state.flowTitan?.[3] || state.flow[3] || state.flow[2];
+      const cgx = Math.max(0, Math.min(state.cols - 1, Math.floor(u.x / TILE)));
+      const cgy = Math.max(0, Math.min(state.rows - 1, Math.floor(u.y / TILE)));
+      const noPath = !def.flying && fg && fg[cgy * state.cols + cgx] === -1;
+      const moved = Math.hypot(u.x - prevX, u.y - prevY);
+      if (!noPath && moved >= moveSpd * dt * 0.15) u.combatIdleT = 0;
+      else u.combatIdleT = (u.combatIdleT || 0) + dt;
+      if (u.combatIdleT >= 15) warpBoss(state, u);
+    }
+
     u._px = u.x; u._py = u.y;
   }
 
   buildSpatialGrid(state);
   const sh = state.sh;
   for (let i = 0; i < state.units.length; i++) {
-    const a = state.units[i], defA = data.UNITS[a.unitId] || { r:9 };
-    const cx0 = Math.max(0, ((a.x - 44) / SH_CELL) | 0), cx1 = Math.min(sh.cols - 1, ((a.x + 44) / SH_CELL) | 0);
-    const cy0 = Math.max(0, ((a.y - 44) / SH_CELL) | 0), cy1 = Math.min(sh.rows - 1, ((a.y + 44) / SH_CELL) | 0);
+    const a = state.units[i], defA = data.UNITS[a.unitId] || { r:9 }, rA = unitRadius(data, a);
+    const maxStepA = (defA.titan || a.isBoss) ? 3 : 1;
+    const cx0 = Math.max(0, ((a.x - 56) / SH_CELL) | 0), cx1 = Math.min(sh.cols - 1, ((a.x + 56) / SH_CELL) | 0);
+    const cy0 = Math.max(0, ((a.y - 56) / SH_CELL) | 0), cy1 = Math.min(sh.rows - 1, ((a.y + 56) / SH_CELL) | 0);
     for (let cy = cy0; cy <= cy1; cy++) {
       const rowOff = cy * sh.cols;
       for (let cx = cx0; cx <= cx1; cx++) {
@@ -1259,12 +1772,13 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           const j = bkt[k]; if (j <= i) continue;
           const b = state.units[j], defB = data.UNITS[b.unitId] || { r:9 };
           if (!!defA.flying !== !!defB.flying) continue;
-          const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy, m = defA.r + defB.r + 1;
+          const rB = unitRadius(data, b);
+          const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy, m = rA + rB + 1;
           if (d2 > 0 && d2 < m * m) { const d = Math.sqrt(d2), p = (m - d) * 0.35, nx = dx / d, ny = dy / d; a.x -= nx * p; a.y -= ny * p; b.x += nx * p; b.y += ny * p; }
         }
       }
     }
-    clampGroundUnit(state, a, defA, a._px ?? a.x, a._py ?? a.y);
+    clampGroundUnit(state, a, defA, a._px ?? a.x, a._py ?? a.y, rA, maxStepA);
     a.x = Math.max(TILE, Math.min(state.ww - TILE, a.x)); a.y = Math.max(TILE, Math.min(state.wh - TILE, a.y));
   }
 
@@ -1275,10 +1789,10 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     if (d <= p.spd * dt + 4) {
       if (p.splash > 0) {
         addRing(state, p.tx, p.ty, p.splash / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', p.tx, p.ty);
-        for (const e of state.units) if (e.owner !== 3 && e.owner !== p.owner && Math.hypot(e.x - p.tx, e.y - p.ty) <= p.splash) applyDmg(data, state, e, p.dmg, p.cls, p.ap, false, p.owner, false, p.attUnit, p.burnDps || 0, p.burnDur || 0);
+        for (const e of state.units) if ((e.owner !== 3 || e.isWave) && e.owner !== p.owner && Math.hypot(e.x - p.tx, e.y - p.ty) <= p.splash) applyDmg(data, state, e, p.dmg, p.cls, p.ap, false, p.owner, false, p.attUnit, p.burnDps || 0, p.burnDur || 0);
         for (const b of state.buildings) if (b.owner !== p.owner && Math.hypot(b.x - p.tx, b.y - p.ty) <= p.splash) applyDmg(data, state, b, p.dmg, p.cls, p.ap, true, p.owner, false, p.attUnit);
       } else if (p.isProp) {
-        if (p.target && p.target.hp > 0) applyPropDmg(state, p.target, p.dmg, p.cls, p.ap, p.owner);
+        if (p.target && p.target.hp > 0) applyPropDmg(state, p.target, p.dmg, p.cls, p.ap, p.owner, p.attUnit);
       } else if (p.target && p.target.hp > 0 && p.target.owner !== p.owner) {
         applyDmg(data, state, p.target, p.dmg, p.cls, p.ap, p.isB, p.owner, true, p.attUnit, p.burnDps || 0, p.burnDur || 0);
         if (p.chain > 0) triggerChainLightning(data, state, p.target, p.isB, p.dmg, p.owner, p.chain, p.chainRange || 130, p.chainMult || 0.75);
@@ -1296,12 +1810,17 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     if (!dead.length) break;
     for (const u of dead) {
       const def = data.UNITS[u.unitId];
-      if (u.owner === 3) {
+      if (u.isWave) {
+        state.gold[1] += (u.isBoss ? 35 : (def?.titan ? 4 : 1.5)) * (bns[1]?.bounty || 1);
+      } else if (u.owner === 3) {
         const killer = u.lastHitOwner || (u.aggroId ? (uById.get(u.aggroId)?.owner || 1) : 1);
         if (killer === 1 || killer === 2) state.gold[killer] += (u.unitId === 'deer' ? 12 : 25) * (bns[killer]?.bounty || 1);
         if (def?.onDeath === 'heal_killer' && (killer === 1 || killer === 2)) {
           const rad = def.onDeathRad || 130, hv = def.onDeathVal || 40;
-          for (const f of state.units) if (f.owner === killer && Math.hypot(f.x - u.x, f.y - u.y) <= rad) f.hp = Math.min(f.maxHp, f.hp + hv);
+          for (const f of state.units) if (f.owner === killer && Math.hypot(f.x - u.x, f.y - u.y) <= rad) {
+            const before = f.hp; f.hp = Math.min(f.maxHp, f.hp + hv);
+            if (f.hp - before >= 1) addHealNum(state, f, f.hp - before, false);
+          }
           addRing(state, u.x, u.y, rad / TILE, '#4ade80');
         }
       } else { const k = u.owner === 1 ? 2 : 1; state.gold[k] += (def?.titan ? 3.5 : 0.4) * (bns[k]?.bounty || 1); }
@@ -1314,7 +1833,10 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       } else if (od === 'heal_allies') {
         const rad = def.onDeathRad || 120, hv = def.onDeathVal || 40;
         addRing(state, u.x, u.y, rad / TILE, '#4ade80'); sfxAt(state, 'heal', u.x, u.y);
-        for (const f of state.units) if (f.owner === u.owner && Math.hypot(f.x - u.x, f.y - u.y) <= rad) f.hp = Math.min(f.maxHp, f.hp + hv);
+        for (const f of state.units) if (f.owner === u.owner && Math.hypot(f.x - u.x, f.y - u.y) <= rad) {
+          const before = f.hp; f.hp = Math.min(f.maxHp, f.hp + hv);
+          if (f.hp - before >= 1) addHealNum(state, f, f.hp - before, false);
+        }
       } else if (od === 'freeze') {
         const rad = def.onDeathRad || 100, dur = def.onDeathVal || 3.5;
         addRing(state, u.x, u.y, rad / TILE, '#67e8f9', true, '#67e8f9', 0.30); sfxAt(state, 'frost', u.x, u.y);
@@ -1333,15 +1855,34 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   for (let i = state.buildings.length - 1; i >= 0; i--) if (state.buildings[i].hp <= 0) {
     const b = state.buildings[i]; state.gold[b.owner === 1 ? 2 : 1] += 4;
     addRing(state, b.x, b.y, 2.0, '#fb7185'); spawnDust(state, b.x, b.y); sfxAt(state, 'destroy', b.x, b.y);
+    const hadCardBuff = !!getStructDef(data, b.cardId)?.buffCard;
     state.buildings.splice(i, 1); state.flow.timer = 0;
+    if (hadCardBuff && b.owner === state.myId) ui.onHudDirty?.();
+    if (state.gameMode === 'defense' && b.cardId === 'crystal') {
+      const leftC = state.buildings.filter(x => x.cardId === 'crystal').length;
+      if (leftC > 0 && state.td) {
+        state.td.tier = Math.max(1, state.td.tier - 3);
+        state.td.tierTimer = 0;
+        ui.onTierUp?.(state.td.tier, true, leftC);
+      }
+    }
   }
   for (let i = state.effects.length - 1; i >= 0; i--) if ((state.effects[i].t += dt) >= state.effects[i].dur) state.effects.splice(i, 1);
 
-  if (!state.pvpMode) updateAI(data, state, ui, dt);
-  const p1C = state.buildings.filter(b => b.owner === 1).length, p2C = state.buildings.filter(b => b.owner === 2).length;
-  if (p1C === 0 || p2C === 0) {
-    state.over = true;
-    const won = (state.myId === 1 ? p2C === 0 : p1C === 0);
-    ui.onGameOver?.(won);
+  if (state.gameMode === 'defense') {
+    updateDefense(data, state, ui, dt);
+    const crystalsLeft = state.buildings.filter(b => b.cardId === 'crystal').length;
+    if (crystalsLeft === 0) {
+      state.over = true;
+      ui.onGameOver?.(false);
+    }
+  } else {
+    if (!state.pvpMode) updateAI(data, state, ui, dt);
+    const p1C = state.buildings.filter(b => b.owner === 1).length, p2C = state.buildings.filter(b => b.owner === 2).length;
+    if (p1C === 0 || p2C === 0) {
+      state.over = true;
+      const won = (state.myId === 1 ? p2C === 0 : p1C === 0);
+      ui.onGameOver?.(won);
+    }
   }
 }

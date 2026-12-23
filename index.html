@@ -3,10 +3,11 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>CROWNBREAK — Isometric RTS × Deckbuilder</title>
+<title>CROWNBUILD — Isometric RTS × Deckbuilder</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Jersey+10&family=Quantico:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Jersey+10&family=Quantico:wght@400;700&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
 <style>
   :root {
     --bg:#091015; --panel:#121c24; --p2:#192731; --bd:#344e5c; --bd-hi:#4d7082;
@@ -47,10 +48,18 @@
   #wrap { flex:1; position:relative; overflow:hidden; background:#091116; }
   canvas#game { width:100%; height:100%; display:block; cursor:crosshair; }
 
+#tier-toast {
+    position:absolute; top:16px; left:50%; transform:translateX(-50%);
+    pointer-events:none; display:none; z-index:30; text-align:center;
+    background:rgba(14,23,29,0.92); border:3px solid var(--red); padding:7px 20px;
+    font-family:'Silkscreen', var(--px-head); font-size:16px; letter-spacing:0.04em; color:#fff;
+    box-shadow:4px 4px 0 rgba(0,0,0,0.8);
+  }
+
   #tip {
-    position:absolute; pointer-events:none; background:#0e171d; border:2px solid var(--bd-hi);
+    position:fixed; pointer-events:none; background:#0e171d; border:2px solid var(--bd-hi);
     padding:8px 10px; font-family:var(--px-body); font-size:11.5px; max-width:270px;
-    display:none; z-index:35; line-height:1.35;
+    display:none; z-index:90; line-height:1.35;
     box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), 4px 4px 0 rgba(0,0,0,0.75);
   }
   #guide {
@@ -100,6 +109,12 @@
   .card:hover { transform:translateY(-10px); border-color:var(--cyn); z-index:5; }
   .card.dim { opacity:0.45; cursor:not-allowed; }
   .card.src { opacity:0.25; border-style:dashed; border-color:var(--cyn); transform:none; }
+  .card.empty-slot {
+    background:#0d151b; border:3px dashed #2a3e4a; color:var(--mut);
+    align-items:center; justify-content:center; cursor:default; box-shadow:none;
+    font-family:var(--px-head); font-size:18px; letter-spacing:0.04em;
+  }
+  .card.empty-slot:hover { transform:none; border-color:#2a3e4a; }
   .t-econ { border-top:5px solid var(--gold); }
   .t-barracks { border-top:5px solid var(--blue); }
   .t-support { border-top:5px solid var(--grn); }
@@ -159,19 +174,20 @@
 <body>
 <div id="topbar">
   <div class="grp">
-    <strong style="font-family:var(--px-head);font-size:21px;font-weight:400;letter-spacing:0.04em;color:var(--gold);text-shadow:2px 2px 0 #050a0d">CROWNBREAK</strong>
-    <div class="pill">Gold: <span id="u-g" style="color:var(--gold)">0</span> <span id="u-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
-    <div class="pill" id="pill-wheat" style="display:none" title="Wheat (Farms/Estates) — auto-boosts next unit spawn">Wheat: <span id="u-wh" style="color:#fde047">0</span> <span id="u-wh-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
-    <div class="pill" id="pill-stone" style="display:none" title="Stone (Quarries/Rocks/Ruins) — auto-repairs damaged buildings">Stone: <span id="u-st" style="color:#cbd5e1">0</span> <span id="u-st-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
-    <div class="pill" id="pill-lumber" style="display:none" title="Lumber (from Trees) — boosts Airship Yard production after Wheat">Lumber: <span id="u-lb" style="color:#a3e635">0</span></div>
-    <div class="pill">Yours: <span id="u-pb" style="color:var(--blue)">0</span></div>
-    <div class="pill">Enemy: <span id="u-eb" style="color:var(--red)">0</span></div>
-    <div class="pill" title="Neutral Map Monuments you are currently tapping">Monuments: <span id="u-tw" style="color:var(--cyn)">0/12</span></div>
-    <span style="font-size:11px;color:var(--mut)">L-Drag/Click: Direct • R-Drag: Pan • Scroll: Zoom</span>
+    <strong style="font-family:var(--px-head);font-size:21px;font-weight:400;letter-spacing:0.04em;color:var(--gold);text-shadow:2px 2px 0 #050a0d">CROWNBUILD</strong>
+    <div class="pill" data-tip="Used to buy cards from the shop.">Gold: <span id="u-g" style="color:var(--gold)">0</span> <span id="u-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
+    <div class="pill" id="pill-wheat" style="display:none" data-tip="Consumed to speed unit production.">Wheat: <span id="u-wh" style="color:#fde047">0</span> <span id="u-wh-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
+    <div class="pill" id="pill-stone" style="display:none" data-tip="Used by buildings to self repair.">Stone: <span id="u-st" style="color:#cbd5e1">0</span> <span id="u-st-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
+    <div class="pill" id="pill-lumber" style="display:none" data-tip="Used by airship yards to speed production.">Lumber: <span id="u-lb" style="color:#a3e635">0</span></div>
+    <div class="pill" data-tip="Your active building count.">Yours: <span id="u-pb" style="color:var(--blue)">0</span></div>
+    <div class="pill" id="pill-eb" data-tip="Enemy active building count.">Enemy: <span id="u-eb" style="color:var(--red)">0</span></div>
+    <div class="pill" id="pill-wave" style="display:none;border-color:var(--red)" data-tip="Current Defense wave and timer."><span id="u-wave" style="color:var(--red)">Wave 1</span></div>
+    <div class="pill" data-tip="Neutral Map Monuments you are currently tapping.">Monuments: <span id="u-tw" style="color:var(--cyn)">0/12</span></div>
   </div>
   <div class="grp">
+    <button class="btn active" id="b-defense" style="border-color:var(--cyn);color:var(--cyn)">🛡 Defense</button>
     <button class="btn" id="b-pvp" style="border-color:#a8822a;color:var(--gold)">⚔ PvP</button>
-    <select id="ai-diff" class="btn"><option value="chill" selected>AI: Chill</option><option value="normal">AI: Normal</option><option value="hard">AI: Hard</option></select>
+    <button class="btn" id="b-chill">🕊 Chill</button>
     <button class="btn active" id="b-sfx">🔊 SFX</button>
     <button class="btn" id="b-guide">Guide</button>
     <button class="btn" id="b-pause">Pause</button>
@@ -183,15 +199,15 @@
 
 <div id="wrap">
   <canvas id="game"></canvas>
-  <div id="tip"></div>
+  <div id="tier-toast"></div>
   <div id="guide">
     <b style="font-family:var(--px-head);font-weight:400;color:var(--gold);font-size:18px">Controls &amp; Rules</b><br>
     • <b>Camera:</b> Right-click &amp; drag to pan (or WASD / Arrows / Minimap). Mouse wheel zooms.<br>
     • <b>Units:</b> Left-drag to box-select, <code>Alt</code> selects all combat units, Left-click ground/enemy/tree/rock to direct or a friendly building to Patrol (+25 OH). <code>P</code> toggles Peaceful stance.<br>
-    • <b>Deck:</b> Drag horizontally in hand to rearrange; drag up onto map to play (0 Gold). Draw 1 every 4s (max 15). Right-click a card to cycle it. <code>Exhaust</code> cards are removed after use.<br>
-    • <b>Shop:</b> Click Shop (or <code>Tab</code> / <code>B</code>) to buy cards permanently into your deck.<br>
+    • <b>Deck &amp; Build:</b> Drag horizontally in hand to rearrange; drag up onto map to play (0 Gold). Press <code>Space</code> while holding a building to flip it. Draw 1 every 4s (max 15). Right-click a card to cycle it. <code>Exhaust</code> cards are removed after use.<br>
+    • <b>Shop:</b> Click Shop (or <code>Tab</code> / <code>B</code>). Bought slots stay empty until you Reroll (<code>Space</code> in shop). Reroll starts at 10g and doubles each roll; each timed draw lowers it back 1 step.<br>
     • <b>Resources:</b> Farms make Wheat (speeds troop spawners). Quarries, Rocks &amp; Ruins yield Stone (auto-repairs buildings). Chop Trees for Lumber (gives Airship Yards a second speed boost).<br>
-    • <b>Placement &amp; Water:</b> Buildings flatten 1-level height differences automatically. Water slows ground troops by 50% (flyers ignore it).
+    • <b>Crystal Defense:</b> Defend your 3 Crystals from escalating monster waves!
   </div>
 </div>
 
@@ -211,11 +227,11 @@
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
       <h2 style="margin:0;color:var(--gold);font-size:26px">Royal Card Shop <span id="shop-gold" style="font-family:var(--px-body);font-size:13px;color:var(--txt)"></span></h2>
       <div class="grp">
-        <button class="btn" id="b-reroll" style="color:var(--gold);border-color:#a8822a">Reroll (8g)</button>
+        <button class="btn" id="b-reroll" style="color:var(--gold);border-color:#a8822a">Reroll (10g)</button>
         <button class="btn" id="b-shop-close">Close</button>
       </div>
     </div>
-    <p style="margin:8px 0 0;color:var(--mut);font-size:12px">Bought cards go straight into your Hand (or Discard if at 15 max) and cycle permanently in your deck.</p>
+    <p style="margin:8px 0 0;color:var(--mut);font-size:12px">Bought slots stay empty until you Reroll (Space). Each timed draw lowers Reroll cost 1 step.</p>
     <div class="mrow" id="shop-row"></div>
   </div>
 </div>
@@ -256,11 +272,13 @@
   <div class="mbox"><h1 id="otitle" style="margin:0 0 10px;font-size:38px">VICTORY</h1><p id="omsg" style="color:var(--mut);font-size:13px"></p><button class="btn active" id="b-again" style="padding:7px 22px">Play Again</button></div>
 </div>
 
+<div id="tip"></div>
 <div id="ghost"></div>
 <div id="drag-card-float"></div>
 <script src="art.js"></script>
 <script src="sfx.js"></script>
 <script src="net.js"></script>
+<script>document.fonts?.load('8px "Silkscreen"');</script>
 <script type="module" src="game.js"></script>
 </body>
 </html>
