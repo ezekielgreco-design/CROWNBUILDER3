@@ -188,6 +188,8 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
     income: { 1: 0.6, 2: mode ? 0.6 : prof.baseInc },
     wheat: { 1: 0, 2: 0 }, wheatInc: { 1: 0, 2: 0 },
     stone: { 1: 0, 2: 0 }, stoneInc: { 1: 0, 2: 0 }, stoneTick: 0,
+    food: { 1: 0, 2: 0 }, foodInc: { 1: 0, 2: 0 }, foodTick: 0,
+    gem: { 1: 0, 2: 0 }, gemInc: { 1: 0, 2: 0 },
     lumber: { 1: 0, 2: 0 },
     towerBonus: { 1: 0, 2: 0 }, peaceful: { 1: false, 2: false }, drawMult: { 1: 1, 2: 1 },
     bonuses: {
@@ -1150,10 +1152,34 @@ function aiTryPlayCard(data, state, ui, cardId, prof) {
   return false;
 }
 
+// Gems turn straight into draw charge: each fills GEM_CHARGE of the bar, never past GEM_CAP
+const GEM_CHARGE = 0.01, GEM_CAP = 0.75;
+function applyGems(state, ow, interval) {
+  const ps = state.p[ow], room = GEM_CAP - ps.drawTimer / interval;
+  const used = Math.min(state.gem[ow], room / GEM_CHARGE);
+  if (used <= 0) return;
+  state.gem[ow] -= used;
+  ps.drawTimer += used * GEM_CHARGE * interval;
+}
+
+// Apples: every 3s, hurt non-vehicle units eat up to 4, APPLE_HP each
+const APPLE_HP = 20;
+function eatApples(data, state) {
+  for (const u of state.units) {
+    if ((u.owner !== 1 && u.owner !== 2) || u.hp <= 0 || u.hp >= u.maxHp || data.UNITS[u.unitId]?.vehicle) continue;
+    const used = Math.min(4, Math.floor(state.food[u.owner]), Math.ceil((u.maxHp - u.hp) / APPLE_HP));
+    if (used < 1) continue;
+    const gain = Math.min(u.maxHp - u.hp, used * APPLE_HP);
+    state.food[u.owner] -= used; u.hp += gain;
+    addHealNum(state, u, gain, false);
+  }
+}
+
 function updateAI(data, state, ui, dt) {
   const prof = AI_PROFILES[state.diff], aiB = state.buildings.filter(b => b.owner === 2), ps = state.p[2];
   if (!aiB.length) return;
   const aiSlow = Math.max(0.25, state.drawMult?.[2] ?? 1);
+  if (ps.hand.length < SOFT_HAND) applyGems(state, 2, prof.drawInt);
   if (ps.hand.length < SOFT_HAND && (ps.drawTimer += dt * aiSlow) >= prof.drawInt) { ps.drawTimer -= prof.drawInt; drawCardToHand(data, state, ui, 2, false, false, true); }
   if ((state.aiPlayTimer -= dt) <= 0 && ps.hand.length > 0) {
     state.aiPlayTimer = prof.playInt * (0.8 + Math.random() * 0.4);
@@ -1250,6 +1276,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
   const prof = AI_PROFILES[state.diff], inc = { 1:0.6, 2: (state.pvpMode || state.gameMode === 'defense') ? 0.6 : prof.baseInc };
   const whInc = { 1:0, 2:0 }, stInc = { 1:0, 2:0 }, drawMult = { 1:1, 2:1 };
+  const fdInc = { 1: 0, 2: 0 }, gmInc = { 1: 0, 2: 0 };
   const econTrack = [];
   for (const b of state.buildings) {
     if (b.dropT !== undefined && b.dropT < b.dropDur) {
@@ -1265,18 +1292,21 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     const c = getStructDef(data, b.cardId); if (!c) continue;
     if (c.drawSpd) bns[b.owner].drawSpd += c.drawSpd;
     if (c.opDrawSlow) drawMult[b.owner === 1 ? 2 : 1] *= Math.max(0.1, 1 - c.opDrawSlow);
-    if (c.bType === 'econ') {
+    if (c.bType === 'econ' || c.foodIncome || c.gemIncome) {
+      const eco = c.bType === 'econ' ? 1 : 0; // other building types only produce apples/gems
       const wm = adjBldgs(state, b, o => (getStructDef(data, o.cardId)?.adjGold || 0) > 0);
       const m = 1 + wm.reduce((s, w) => s + getStructDef(data, w.cardId).adjGold, 0);
       const veinMult = ((c.veinHalf || b.cardId === 'mine') && !mineOnVein(state, b)) ? 0.5 : 1.0;
       const aiMult = !state.pvpMode && b.owner === 2 ? prof.econMult : 1;
-      const gBase = (c.income || 0) * veinMult * m * aiMult;
-      const wBase = (c.wheatIncome || 0) * m * aiMult;
-      const sBase = (c.stoneIncome || 0) * m * aiMult;
+      const gBase = eco * (c.income || 0) * veinMult * m * aiMult;
+      const wBase = eco * (c.wheatIncome || 0) * m * aiMult;
+      const sBase = eco * (c.stoneIncome || 0) * m * aiMult;
+      const fBase = (c.foodIncome || 0) * m * aiMult, mBase = (c.gemIncome || 0) * m * aiMult;
+      fdInc[b.owner] += fBase; gmInc[b.owner] += mBase;
       inc[b.owner] += gBase;
       whInc[b.owner] += wBase;
       stInc[b.owner] += sBase;
-      if (b.owner === 1 || state.pvpMode === 'host') econTrack.push({ b, gBase, wBase, sBase });
+      if (b.owner === 1 || state.pvpMode === 'host') econTrack.push({ b, gBase, wBase, sBase, fBase, mBase });
     }
     if (c.bType === 'barracks' && c.unit && data.UNITS[c.unit]) {
       const cl = adjBldgs(state, b, o => (getStructDef(data, o.cardId)?.adjSpawn || 0) > 0), iv = c.interval || 9.0;
@@ -1379,6 +1409,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   for (const ow of (state.pvpMode ? [1, 2] : [1])) {
     const ps = state.p[ow], effDraw = Math.max(0.25, bns[ow].drawSpd * drawMult[ow]);
     if (ps.hand.length < SOFT_HAND) {
+      applyGems(state, ow, DRAW_INT);
       if ((ps.drawTimer += dt * effDraw) >= DRAW_INT) { ps.drawTimer -= DRAW_INT; drawCardToHand(data, state, ui, ow, true, false, true); }
     } else ps.drawTimer = 0;
   }
@@ -1387,8 +1418,13 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   state.income = inc; state.gold[1] += inc[1] * dt; state.gold[2] += inc[2] * dt;
   state.wheatInc = whInc; state.wheat[1] += whInc[1] * dt; state.wheat[2] += whInc[2] * dt;
   state.stoneInc = stInc; state.stone[1] += stInc[1] * dt; state.stone[2] += stInc[2] * dt;
+  state.foodInc = fdInc; state.food[1] += fdInc[1] * dt; state.food[2] += fdInc[2] * dt;
+  state.gemInc = gmInc; state.gem[1] += gmInc[1] * dt; state.gem[2] += gmInc[2] * dt;
+  if ((state.foodTick += dt) >= 3) { state.foodTick -= 3; eatApples(data, state); }
 
-  for (const { b, gBase, wBase, sBase } of econTrack) {
+  for (const { b, gBase, wBase, sBase, fBase, mBase } of econTrack) {
+    b._fAcc = (b._fAcc || 0) + fBase * dt;
+    b._mAcc = (b._mAcc || 0) + mBase * dt;
     const gRate = gBase * bns[b.owner].gold;
     b._gAcc = (b._gAcc || 0) + gRate * dt;
     b._wAcc = (b._wAcc || 0) + wBase * dt;
@@ -1399,6 +1435,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       if (b._gAcc >= 1) { const v = Math.floor(b._gAcc); b._gAcc -= v; addResText(state, b.x, b.y, `+${v} Gold`, '#f5c451', b.owner, oy); oy += 14; }
       if (b._wAcc >= 1) { const v = Math.floor(b._wAcc); b._wAcc -= v; addResText(state, b.x, b.y, `+${v} Wheat`, '#fde047', b.owner, oy); oy += 14; }
       if (b._sAcc >= 1) { const v = Math.floor(b._sAcc); b._sAcc -= v; addResText(state, b.x, b.y, `+${v} Stone`, '#cbd5e1', b.owner, oy); oy += 14; }
+      if (b._fAcc >= 1) { const v = Math.floor(b._fAcc); b._fAcc -= v; addResText(state, b.x, b.y, `+${v} Apples`, '#f87171', b.owner, oy); oy += 14; }
+      if (b._mAcc >= 1) { const v = Math.floor(b._mAcc); b._mAcc -= v; addResText(state, b.x, b.y, `+${v} Gems`, '#e879f9', b.owner, oy); oy += 14; }
     }
   }
 

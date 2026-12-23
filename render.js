@@ -15,13 +15,13 @@ export function isoToGridH(state, ix, iy) {
 }
 
 const MM = { w:212, h:116, pad:12 };
-export const mmRect = (viewW) => ({ x: viewW - MM.w - MM.pad, y: 12, w: MM.w, h: MM.h });
+export const mmRect = (viewW) => ({ x: viewW - MM.w - MM.pad, y: 12 + (window.TOP_INSET || 0), w: MM.w, h: MM.h });
 
 // Econ popups ("+3 Gold", "-2 Wheat", "+45g!") swap the word for assets/<name>.png when it has loaded
-const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge)|(g)!)$/;
+const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Gems)|(g)!)$/;
 function econIcon(text) {
   const m = ECON_RE.exec(text);
-  const img = m && window.ART.getIcon?.(m[3] ? 'gold' : m[2].toLowerCase());
+  const img = m && window.ART.getIcon?.(m[3] ? 'gold' : m[2].toLowerCase().replace(/s$/, ''));
   return img ? { num: m[1].replace('+', ''), img } : null;
 }
 
@@ -105,6 +105,8 @@ const RES_BOX_BG = {
   '#cbd5e1': '#e2e8f0', // Stone (light gray)
   '#67e8f9': '#a5f3fc', // Charge (light cyan)
   '#c4b5fd': '#ddd6fe'  // Chrono Charge (light purple)
+  ,'#f87171': '#fca5a5', // Apples
+  '#e879f9': '#f0abfc'  // Gems
 };
 
 const PX_FONT = {
@@ -430,12 +432,13 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
   ctx.strokeRect(m.x + cam.x * sx, m.y + cam.y * sy, (viewW / cam.zoom) * sx, (viewH / cam.zoom) * sy);
 
   if (paused) {
-    ctx.fillStyle = 'rgba(10,17,22,0.82)'; ctx.fillRect(viewW / 2 - 90, 18, 180, 34);
-    ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 2; ctx.strokeRect(viewW / 2 - 90, 18, 180, 34);
-    ctx.fillStyle = '#f5c451'; ctx.font = '22px "Jersey 10", monospace'; ctx.textAlign = 'center'; ctx.fillText('PAUSED', viewW / 2, 42);
+    ctx.fillStyle = 'rgba(10,17,22,0.82)'; const py = 18 + (window.TOP_INSET || 0);
+    ctx.fillRect(viewW / 2 - 90, py, 180, 34);
+    ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 2; ctx.strokeRect(viewW / 2 - 90, py, 180, 34);
+    ctx.fillStyle = '#f5c451'; ctx.font = '22px "Jersey 10", monospace'; ctx.textAlign = 'center'; ctx.fillText('PAUSED', viewW / 2, py + 24);
   }
   if (lastErr) {
-    ctx.fillStyle = 'rgba(127,29,29,0.9)'; ctx.fillRect(16, 16, 540, 28);
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left'; ctx.fillText('ERR: ' + lastErr, 24, 34);
+    ctx.fillStyle = 'rgba(127,29,29,0.9)'; ctx.fillRect(16, 16 + (window.TOP_INSET || 0), 540, 28);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left'; ctx.fillText('ERR: ' + lastErr, 24, 34 + (window.TOP_INSET || 0));
   }
 }

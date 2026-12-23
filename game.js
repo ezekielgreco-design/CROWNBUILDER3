@@ -18,7 +18,18 @@ let keys = {}, dragCard = null, rightDrag = null, miniDrag = false, shopOpen = f
 let mouse = { sx:0, sy:0, ix:0, iy:0, wx:0, wy:0, gx:-1, gy:-1, down:false, dragStart:null, dragging:false };
 let lastErr = '';
 
+// Resource labels in the top bar become assets/<name>.png when that file exists
+for (const el of document.querySelectorAll('#topbar [data-icon]')) {
+  const img = new Image();
+  img.className = 'res-icon'; img.alt = el.textContent;
+  img.onload = () => el.replaceChildren(img);
+  img.src = `assets/${el.dataset.icon}.png`;
+}
+
 function resizeCanvas() {
+  // The top bar floats over the map, so overlays near the top need to sit below it
+  window.TOP_INSET = document.getElementById('topbar').offsetHeight;
+  document.documentElement.style.setProperty('--top-h', `${window.TOP_INSET}px`);
   const wrap = document.getElementById('wrap');
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   viewW = wrap.clientWidth || 1200; viewH = wrap.clientHeight || 600;
@@ -491,7 +502,7 @@ window.addEventListener('mouseup', e => {
       dragCard = null; renderHUD(); return;
     }
 
-    const onHud = e.target.closest && e.target.closest('#hud-float'), r = cvs.getBoundingClientRect();
+    const onHud = e.target.closest && e.target.closest('#hud-float, #topbar'), r = cvs.getBoundingClientRect();
     const onMap = !onHud && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
     if (dragCard.mode === 'play' && onMap) {
       updateCoords(e);
@@ -735,6 +746,12 @@ function loop(now) {
     if (pwEl) { pwEl.style.display = (wh > 0 || whi > 0) ? '' : 'none'; document.getElementById('u-wh').textContent = Math.floor(wh); document.getElementById('u-wh-inc').textContent = `(+${whi.toFixed(1)}/s)`; }
     const st = state.stone[myId], sti = state.stoneInc[myId], psEl = document.getElementById('pill-stone');
     if (psEl) { psEl.style.display = (st > 0 || sti > 0) ? '' : 'none'; document.getElementById('u-st').textContent = Math.floor(st); document.getElementById('u-st-inc').textContent = `(+${sti.toFixed(1)}/s)`; }
+    for (const [key, have, rate] of [['food', state.food[myId], state.foodInc[myId]], ['gem', state.gem[myId], state.gemInc[myId]]]) {
+      const el = document.getElementById(`pill-${key}`); if (!el) continue;
+      el.style.display = (have > 0 || rate > 0) ? '' : 'none';
+      document.getElementById(`u-${key}`).textContent = Math.floor(have);
+      document.getElementById(`u-${key}-inc`).textContent = `(+${rate.toFixed(1)}/s)`;
+    }
     const lb = state.lumber[myId], plEl = document.getElementById('pill-lumber');
     if (plEl) { plEl.style.display = lb > 0 ? '' : 'none'; document.getElementById('u-lb').textContent = Math.floor(lb); }
     document.getElementById('u-pb').textContent = state.buildings.filter(b => b.owner === myId).length;

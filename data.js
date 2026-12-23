@@ -1,6 +1,6 @@
 // data.js — Constants, CSV Parsing & Game Data Registry
 export const TILE = 20;
-export const SOFT_HAND = 7;
+export const SOFT_HAND = 9;
 export const MAX_HAND = 15;
 export const DRAW_INT = 4.0;
 export const MAX_HEIGHT = 8;
@@ -110,7 +110,7 @@ export async function loadGameData() {
       cls: r.cls || 'swarm', hp: numVal(r.hp, 60), dmg: numVal(r.dmg, 10), armor: numVal(r.armor, 0),
       ap: boolVal(r.ap), spd: numVal(r.spd, 55), range: numVal(r.range, 24), cd: Math.max(0.1, numVal(r.cd, 1.0)),
       splash: numVal(r.splash, 0), r: numVal(r.r, 9), sz: numVal(r.sz, 22), flying: boolVal(r.flying),
-      titan: boolVal(r.titan), worker: boolVal(r.worker), wild: boolVal(r.wild), sprite: r.sprite || r.id,
+      titan: boolVal(r.titan), worker: boolVal(r.worker), vehicle: hasVal(r.vehicle) ? boolVal(r.vehicle) : (r.id === 'airship' || r.id === 'catapult'), wild: boolVal(r.wild), sprite: r.sprite || r.id,
       projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
       onDeath: r.onDeath || (r.id === 'dryad' ? 'heal_killer' : ''),
       onDeathVal: numVal(r.onDeathVal, r.id === 'dryad' ? 40 : 0),
@@ -130,6 +130,7 @@ export async function loadGameData() {
     STRUCTURES[r.id] = {
       id: r.id, name: r.name || r.id, bType: r.bType || 'support', w: numVal(r.w, 2), h: numVal(r.h, 2), hp: numVal(r.hp, 200),
       income: numVal(r.income, 0), wheatIncome: numVal(r.wheatIncome, 0), stoneIncome: numVal(r.stoneIncome, 0),
+      foodIncome: numVal(r.food, 0), gemIncome: numVal(r.gem, 0),
       drawSpd: numVal(r.drawSpd, 0), opDrawSlow: numVal(r.opDrawSlow, 0),
       unit: r.unit || '', count: Math.max(1, Math.floor(numVal(r.count, 1))),
       interval: hasVal(r.interval) ? Math.max(0.5, numVal(r.interval, 8.0)) : 0,
@@ -207,6 +208,7 @@ export async function loadGameData() {
         id: structId, name: card.name, bType: card.bType, w: card.w || 2, h: card.h || 2, hp: card.hp || 200,
         income: card.income || 0, wheatIncome: numVal(r.wheatIncome, structId === 'farm' ? 0.8 : (structId === 'estate' ? 2.0 : 0)),
         stoneIncome: numVal(r.stoneIncome, structId === 'quarry' ? 1.6 : 0),
+        foodIncome: numVal(r.food, 0), gemIncome: numVal(r.gem, 0),
         drawSpd: numVal(r.drawSpd, 0), opDrawSlow: numVal(r.opDrawSlow, 0),
         unit: card.unit || '', count: card.count || 1, interval: card.interval || 0,
         spawnCard: sc, cardCount: card.cardCount || 1, cardInterval: scIv, cardBurner: !!card.cardBurner,

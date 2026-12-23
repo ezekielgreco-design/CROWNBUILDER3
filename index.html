@@ -24,10 +24,11 @@
 
   #topbar {
     display:flex; align-items:center; justify-content:space-between; padding:6px 10px;
-    background:#0e171e; border-bottom:3px solid var(--bd);
-    box-shadow:inset 0 -2px 0 #060a0d, 0 3px 0 rgba(0,0,0,0.45);
+    position:absolute; top:0; left:0; right:0; background:transparent; pointer-events:none;
     font-family:var(--px-body); font-size:11px; gap:8px; z-index:20;
   }
+  #topbar .pill, #topbar .btn, #topbar strong { pointer-events:auto; }
+  .res-icon { height:14px; vertical-align:-3px; filter:drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff); }
   .grp { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
   .pill {
     background:var(--p2); border:2px solid var(--bd); padding:4px 8px; font-weight:700;
@@ -49,7 +50,7 @@
   canvas#game { width:100%; height:100%; display:block; cursor:crosshair; }
 
 #tier-toast {
-    position:absolute; top:16px; left:50%; transform:translateX(-50%);
+    position:absolute; top:calc(var(--top-h, 0px) + 16px); left:50%; transform:translateX(-50%);
     pointer-events:none; display:none; z-index:30; text-align:center;
     background:rgba(14,23,29,0.92); border:3px solid var(--red); padding:7px 20px;
     font-family:'Silkscreen', var(--px-head); font-size:16px; letter-spacing:0.04em; color:#fff;
@@ -63,7 +64,7 @@
     box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), 4px 4px 0 rgba(0,0,0,0.75);
   }
   #guide {
-    position:absolute; top:12px; right:14px; background:#0f1920; border:3px solid var(--bd-hi);
+    position:absolute; top:calc(var(--top-h, 0px) + 12px); right:14px; background:#0f1920; border:3px solid var(--bd-hi);
     padding:12px 14px; font-family:var(--px-body); font-size:11.5px; max-width:400px;
     display:none; z-index:40; line-height:1.45;
     box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), 6px 6px 0 rgba(0,0,0,0.8);
@@ -175,19 +176,21 @@
 <div id="topbar">
   <div class="grp">
     <strong style="font-family:var(--px-head);font-size:21px;font-weight:400;letter-spacing:0.04em;color:var(--gold);text-shadow:2px 2px 0 #050a0d">CROWNBUILD</strong>
-    <div class="pill" data-tip="Used to buy cards from the shop.">Gold: <span id="u-g" style="color:var(--gold)">0</span> <span id="u-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
-    <div class="pill" id="pill-wheat" style="display:none" data-tip="Consumed to speed unit production.">Wheat: <span id="u-wh" style="color:#fde047">0</span> <span id="u-wh-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
-    <div class="pill" id="pill-stone" style="display:none" data-tip="Used by buildings to self repair.">Stone: <span id="u-st" style="color:#cbd5e1">0</span> <span id="u-st-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
-    <div class="pill" id="pill-lumber" style="display:none" data-tip="Used by airship yards to speed production.">Lumber: <span id="u-lb" style="color:#a3e635">0</span></div>
+    <div class="pill" data-tip="Gold: Used to buy cards from the shop."><span data-icon="gold">Gold:</span> <span id="u-g" style="color:var(--gold)">0</span> <span id="u-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
+    <div class="pill" id="pill-wheat" style="display:none" data-tip="Wheat: Consumed to speed unit production."><span data-icon="wheat">Wheat:</span> <span id="u-wh" style="color:#fde047">0</span> <span id="u-wh-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
+    <div class="pill" id="pill-stone" style="display:none" data-tip="Stone: Used by buildings to self repair."><span data-icon="stone">Stone:</span> <span id="u-st" style="color:#cbd5e1">0</span> <span id="u-st-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
+    <div class="pill" id="pill-food" style="display:none" data-tip="Apples: Eaten by hurt units to heal. Vehicles cannot eat them."><span data-icon="apple">Apples:</span> <span id="u-food" style="color:#f87171">0</span> <span id="u-food-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
+    <div class="pill" id="pill-gem" style="display:none" data-tip="Gems: Turn into card draw charge: each fills 1% of the draw bar, up to 75%."><span data-icon="gem">Gems:</span> <span id="u-gem" style="color:#e879f9">0</span> <span id="u-gem-inc" style="color:var(--mut);font-size:10px">(+0/s)</span></div>
+    <div class="pill" id="pill-lumber" style="display:none" data-tip="Lumber: Used by airship yards to speed production."><span data-icon="lumber">Lumber:</span> <span id="u-lb" style="color:#a3e635">0</span></div>
     <div class="pill" data-tip="Your active building count.">Yours: <span id="u-pb" style="color:var(--blue)">0</span></div>
     <div class="pill" id="pill-eb" data-tip="Enemy active building count.">Enemy: <span id="u-eb" style="color:var(--red)">0</span></div>
-    <div class="pill" id="pill-wave" style="display:none;border-color:var(--red)" data-tip="Current Defense wave and timer."><span id="u-wave" style="color:var(--red)">Wave 1</span></div>
+    <div class="pill" id="pill-wave" style="display:none;border-color:var(--red)" data-tip="Current Endless wave and timer."><span id="u-wave" style="color:var(--red)">Wave 1</span></div>
     <div class="pill" data-tip="Neutral Map Monuments you are currently tapping.">Monuments: <span id="u-tw" style="color:var(--cyn)">0/12</span></div>
   </div>
   <div class="grp">
-    <button class="btn active" id="b-defense" style="border-color:var(--cyn);color:var(--cyn)">🛡 Defense</button>
+    <button class="btn active" id="b-defense" style="border-color:var(--cyn);color:var(--cyn)">🛡 Endless</button>
     <button class="btn" id="b-pvp" style="border-color:#a8822a;color:var(--gold)">⚔ PvP</button>
-    <button class="btn" id="b-chill">🕊 Chill</button>
+    <button class="btn" id="b-chill">🕊 Peaceful</button>
     <button class="btn active" id="b-sfx">🔊 SFX</button>
     <button class="btn" id="b-guide">Guide</button>
     <button class="btn" id="b-pause">Pause</button>
@@ -207,7 +210,7 @@
     • <b>Deck &amp; Build:</b> Drag horizontally in hand to rearrange; drag up onto map to play (0 Gold). Press <code>Space</code> while holding a building to flip it. Draw 1 every 4s (max 15). Right-click a card to cycle it. <code>Exhaust</code> cards are removed after use.<br>
     • <b>Shop:</b> Click Shop (or <code>Tab</code> / <code>B</code>). Bought slots stay empty until you Reroll (<code>Space</code> in shop). Reroll starts at 10g and doubles each roll; each timed draw lowers it back 1 step.<br>
     • <b>Resources:</b> Farms make Wheat (speeds troop spawners). Quarries, Rocks &amp; Ruins yield Stone (auto-repairs buildings). Chop Trees for Lumber (gives Airship Yards a second speed boost).<br>
-    • <b>Crystal Defense:</b> Defend your 3 Crystals from escalating monster waves!
+    • <b>Endless:</b> Defend your 3 Crystals from escalating monster waves!
   </div>
 </div>
 
