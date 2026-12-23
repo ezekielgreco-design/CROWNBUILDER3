@@ -146,7 +146,6 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   endlessBtn.textContent = !mode && curGameMode === 'skirmish' ? '⚔ Skirmish' : '🛡 Endless';
   endlessBtn.classList.toggle('selected', !mode && curGameMode !== 'chill');
   document.getElementById('b-pvp').classList.toggle('selected', !!mode);
-  document.getElementById('pill-eb').style.display = curGameMode === 'defense' ? 'none' : '';
   document.getElementById('pill-wave').style.display = curGameMode === 'defense' ? '' : 'none';
   document.getElementById('b-pause').classList.remove('active');
   document.getElementById('b-1x').classList.add('active');
@@ -802,14 +801,12 @@ function loop(now) {
     gemPopup(ps);
     const lb = state.lumber[myId], plEl = document.getElementById('pill-lumber');
     if (plEl) { plEl.style.display = lb > 0 ? '' : 'none'; document.getElementById('u-lb').textContent = Math.floor(lb); }
-    document.getElementById('u-pb').textContent = state.buildings.filter(b => b.owner === myId).length;
+    document.getElementById('u-pop').textContent = state.units.filter(u => u.owner === myId).length;
     if (state.gameMode === 'defense' && state.td) {
       const td = state.td, waveEl = document.getElementById('u-wave');
       if (td.phase === 'active') waveEl.textContent = `Wave ${td.wave} • ${Math.ceil(td.phaseTimer)}s`;
       else if (td.phase === 'cleanup') waveEl.textContent = `Wave ${td.wave} • Clear (${state.units.filter(u => u.isWave).length})`;
       else waveEl.textContent = `Wave ${td.wave} Clear • Rest ${Math.ceil(td.phaseTimer)}s`;
-    } else {
-      document.getElementById('u-eb').textContent = state.buildings.filter(b => b.owner === state.opId).length;
     }
     document.getElementById('u-tw').textContent = `${state.towerBonus[myId]}/${state.mapTowers.length}${state.peaceful[myId] ? ' 🕊' : ''}`;
     document.getElementById('shop-gold').textContent = `(${Math.floor(state.gold[myId])}g)`;

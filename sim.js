@@ -1356,7 +1356,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           oy += 14;
           boosted = true;
         }
-        if ((b.cardId === 'airship_yard' || c.unit === 'airship') && state.lumber[b.owner] >= 6) {
+        if (data.UNITS[c.unit].vehicle && state.lumber[b.owner] >= 6) {
           const lUsed = 6;
           state.lumber[b.owner] -= lUsed;
           const prevT = b.timer;
