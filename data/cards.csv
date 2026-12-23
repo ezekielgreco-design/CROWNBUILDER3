@@ -12,7 +12,7 @@ clockwork,Clockwork,building,support,90,,,,,,,,,,0,0,0,0,0,0,7,0,clockwork,Adj. 
 shrine,Healing Shrine,building,support,80,,,,,,,,,,0,0,0,0,0,0,7,0,shrine,Pulses heal to units.,,,,,,
 barrage,Meteor Strike,spell,spell,85,,,120,95,,,,,damage,0,0,0,0,0,0,7,0,barrage,120 AoE damage anywhere.,1,20,,,,
 changeofheart,Change of Heart,spell,spell,110,,,,36,9,,,,convert,0,0,0,0,0,0,7,0,change,Briefly gain control of units in an area.,,,,,,
-dig,Dig,spell,spell,10,,,1,40,,,,,damage+crater,2,0,0,0,0,1,7,0,dig,Dig a hole.,,,,,,
+dig,Dig,spell,spell,10,,,1,40,,,,,damage+crater,1,0,0,0,0,1,7,0,dig,Dig a hole.,,,,,,
 estate,Grand Estate,building,econ,130,,,,,,,,,,0,0,0,0,0,0,6,0,estate,Generates +2.4g/s +2.0 Wheat/s.,,,,,,
 siegeworks,Siege Works,building,barracks,145,,,,,,,,,,0,0,0,0,0,0,6,0,siegeworks,Builds Siege Catapults.,,,,,,
 airship_yard,Airship Yard,building,barracks,165,,,,,,,,,,0,0,0,0,0,0,6,0,airship_yard,Builds flying Siege Airships.,,,,,,
