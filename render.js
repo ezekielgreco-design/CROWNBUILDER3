@@ -26,19 +26,25 @@ function econIcon(text) {
 }
 
 // Costs: outlined white text. Gains: colored text. Centered on (x, y). Icon replaces the resource word when available.
-// White silhouette of an icon, built once per image and used to outline it
-const ICON_SIL = new WeakMap();
-function iconSilhouette(img) {
-  let c = ICON_SIL.get(img);
-  if (!c) {
-    c = document.createElement('canvas');
-    c.width = img.naturalWidth; c.height = img.naturalHeight;
-    const g = c.getContext('2d');
-    g.drawImage(img, 0, 0);
-    g.globalCompositeOperation = 'source-in';
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
-    ICON_SIL.set(img, c);
-  }
+// The outlined icon is built once per image, small, so a popup costs one cheap draw however big the file is
+const ICON_PX = 8; // picture pixels per world pixel: sharp even fully zoomed in on a hi-dpi screen
+const ICON_BADGE = new WeakMap();
+function iconBadge(img, iw, h) {
+  let c = ICON_BADGE.get(img);
+  if (c) return c;
+  const w = iw * ICON_PX, ht = h * ICON_PX;
+  const canvas = () => { const el = document.createElement('canvas'); el.width = w; el.height = ht; return el; };
+  const small = canvas(), sg = small.getContext('2d');
+  sg.imageSmoothingQuality = 'high'; sg.drawImage(img, 0, 0, w, ht);
+  const sil = canvas(), g = sil.getContext('2d');
+  g.drawImage(small, 0, 0);
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, ht);
+  c = document.createElement('canvas'); c.width = w + 2 * ICON_PX; c.height = ht + 2 * ICON_PX;
+  const out = c.getContext('2d');
+  for (const [dx, dy] of [[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]]) out.drawImage(sil, (dx + 1) * ICON_PX, (dy + 1) * ICON_PX);
+  out.drawImage(small, ICON_PX, ICON_PX);
+  ICON_BADGE.set(img, c);
   return c;
 }
 
@@ -64,9 +70,8 @@ function drawEconPopup(ctx, text, color, x, y) {
   ctx.fillText(label, left, y);
 
   if (econ) {
-    const ix = left + tw + 2, iy = Math.round(y - h / 2), sil = iconSilhouette(econ.img);
-    for (const [dx, dy] of [[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]]) ctx.drawImage(sil, ix + dx, iy + dy, iw, h);
-    ctx.drawImage(econ.img, ix, iy, iw, h);
+    const ix = left + tw + 2, iy = Math.round(y - h / 2);
+    ctx.drawImage(iconBadge(econ.img, iw, h), ix - 1, iy - 1, iw + 2, h + 2);
   }
 }
 
