@@ -49,3 +49,5 @@ yourhouse,Your House,building,econ,55,,,,,,,,,,0,0,1,0,0,1,0,0,yourhouse,A nice 
 church,Church,building,econ,50,,,,,,,,,,0,0,0,0,0,0,5,0,church,Instill faith in your people.,,,Rare,,,
 smithy,Blacksmith,building,econ,50,,,,,,,,,,0,0,0,0,0,0,5,0,smithy,Generates steel.,,,Rare,,,
 sawmill,Sawmill,building,econ,50,,,,,,,,,,0,0,0,0,0,0,5,0,sawmill,Generates lumber.,,,Rare,,,
+lotuspalace,Grand Lotus Plaza,building,barracks,200,,,,,,,,,,0,0,0,0,0,0,10,1,lotustemple,Summons Lotus Dancers.,,,Ultra Rare,,,
+samuraihome,Temple of the Ion Blade,building,barracks,200,,,,,,,,,,0,0,0,0,0,0,10,1,samuraihome,Summons Neon Samurai.,,,Ultra Rare,,,
