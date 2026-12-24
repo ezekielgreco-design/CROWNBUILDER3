@@ -18,6 +18,7 @@ let snapTimer = 0, chestAutoTimer = 0, toastTimer = null, rematch = { me:false, 
 let keys = {}, dragCard = null, rightDrag = null, miniDrag = false, shopOpen = false, chestOpen = false;
 let mouse = { sx:0, sy:0, ix:0, iy:0, wx:0, wy:0, gx:-1, gy:-1, down:false, dragStart:null, dragging:false };
 let lastErr = '';
+let rightPress = null; // card the right button went down on
 
 // Resource labels in the top bar become assets/<name>.png when that file exists
 for (const el of document.querySelectorAll('#topbar [data-icon], #b-shop [data-icon]')) {
@@ -88,11 +89,11 @@ function openChestModal(choices) {
   for (const id of choices) {
     const c = data.CARDS[id]; if (!c) continue;
     const div = document.createElement('div');
-    div.className = `card t-${c.bType} t-rare`;
+    div.className = `card ${cardColor(c)}${foilClass(c)}`;
     div.innerHTML = `<div class="ctop"><span class="cname">${c.name}</span></div>`;
-    const art = document.createElement('canvas'); art.className = 'art'; art.width = 124; art.height = 76; window.ART.paintCardArt(art, c);
+    const art = makeArt(c);
     const tag = document.createElement('div'); tag.className = 'ctag';
-    tag.innerHTML = `<span>${c.kind === 'building' ? `${c.w}×${c.h} Rare` : 'Rare Card'}</span>${c.exhaust ? '<span class="cexhaust">EXHAUST</span>' : ''}`;
+    tag.innerHTML = `<span>${c.kind === 'building' ? `${c.w}×${c.h} Bldg` : c.kind}</span>${rarityTag(c)}`;
     const desc = document.createElement('div'); desc.className = 'cdesc'; desc.textContent = c.desc;
     div.append(art, tag, desc);
     div.onclick = () => {
@@ -178,14 +179,46 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   if (curGameMode === 'defense' && !mode) showToast('DEFEND THE CRYSTALS.', '#38bdf8', '#e0f2fe');
 }
 
+// starting-deck cards share one color; everything else is colored by kind
+const cardColor = c => c.starter ? 'c-starter' : `c-${c.kind}`;
+
+// rarity text color; anything other than common / rare (or blank) also gets foil
+const rarityKey = c => String(c.rarity || '').trim().toLowerCase();
+const foilClass = c => ['', 'common', 'rare'].includes(rarityKey(c)) ? '' : ' foil';
+function rarityTag(c) {
+  const k = rarityKey(c);
+  if (!k) return '';
+  const tier = k === 'common' ? 'r-common' : k === 'rare' ? 'r-rare' : k === 'ultra rare' ? 'r-ultra' : 'r-rainbow';
+  return `<span class="crarity"><span class="${tier}">${c.rarity}</span></span>`;
+}
+
+function makeArt(c) {
+  const art = document.createElement('canvas');
+  art.className = 'art'; art.width = 130; art.height = 100;
+  window.ART.paintCardArt(art, c);
+  return art;
+}
+
+// foil cards tilt and shift their sheen with the mouse
+document.addEventListener('pointermove', e => {
+  const card = e.target.closest?.('.card.foil');
+  if (!card) return;
+  const r = card.getBoundingClientRect();
+  const x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+  card.style.setProperty('--mx', `${x * 100}%`);
+  card.style.setProperty('--my', `${y * 100}%`);
+  card.style.setProperty('--rx', `${(0.5 - y) * 14}deg`);
+  card.style.setProperty('--ry', `${(x - 0.5) * 18}deg`);
+});
+
 function buildCardEl(c, isShop = false) {
   const div = document.createElement('div');
-  div.className = `card t-${c.bType}${c.rare ? ' t-rare' : ''}`;
+  div.className = `card ${cardColor(c)}${foilClass(c)}`;
   div.innerHTML = `<div class="ctop"><span class="cname">${c.name}</span>${isShop ? `<span class="ccost">${c.cost}g</span>` : ''}</div>`;
-  const art = document.createElement('canvas'); art.className = 'art'; art.width = 124; art.height = 76; window.ART.paintCardArt(art, c);
+  const art = makeArt(c);
   const tag = document.createElement('div'); tag.className = 'ctag';
-  const baseTag = c.kind === 'building' ? `${c.w}×${c.h} Bldg` : (!isShop && c.rare ? 'Rare' : c.kind);
-  tag.innerHTML = `<span>${baseTag}</span>${c.exhaust ? '<span class="cexhaust">EXHAUST</span>' : ''}`;
+  const baseTag = c.kind === 'building' ? `${c.w}×${c.h} Bldg` : c.kind;
+  tag.innerHTML = `<span>${baseTag}</span>${rarityTag(c)}`;
   const desc = document.createElement('div'); desc.className = 'cdesc';
   const cb = (state && c.kind === 'spell') ? getCardBuffs(data, state, state.myId, c.id) : { dmg:0, rad:0 };
   if (cb.dmg > 0 || cb.rad > 0) {
@@ -207,17 +240,77 @@ function syncDrag() {
   dragCard.curIdx += shift; dragCard.origIdx += shift; dragCard.la = la;
 }
 
-// Pad the shorter side so the split between the halves stays dead centre
-function layoutHand() {
-  const hr = document.getElementById('hand-row'), ps = state.p[state.myId];
-  const cards = [...hr.children], left = ps.hl || 0, right = cards.length - left, half = Math.max(left, right);
+// Drawing never shifts the cards already in hand. The hand only re-centres while a card is held
+// out of it, stays centred once that card is gone, or when the camera is panned with the mouse.
+let handAnchor = { state:null, count:0, bias:0 };
+// Width from layout alone: scrollWidth also counts swinging and gliding cards, which reads as overflow
+function handWidth(hr) {
+  const shown = [...hr.children].filter(el => !el.classList.contains('out'));
+  const css = getComputedStyle(hr), gap = parseFloat(css.columnGap) || 0;
+  const pad = parseFloat(css.paddingLeft) + parseFloat(css.paddingRight);
+  return shown.reduce((w, el) => w + el.offsetWidth + (parseFloat(el.style.marginLeft) || 0) + (parseFloat(el.style.marginRight) || 0), pad + gap * Math.max(0, shown.length - 1));
+}
+const handMid = hr => Math.max(0, handWidth(hr) - hr.clientWidth) / 2;
+
+// No visible scrollbar on the hand; the mouse wheel scrolls it when it's too wide
+const handRow = document.getElementById('hand-row');
+handRow.style.scrollbarWidth = 'none';
+handRow.addEventListener('wheel', e => {
+  if (handWidth(handRow) <= handRow.clientWidth + 1) return;
+  e.preventDefault();
+  handRow.scrollLeft += e.deltaX + e.deltaY;
+}, { passive: false });
+function layoutHand(recentre = false) {
+  const hr = document.getElementById('hand-row'), ps = state.p[state.myId], count = ps.hand.length;
+  if (handAnchor.state !== state) handAnchor = { state, count:0, bias:0 };
+  if (count < handAnchor.count) handAnchor.bias = count / 2 - (ps.hl || 0); // a card left: anchor on the new centre
+  handAnchor.count = count;
+  const cards = [...hr.children];
   cards.forEach(el => { el.style.marginLeft = el.style.marginRight = ''; });
-  if (cards.length) {
-    cards[0].style.marginLeft = `${(half - left) * 150}px`;
-    cards[cards.length - 1].style.marginRight = `${(half - right) * 150}px`;
+  if (cards.length && !cards.some(el => el.classList.contains('out'))) {
+    const left = (ps.hl || 0) + handAnchor.bias, right = cards.length - left, half = Math.max(left, right);
+    cards[0].style.marginLeft = `${(half - left) * 164}px`; // card width plus gap
+    cards[cards.length - 1].style.marginRight = `${(half - right) * 164}px`;
   }
-  const over = hr.scrollWidth > hr.clientWidth + 1;
+  const over = handWidth(hr) > hr.clientWidth + 1;
   hr.style.pointerEvents = over ? 'auto' : 'none'; // only catch clicks in gaps when it needs scrolling
+  hr.style.overflow = over ? '' : 'visible'; // so swinging cards aren't clipped
+  if (recentre && over) hr.scrollLeft = handMid(hr); // before the glide, so it slides from the old spot
+  glideHand(hr, cards, ps.hand);
+}
+
+// The mouse is busy panning, so nothing is being clicked: a safe moment to even out the hand
+function recentreHand() {
+  if (!state || dragCard) return;
+  const ps = state.p[state.myId], hr = document.getElementById('hand-row');
+  const bias = ps.hand.length / 2 - (ps.hl || 0);
+  const scrolled = Math.abs(hr.scrollLeft - handMid(hr)) > 1;
+  if (handAnchor.bias === bias && !scrolled) return; // already centred; don't restart the glide
+  handAnchor.bias = bias;
+  layoutHand(true);
+}
+
+// The hand is rebuilt on every change, so remember where each card was and slide it from there
+const GLIDE_MS = 240;
+let handSpots = [];
+function glideHand(hr, els, ids) {
+  const now = performance.now();
+  const spots = els.map((el, i) => ({ el, id:ids[i], x:el.offsetLeft - hr.scrollLeft })).filter(s => s.id && !s.el.classList.contains('out'));
+  // pair old and new copies of each card, closest first, so duplicates don't swap places
+  const pairs = [];
+  for (const s of spots) for (const old of handSpots) if (old.id === s.id) pairs.push({ s, old, d:Math.abs(old.x - s.x) });
+  const used = new Set();
+  for (const { s, old } of pairs.sort((a, b) => a.d - b.d)) {
+    if (used.has(s) || used.has(old)) continue;
+    used.add(s); used.add(old);
+    const left = Math.max(0, 1 - (now - old.t0) / GLIDE_MS), dx = old.x + old.dx * left ** 3 - s.x; // include any unfinished slide
+    if (Math.abs(dx) < 1) continue;
+    s.dx = dx;
+    s.el.getAnimations().forEach(a => { if (a.id === 'glide') a.cancel(); });
+    s.el.animate([{ transform:`translateX(${dx}px)` }, { transform:'translateX(0px)' }],
+      { id:'glide', duration:GLIDE_MS, easing:'cubic-bezier(0.33, 1, 0.68, 1)', composite:'add' });
+  }
+  handSpots = spots.map(s => ({ id:s.id, x:s.x, dx:s.dx || 0, t0:now }));
 }
 
 function renderHUD() {
@@ -225,7 +318,7 @@ function renderHUD() {
   syncDrag();
   const hr = document.getElementById('hand-row'), sr = document.getElementById('shop-row'), ps = state.p[state.myId];
   // scroll position is kept relative to the centre so overflowing hands don't jump either
-  const fromMid = hr.scrollLeft - (hr.scrollWidth - hr.clientWidth) / 2;
+  const fromMid = hr.scrollLeft - handMid(hr);
   hr.innerHTML = ''; sr.innerHTML = '';
   document.getElementById('u-hc').textContent = ps.hand.length;
   const dc = state.pvpMode === 'guest' ? (ps.drawCount ?? 15) : ps.drawPile.length;
@@ -243,6 +336,7 @@ function renderHUD() {
     const c = data.CARDS[id]; if (!c) return;
     const div = buildCardEl(c, false);
     div.onmousedown = (e) => {
+      if (e.button === 2) rightPress = { state, id, idx, la: ps.la || 0 };
       if (e.button !== 0 || shopOpen || chestOpen) return;
       dragCard = {
         origIdx: idx, curIdx: idx, id, rot: 0,
@@ -250,8 +344,13 @@ function renderHUD() {
         started: false, mode: 'reorder', el: div, la: ps.la || 0
       };
     };
-    div.oncontextmenu = (e) => {
-      e.preventDefault(); if (dragCard?.started) return;
+    // The browser's contextmenu event can fire at the end of a pan, so cycle on our own press + release
+    div.oncontextmenu = (e) => e.preventDefault();
+    div.onmouseup = (e) => {
+      const p = rightPress;
+      if (e.button !== 2 || dragCard?.started || !p || p.state !== state || p.id !== id) return;
+      if (p.idx + (ps.la || 0) - p.la !== idx) return; // draws on the left shift the index
+      rightPress = null;
       sfxUI('draw');
       if (state.pvpMode === 'guest') window.NET.send({ type:'CYCLE', idx, id });
       else { ps.discardPile.push(removeFromHand(ps, idx)); renderHUD(); }
@@ -261,7 +360,8 @@ function renderHUD() {
   layoutHand();
   // a re-render mid-drag replaces the card elements, so re-grab the one being held
   if (dragCard?.started && hr.children[dragCard.curIdx]) (dragCard.el = hr.children[dragCard.curIdx]).classList.add('src');
-  hr.scrollLeft = (hr.scrollWidth - hr.clientWidth) / 2 + fromMid;
+  if (dragCard?.started) dragCard.el.classList.toggle('out', dragCard.mode === 'play');
+  hr.scrollLeft = handMid(hr) + fromMid;
 
   ps.shop.forEach((id, idx) => {
     if (!id || !data.CARDS[id]) {
@@ -284,8 +384,34 @@ function renderHUD() {
   });
 }
 
+// The held card chases its target, leaning into the motion and wiggling as it goes
+const held = { x:0, y:0, tx:0, ty:0, lean:0, last:0, raf:0 };
+function animateHeld(now) {
+  const fl = document.getElementById('drag-card-float');
+  if (fl.style.display === 'none') { held.raf = 0; return; }
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ease = still ? 1 : 1 - Math.exp(-Math.min(0.05, (now - held.last) / 1000) * 14); // lower 14 = trails further
+  held.last = now;
+  held.x += (held.tx - held.x) * ease;
+  held.y += (held.ty - held.y) * ease;
+  const swing = Math.max(-14, Math.min(14, (held.tx - held.x) * 0.16));
+  const wiggle = still ? 0 : Math.sin(now / 110) * 2;
+  fl.style.left = held.x + 'px';
+  fl.style.top = held.y + 'px';
+  fl.style.transform = `translate(-50%, -62%) scale(1.04) rotate(${held.lean + swing + wiggle}deg)`;
+  held.raf = requestAnimationFrame(animateHeld);
+}
+
 function showFloatingReorderCard(c, cx, cy) {
   const fl = document.getElementById('drag-card-float');
+  if (!held.raf || !fl.dataset.cid) {
+    // just picked up: start from the card's place in the hand
+    const r = dragCard?.el?.getBoundingClientRect();
+    held.x = r ? r.left + r.width / 2 : cx;
+    held.y = r ? r.top + r.height * 0.62 : cy;
+    fl.style.left = held.x + 'px';
+    fl.style.top = held.y + 'px';
+  }
   if (!fl.dataset.cid || fl.dataset.cid !== c.id) {
     fl.innerHTML = '';
     fl.className = '';
@@ -295,8 +421,8 @@ function showFloatingReorderCard(c, cx, cy) {
     fl.dataset.cid = c.id;
   }
   fl.style.display = 'block';
-  fl.style.left = cx + 'px';
-  fl.style.top = cy + 'px';
+  held.tx = cx; held.ty = cy; held.lean = 0;
+  if (!held.raf) { held.last = performance.now(); held.raf = requestAnimationFrame(animateHeld); }
 }
 
 // While aiming at the map, the card stays by the hand: it slides and leans after the cursor but never rises further
@@ -304,10 +430,7 @@ function tetherCard(c, cx) {
   const hand = document.getElementById('hand-row').getBoundingClientRect();
   const x = Math.max(hand.left, Math.min(hand.right, cx));
   showFloatingReorderCard(c, x, hand.top - 10);
-  const fl = document.getElementById('drag-card-float');
-  fl.classList.add('tethered');
-  const lean = Math.max(-8, Math.min(8, (cx - x) / 12 + (cx - (hand.left + hand.right) / 2) / 60));
-  fl.style.transform = `translate(-50%, -62%) scale(1.04) rotate(${lean}deg)`;
+  held.lean = Math.max(-8, Math.min(8, (cx - x) / 12 + (cx - (hand.left + hand.right) / 2) / 60));
 }
 
 // Popup over the draw bar when gems turn into charge, at most once a second
@@ -502,6 +625,7 @@ window.addEventListener('mousemove', e => {
   if (rightDrag) {
     const dx = e.clientX - rightDrag.mx, dy = e.clientY - rightDrag.my;
     if (Math.hypot(dx, dy) > 5) rightDrag.moved = true;
+    if (rightDrag.moved) recentreHand();
     cam.x = rightDrag.cx - dx / cam.zoom; cam.y = rightDrag.cy - dy / cam.zoom; clampCam();
   }
   updateCoords(e);
@@ -518,14 +642,14 @@ window.addEventListener('mousemove', e => {
       const c = data.CARDS[dragCard.id];
       if (inHandZone) {
         dragCard.mode = 'reorder';
-        const held = document.getElementById('drag-card-float'); held.classList.remove('tethered'); held.style.transform = '';
+        if (dragCard.el.classList.contains('out')) { dragCard.el.classList.remove('out'); layoutHand(); }
         const g = document.getElementById('ghost'); g.style.display = 'none'; g.style.borderColor = '';
         if (c) showFloatingReorderCard(c, e.clientX, e.clientY);
 
         const cards = [...hr.children];
         let targetIdx = dragCard.curIdx;
         for (let i = 0; i < cards.length; i++) {
-          const r = cards[i].getBoundingClientRect(), mid = r.left + r.width / 2;
+          const el = cards[i], mid = el.offsetParent.getBoundingClientRect().left + el.offsetLeft - hr.scrollLeft + el.offsetWidth / 2;
           if (i < dragCard.curIdx && e.clientX < mid) { targetIdx = i; break; }
           if (i > dragCard.curIdx && e.clientX > mid) targetIdx = i;
         }
@@ -540,13 +664,14 @@ window.addEventListener('mousemove', e => {
       } else {
         dragCard.mode = 'play';
         if (c) tetherCard(c, e.clientX);
+        if (!dragCard.el.classList.contains('out')) { dragCard.el.classList.add('out'); layoutHand(); }
         refreshPlayGhost();
         document.getElementById('ghost').style.display = 'block';
         moveGhost(e.clientX, e.clientY);
       }
     }
   }
-  if (miniDrag) panToMinimap(mouse.sx, mouse.sy);
+  if (miniDrag) { panToMinimap(mouse.sx, mouse.sy); recentreHand(); }
   if (mouse.down && mouse.dragStart && Math.hypot(mouse.ix - mouse.dragStart.ix, mouse.iy - mouse.dragStart.iy) > 6 / cam.zoom) mouse.dragging = true;
   showTooltip(e);
 });
@@ -554,13 +679,14 @@ window.addEventListener('mousemove', e => {
 cvs.addEventListener('mousedown', e => {
   if (!state || shopOpen || (!state.pvpMode && chestOpen)) return;
   updateCoords(e); const m = mmRect(viewW);
-  if (e.button === 0 && mouse.sx >= m.x && mouse.sx <= m.x + m.w && mouse.sy >= m.y && mouse.sy <= m.y + m.h) { miniDrag = true; panToMinimap(mouse.sx, mouse.sy); return; }
+  if (e.button === 0 && mouse.sx >= m.x && mouse.sx <= m.x + m.w && mouse.sy >= m.y && mouse.sy <= m.y + m.h) { miniDrag = true; panToMinimap(mouse.sx, mouse.sy); recentreHand(); return; }
   if (e.button === 2) { rightDrag = { mx:e.clientX, my:e.clientY, cx:cam.x, cy:cam.y, moved:false }; return; }
   if (e.button === 0 && !dragCard) { mouse.down = true; mouse.dragStart = { ix:mouse.ix, iy:mouse.iy }; mouse.dragging = false; }
 });
 
 window.addEventListener('mouseup', e => {
   if (!state) return;
+  if (e.button === 2) rightPress = null; // the card's own handler has already run
   if (e.button === 2 && rightDrag) { if (!rightDrag.moved && !dragCard) state.selectedUnits.clear(); rightDrag = null; return; }
   miniDrag = false;
   if (dragCard && e.button === 0) {
@@ -857,6 +983,26 @@ function tickFrame(dt) {
   }
 }
 
+// Panning the camera pushes the cards: they swing and trail on a loose spring, then settle
+const sway = { x:0, y:0, zoom:0, lean:[0, 0], dx:[0, 0], dy:[0, 0] }; // each pair is [position, velocity]
+function swayHand(dt) {
+  if (dt <= 0) return;
+  const panned = sway.zoom === cam.zoom; // zooming also moves the camera, so ignore those frames
+  const vx = panned ? (cam.x - sway.x) * cam.zoom / dt : 0, vy = panned ? (cam.y - sway.y) * cam.zoom / dt : 0;
+  sway.x = cam.x; sway.y = cam.y; sway.zoom = cam.zoom;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const spring = (s, push, max) => {
+    const target = still ? 0 : Math.max(-max, Math.min(max, push));
+    s[1] += ((target - s[0]) * 130 - s[1] * 11) * dt; // stiffness, damping
+    s[0] += s[1] * dt;
+    return s[0].toFixed(2);
+  };
+  const hr = document.getElementById('hand-row');
+  hr.style.setProperty('--lean', `${spring(sway.lean, vx * 0.014, 10)}deg`);
+  hr.style.setProperty('--drag-x', `${spring(sway.dx, -vx * 0.022, 16)}px`);
+  hr.style.setProperty('--drag-y', `${spring(sway.dy, -vy * 0.018, 10)}px`);
+}
+
 function drawFrame() {
   if (resizeCanvas()) clampCam();
   try {
@@ -875,7 +1021,7 @@ function loop(now) {
   requestAnimationFrame(loop);
   if (!state) return;
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  tickFrame(dt); drawFrame();
+  tickFrame(dt); drawFrame(); swayHand(dt);
   if ((uiT += dt) > 0.12) {
     uiT = 0;
     const myId = state.myId, ps = state.p[myId];

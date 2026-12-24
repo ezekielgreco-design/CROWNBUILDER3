@@ -115,7 +115,7 @@ export async function loadGameData() {
       onDeath: r.onDeath || (r.id === 'dryad' ? 'heal_killer' : ''),
       onDeathVal: numVal(r.onDeathVal, r.id === 'dryad' ? 40 : 0),
       onDeathRad: numVal(r.onDeathRad, r.id === 'dryad' ? 130 : 85),
-      burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0),
+      burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0), freeze: numVal(r.freeze, 0),
       chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75),
       mobTier: numVal(r.mobTier, 0), mobWeight: numVal(r.mobWeight, 10), mobBoss: boolVal(r.mobBoss)
     };
@@ -143,7 +143,7 @@ export async function loadGameData() {
       tauntRadius: numVal(r.tauntRadius, 0), veinHalf: boolVal(r.veinHalf),
       workerUnit: r.workerUnit || '', workerCount: Math.max(1, Math.floor(numVal(r.workerCount, 1))),
       sprite: r.sprite || r.id, projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
-      burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0),
+      burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0), freeze: numVal(r.freeze, 0),
       chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75)
     };
   }
@@ -186,6 +186,7 @@ export async function loadGameData() {
     if (hasVal(r.chainMult)) card.chainMult = numVal(r.chainMult, 0.75); else if (sDef && sDef.chainMult) card.chainMult = sDef.chainMult;
     if (boolVal(r.titan)) card.titan = true;
     if (boolVal(r.rare)) card.rare = true;
+    card.rarity = r.rarity || '';
     if (boolVal(r.exhaust) || tagList.includes('exhaust')) card.exhaust = true;
 
     const baseLevels = numVal(r.levels ?? r.heightLevels ?? r.terraVal, 0);
@@ -222,12 +223,17 @@ export async function loadGameData() {
         workerUnit: structId === 'forge' ? 'blacksmith' : (structId === 'quarry' ? 'miner' : ((structId === 'farm' || structId === 'estate') ? 'farmer' : '')),
         workerCount: structId === 'forge' ? 1 : (structId === 'quarry' ? 2 : 3), sprite: card.sprite,
         projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
-        burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0),
+        burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0), freeze: numVal(r.freeze, 0),
         chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75)
       };
     }
+    const target = kind === 'building' ? STRUCTURES[structId] : (kind === 'unit' ? UNITS[card.unit] : null);
+    if (target) for (const k of ['burnDps', 'burnDur', 'freeze', 'chain', 'chainRange', 'chainMult']) {
+      if (hasVal(r[k])) target[k] = numVal(r[k], target[k]);
+    }
     const sq = Math.max(0, Math.floor(numVal(r.starterQty, 0)));
     for (let i = 0; i < sq; i++) STARTER_DECK.push(card.id);
+    if (sq > 0) card.starter = true;
     const sw = numVal(r.shopWeight, 0);
     if (sw > 0) SHOP_WEIGHTS.push([card.id, sw]);
     if (boolVal(r.chest)) CHEST_POOL.push(card.id);

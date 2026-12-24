@@ -824,6 +824,15 @@ function applyBurn(state, u, dps, dur, attOwner = 0) {
   if (attOwner === 1 || attOwner === 2) u.burnOwner = attOwner;
 }
 
+// distance from a point to the nearest edge of a building's footprint (0 when inside it)
+function distToBldg(b, x, y) {
+  return Math.hypot(Math.max(0, Math.abs(x - b.x) - b.w * TILE / 2), Math.max(0, Math.abs(y - b.y) - b.h * TILE / 2));
+}
+
+function applyFreeze(u, dur) {
+  if (u && u.hp > 0 && dur > 0) u.slowTimer = Math.max(u.slowTimer || 0, dur);
+}
+
 function applyDmg(data, state, t, raw, cls, ap, isB, attOwner = 0, playSfx = true, attUnit = null, burnDps = 0, burnDur = 0) {
   if (attUnit) attUnit.combatIdleT = 0;
   if (!isB) t.combatIdleT = 0;
@@ -835,6 +844,7 @@ function applyDmg(data, state, t, raw, cls, ap, isB, attOwner = 0, playSfx = tru
   if (!isB) {
     if (attUnit && burnDps <= 0) { const aDef = data.UNITS[attUnit.unitId]; if (aDef && aDef.burnDps > 0) { burnDps = aDef.burnDps; burnDur = aDef.burnDur || 4; } }
     if (burnDps > 0) applyBurn(state, t, burnDps, burnDur || 4, attOwner);
+    if (attUnit) applyFreeze(t, data.UNITS[attUnit.unitId]?.freeze);
   }
   if (!isB && t.owner === 3 && !t.isWave) {
     if (attOwner === 1 || attOwner === 2) t.lastHitOwner = attOwner;
@@ -847,7 +857,7 @@ function applyDmg(data, state, t, raw, cls, ap, isB, attOwner = 0, playSfx = tru
   if (playSfx) sfxAt(state, cls === 'siege' || cls === 'titan' ? 'boom' : 'hit', t.x, t.y);
 }
 
-function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwner, chains = 2, range = 130, mult = 0.75) {
+function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwner, chains = 2, range = 130, mult = 0.75, fx = null) {
   if (!state.sh.cols) buildSpatialGrid(state);
   const sh = state.sh, hitIds = new Set([startTgt.id]);
   const shockWater = (src) => {
@@ -856,7 +866,8 @@ function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwne
     for (const e of state.units) {
       if (e.owner === attOwner || (e.owner === 3 && !e.isWave) || !e.inWater || data.UNITS[e.unitId]?.flying || hitIds.has(e.id)) continue;
       hitIds.add(e.id);
-      applyDmg(data, state, e, baseDmg * mult, 'ranged', true, false, attOwner, false);
+      applyDmg(data, state, e, baseDmg * mult, 'ranged', true, false, attOwner, false, null, fx?.burnDps || 0, fx?.burnDur || 0);
+      applyFreeze(e, fx?.freeze);
       if (bolts++ < 10) addBolt(state, src.x, src.y, e.x, e.y, '#38bdf8');
       else addRing(state, e.x, e.y, 0.75, '#38bdf8', true, '#38bdf8', 0.22);
     }
@@ -879,7 +890,8 @@ function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwne
     if (!next) break;
     hitIds.add(next.id);
     addBolt(state, cur.x, cur.y, next.x, next.y, '#67e8f9');
-    applyDmg(data, state, next, curDmg, 'ranged', true, false, attOwner, false);
+    applyDmg(data, state, next, curDmg, 'ranged', true, false, attOwner, false, null, fx?.burnDps || 0, fx?.burnDur || 0);
+    applyFreeze(next, fx?.freeze);
     shockWater(next);
     cur = next;
   }
@@ -993,7 +1005,7 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
         if (c.freeze) u.slowTimer = Math.max(u.slowTimer, c.freeze);
         if (c.burnDps > 0) applyBurn(state, u, c.burnDps, c.burnDur || 4, owner);
       }
-      for (const b of state.buildings) if (b.owner !== owner && Math.hypot(b.x - wx, b.y - wy) <= rad) applyDmg(data, state, b, spellDmg * 0.5, 'siege', true, true, owner, false);
+      for (const b of state.buildings) if (b.owner !== owner && distToBldg(b, wx, wy) <= rad) applyDmg(data, state, b, spellDmg * 0.5, 'siege', true, true, owner, false);
       for (let pi = state.props.length - 1; pi >= 0; pi--) {
         const pr = state.props[pi];
         if (Math.hypot(pr.x - wx, pr.y - wy) <= rad) applyPropDmg(state, pr, spellDmg * 0.65, 'siege', true, owner);
@@ -1421,7 +1433,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         state.projectiles.push({
           owner:b.owner, x:b.x, y:b.y, target:best, tx:best.x, ty:best.y, isB:false, isProp:false, spd:pSpd, dmg, cls:'ranged', ap:true,
           splash:c.splash || 0, color:pCol, pw:pSz, ph:c.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)),
-          burnDps: c.burnDps || 0, burnDur: c.burnDur || 0, chain: c.chain || 0, chainRange: c.chainRange || 130, chainMult: c.chainMult || 0.75
+          burnDps: c.burnDps || 0, burnDur: c.burnDur || 0, freeze: c.freeze || 0, chain: c.chain || 0, chainRange: c.chainRange || 130, chainMult: c.chainMult || 0.75
         });
       }
     }
@@ -1618,8 +1630,11 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
             if (def.range > 40) {
               sfxAt(state, 'bow', u.x, u.y);
               const pSz = def.projSize || (def.splash ? 7 : 5), pCol = def.projColor || (def.splash ? '#fb923c' : '#4ade80'), pSpd = def.projSpd || 320;
-              state.projectiles.push({ owner:3, x:u.x, y:u.y, target:wTgt, tx:wTgt.x, ty:wTgt.y, isB:false, isProp:false, spd:pSpd, dmg:u.dmg, cls:def.cls, ap:def.ap, splash:def.splash || 0, color:pCol, pw:pSz, ph:def.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)), burnDps: def.burnDps || 0, burnDur: def.burnDur || 0 });
-            } else applyDmg(data, state, wTgt, u.dmg, def.cls, def.ap, false, 3, true, u);
+              state.projectiles.push({ owner:3, x:u.x, y:u.y, target:wTgt, tx:wTgt.x, ty:wTgt.y, isB:false, isProp:false, spd:pSpd, dmg:u.dmg, cls:def.cls, ap:def.ap, splash:def.splash || 0, color:pCol, pw:pSz, ph:def.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)), burnDps: def.burnDps || 0, burnDur: def.burnDur || 0, freeze: def.freeze || 0, chain: def.chain || 0, chainRange: def.chainRange || 130, chainMult: def.chainMult || 0.75 });
+            } else {
+              applyDmg(data, state, wTgt, u.dmg, def.cls, def.ap, false, 3, true, u);
+              if (def.chain > 0) triggerChainLightning(data, state, wTgt, false, u.dmg, 3, def.chain, def.chainRange || 130, def.chainMult || 0.75, def);
+            }
           }
         } else { u.x += (dx / dist) * moveSpd * dt; u.y += (dy / dist) * moveSpd * dt; u.walkPhase += dt * 10; }
       } else {
@@ -1745,16 +1760,17 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
               if (def.range > 40) {
                 sfxAt(state, def.splash ? 'boom' : 'bow', u.x, u.y);
                 const pSz = def.projSize || (def.splash ? 7 : 5), pCol = def.projColor || (u.unitId === 'wyvern' ? '#fb923c' : (u.unitId === 'airship' ? '#f5c451' : (def.splash ? '#fb923c' : (u.owner === 1 ? '#67e8f9' : '#fda4af')))), pSpd = def.projSpd || (def.splash ? 245 : 350);
-                state.projectiles.push({ owner:u.owner, x:u.x, y:u.y, target:tgt, tx:tgt.x, ty:tgt.y, isB, isProp, spd:pSpd, dmg, cls:def.cls, ap:def.ap, splash: isProp ? 0 : def.splash, color:pCol, pw:pSz, ph:def.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)), attUnit:u, burnDps: def.burnDps || 0, burnDur: def.burnDur || 0, chain: isProp ? 0 : (def.chain || 0), chainRange: def.chainRange || 130, chainMult: def.chainMult || 0.75 });
+                state.projectiles.push({ owner:u.owner, x:u.x, y:u.y, target:tgt, tx:tgt.x, ty:tgt.y, isB, isProp, spd:pSpd, dmg, cls:def.cls, ap:def.ap, splash: isProp ? 0 : def.splash, color:pCol, pw:pSz, ph:def.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)), attUnit:u, burnDps: def.burnDps || 0, burnDur: def.burnDur || 0, freeze: def.freeze || 0, chain: isProp ? 0 : (def.chain || 0), chainRange: def.chainRange || 130, chainMult: def.chainMult || 0.75 });
               } else if (isProp) {
                 applyPropDmg(state, tgt, dmg, def.cls, def.ap, u.owner, u);
               } else if (def.splash > 0) {
                 addRing(state, tgt.x, tgt.y, def.splash / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', tgt.x, tgt.y);
-                for (const e of state.units) if (e.owner !== u.owner && (e.owner !== 3 || e.isWave) && Math.hypot(e.x - tgt.x, e.y - tgt.y) <= def.splash) applyDmg(data, state, e, dmg, def.cls, def.ap, false, u.owner, false, u);
-                for (const b of state.buildings) if (b.owner !== u.owner && Math.hypot(b.x - tgt.x, b.y - tgt.y) <= def.splash) applyDmg(data, state, b, dmg, def.cls, def.ap, true, u.owner, false, u);
+                for (const e of state.units) if (e.owner !== u.owner && Math.hypot(e.x - tgt.x, e.y - tgt.y) <= def.splash) applyDmg(data, state, e, dmg, def.cls, def.ap, false, u.owner, false, u);
+                for (const b of state.buildings) if (b.owner !== u.owner && distToBldg(b, tgt.x, tgt.y) <= def.splash) applyDmg(data, state, b, dmg, def.cls, def.ap, true, u.owner, false, u);
+                if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75, def);
               } else {
                 applyDmg(data, state, tgt, dmg, def.cls, def.ap, isB, u.owner, true, u);
-                if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75);
+                if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75, def);
               }
             }
           } else {
@@ -1869,13 +1885,18 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     if (d <= p.spd * dt + 4) {
       if (p.splash > 0) {
         addRing(state, p.tx, p.ty, p.splash / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', p.tx, p.ty);
-        for (const e of state.units) if ((e.owner !== 3 || e.isWave) && e.owner !== p.owner && Math.hypot(e.x - p.tx, e.y - p.ty) <= p.splash) applyDmg(data, state, e, p.dmg, p.cls, p.ap, false, p.owner, false, p.attUnit, p.burnDps || 0, p.burnDur || 0);
-        for (const b of state.buildings) if (b.owner !== p.owner && Math.hypot(b.x - p.tx, b.y - p.ty) <= p.splash) applyDmg(data, state, b, p.dmg, p.cls, p.ap, true, p.owner, false, p.attUnit);
+        for (const e of state.units) if (e.owner !== p.owner && Math.hypot(e.x - p.tx, e.y - p.ty) <= p.splash) {
+          applyDmg(data, state, e, p.dmg, p.cls, p.ap, false, p.owner, false, p.attUnit, p.burnDps || 0, p.burnDur || 0);
+          applyFreeze(e, p.freeze);
+        }
+        for (const b of state.buildings) if (b.owner !== p.owner && distToBldg(b, p.tx, p.ty) <= p.splash) applyDmg(data, state, b, p.dmg, p.cls, p.ap, true, p.owner, false, p.attUnit);
+        if (p.chain > 0 && p.target && !p.isProp) triggerChainLightning(data, state, p.target, p.isB, p.dmg, p.owner, p.chain, p.chainRange || 130, p.chainMult || 0.75, p);
       } else if (p.isProp) {
         if (p.target && p.target.hp > 0) applyPropDmg(state, p.target, p.dmg, p.cls, p.ap, p.owner, p.attUnit);
       } else if (p.target && p.target.hp > 0 && p.target.owner !== p.owner) {
         applyDmg(data, state, p.target, p.dmg, p.cls, p.ap, p.isB, p.owner, true, p.attUnit, p.burnDps || 0, p.burnDur || 0);
-        if (p.chain > 0) triggerChainLightning(data, state, p.target, p.isB, p.dmg, p.owner, p.chain, p.chainRange || 130, p.chainMult || 0.75);
+        if (!p.isB) applyFreeze(p.target, p.freeze);
+        if (p.chain > 0) triggerChainLightning(data, state, p.target, p.isB, p.dmg, p.owner, p.chain, p.chainRange || 130, p.chainMult || 0.75, p);
       }
       state.projectiles.splice(i, 1);
     } else { p.x += (dx / d) * p.spd * dt; p.y += (dy / d) * p.spd * dt; }
@@ -1909,7 +1930,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         const rad = def.onDeathRad || 85, dmg = def.onDeathVal || 75;
         addRing(state, u.x, u.y, rad / TILE, '#fb923c', true, '#fb923c', 0.30); sfxAt(state, 'boom', u.x, u.y);
         for (const e of state.units) if (e.owner !== u.owner && Math.hypot(e.x - u.x, e.y - u.y) <= rad) applyDmg(data, state, e, dmg, 'siege', true, false, u.owner, false, null, def.burnDps || 0, def.burnDur || 0);
-        for (const b of state.buildings) if (b.owner !== u.owner && Math.hypot(b.x - u.x, b.y - u.y) <= rad) applyDmg(data, state, b, dmg, 'siege', true, true, u.owner, false);
+        for (const b of state.buildings) if (b.owner !== u.owner && distToBldg(b, u.x, u.y) <= rad) applyDmg(data, state, b, dmg, 'siege', true, true, u.owner, false);
       } else if (od === 'heal_allies') {
         const rad = def.onDeathRad || 120, hv = def.onDeathVal || 40;
         addRing(state, u.x, u.y, rad / TILE, '#4ade80'); sfxAt(state, 'heal', u.x, u.y);

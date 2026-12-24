@@ -792,18 +792,25 @@ window.ART = (() => {
     g.imageSmoothingEnabled = true;
     g.imageSmoothingQuality = 'high';
     const sky = { econ:'#1c3329', barracks:'#162c3d', support:'#173330', unit:'#142b3b', titan:'#29183d', spell:'#3b1822' }[c.bType] || '#1a2836';
-    g.fillStyle = sky; g.fillRect(0, 0, W, H);
-    g.fillStyle = '#2d5242'; g.fillRect(0, H - 16, W, 16);
-    g.fillStyle = c.rare ? '#f5c451' : '#f9a8d4';
-    g.fillRect(14, 10, 2, 2); g.fillRect(W - 20, 15, 2, 2);
+    // background: soft top-to-bottom gradient in the card type's color
+    const bg = g.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, sky); bg.addColorStop(1, '#0d151b');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
 
     const key = c.sprite || (c.kind === 'building' ? c.id : (c.kind === 'unit' ? c.unit : c.id));
     if (hasImg(key)) {
-      const im = IMG[key], s = Math.min((W - 14) / im.naturalWidth, (H - 8) / im.naturalHeight);
+      // spells: cover the whole frame with a slight overfill; the canvas edges crop the excess
+      if (c.kind !== 'unit' && c.kind !== 'building') {
+        const im = IMG[key], s = Math.max(W / im.naturalWidth, H / im.naturalHeight) * 1.06;
+        const w = im.naturalWidth * s, h = im.naturalHeight * s;
+        drawImgResampled(g, im, (W - w) / 2, (H - h) / 2, w, h, key, 1);
+        return;
+      }
+      const im = IMG[key], s = Math.min((W - 14) / im.naturalWidth, (H - 8) / im.naturalHeight) * (c.kind === 'unit' && !(c.titan || c.bType === 'titan') ? 0.5 : 1);
       const w = im.naturalWidth * s, h = im.naturalHeight * s;
       if (c.kind === 'unit') {
         g.imageSmoothingEnabled = false;
-        g.drawImage(im, Math.round((W - w) / 2), Math.round(H - h - 4), Math.round(w), Math.round(h));
+        g.drawImage(im, Math.round((W - w) / 2), Math.round((H - h) / 2), Math.round(w), Math.round(h));
       } else {
         drawImgResampled(g, im, (W - w) / 2, H - h - 4, w, h, key, 1);
       }
@@ -827,9 +834,12 @@ window.ART = (() => {
       }
     } else if (c.kind === 'unit') {
       const cnt = Math.min(3, c.count || 1);
+      const k = c.titan || c.bType === 'titan' ? 1 : 0.5;
+      g.save(); g.translate(W / 2, H / 2); g.scale(k, k); g.translate(-W / 2, -H / 2);
       for (let i = 0; i < cnt; i++) {
         drawUnit(g, { owner:LOCAL_OWNER, unitId:c.unit, facing:1, walkPhase:0 }, { r:9, sz: c.unit === 'airship' ? 42 : (c.titan ? 48 : 34), ap:true, sprite: c.sprite }, W/2 + (i - (cnt-1)/2)*28, c.unit === 'airship' ? H - 14 : H - 18);
       }
+      g.restore();
     } else {
       g.fillStyle = c.raiseVal ? '#a3e635' : (c.craterVal ? '#d97706' : (c.spellEffect === 'convert' ? '#c084fc' : (c.id === 'pot_of_greed' || c.spellEffect === 'draw' ? '#22c55e' : (c.id === 'frost_nova' || c.freeze ? '#67e8f9' : (c.id === 'chronomancer' || c.spellEffect === 'chrono' ? '#c4b5fd' : (c.id === 'barrage' || c.spellEffect === 'damage' ? '#fb7185' : (c.id === 'banner' || c.spellEffect === 'buff' ? '#f5c451' : '#4ade80')))))));
       g.fillRect(W / 2 - 12, 18, 24, 24);
