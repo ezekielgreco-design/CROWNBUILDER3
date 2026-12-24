@@ -16,9 +16,13 @@ export function shuffle(arr, rng = Math.random) {
   return a;
 }
 
-export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = 'skirmish') {
+export function generateProceduralMap(seed, COLS = 326, ROWS = 216, gameMode = 'skirmish') {
   const rng = mulberry32(seed | 0);
-  const MC = 4, OX = 4, OY = 2, MW = 90, MH = 60;
+  const MC = 4, OX = 4, OY = 2;
+  const MW = Math.max(40, Math.floor((COLS - 10) / MC));
+  const MH = Math.max(30, Math.floor((ROWS - 4) / MC));
+  const sx = MW / 90, sy = MH / 60, area = sx * sy;
+
   const mLand = Array.from({ length: MH }, () => Array(MW).fill(false));
   const mHeight = Array.from({ length: MH }, () => Array(MW).fill(2));
   const mDepth = Array.from({ length: MH }, () => Array(MW).fill(2));
@@ -57,14 +61,14 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = '
 
   const arch = Math.floor(rng() * 4), highVoid = rng() < 0.22;
   const voidThresh = highVoid ? (0.50 + rng() * 0.06) : (arch === 0 ? 0.32 : arch === 1 ? 0.36 : arch === 2 ? 0.40 : 0.43) + rng() * 0.05;
-  const b1x = gameMode === 'defense' ? 15 : (12 + Math.floor(rng() * 7));
-  const b1y = gameMode === 'defense' ? 30 : (14 + Math.floor(rng() * 32));
+  const b1x = gameMode === 'defense' ? Math.round(15 * sx) : (Math.round(12 * sx) + Math.floor(rng() * Math.max(4, Math.round(7 * sx))));
+  const b1y = gameMode === 'defense' ? Math.round(MH / 2) : (Math.round(14 * sy) + Math.floor(rng() * Math.max(10, Math.round(32 * sy))));
 
   for (let y = 2; y < MH - 2; y++) for (let x = 2; x < MW - 2; x++) {
     const nx = Math.abs(x - MW / 2) / (MW * 0.48), ny = Math.abs(y - MH / 2) / (MH * 0.48);
     const edgeFalloff = Math.max(0, (nx * nx + ny * ny - 0.72) * 0.55);
     let score = symNoise(x, y) - edgeFalloff;
-    if (arch === 1) { const dc = Math.hypot((x - MW / 2) / 16, (y - MH / 2) / 13); if (dc < 1.1) score += (1.1 - dc) * 0.25; }
+    if (arch === 1) { const dc = Math.hypot((x - MW / 2) / (16 * sx), (y - MH / 2) / (13 * sy)); if (dc < 1.1) score += (1.1 - dc) * 0.25; }
     else if (arch === 2) score += (nMid(x, y) - 0.5) * 0.14;
     if (score >= voidThresh) setMSym(x, y, 2, 1 + Math.floor(rng() * 3));
   }
@@ -72,7 +76,9 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = '
   stampMRect(b1x, b1y, 4, 4, 2);
 
   // In Defense mode, stamp 3 wide-spread Crystal sanctuaries on the West side + connecting paths
-  const crystalMacroSpots = gameMode === 'defense' ? [[12, 10], [16, 30], [12, 50]] : [];
+  const crystalMacroSpots = gameMode === 'defense'
+    ? [[Math.round(12 * sx), Math.round(10 * sy)], [Math.round(16 * sx), Math.round(MH / 2)], [Math.round(12 * sx), MH - Math.round(10 * sy)]]
+    : [];
   for (const [cx, cy] of crystalMacroSpots) stampMRect(cx, cy, 4, 4, 2);
 
   const roadPts = [];
@@ -91,10 +97,10 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = '
   };
 
   if (gameMode === 'defense') {
-    carveCorridor(12, 10, 16, 30, 1.5, rng() * 6, 2);
-    carveCorridor(16, 30, 12, 50, 1.5, rng() * 6, 2);
+    carveCorridor(crystalMacroSpots[0][0], crystalMacroSpots[0][1], crystalMacroSpots[1][0], crystalMacroSpots[1][1], 1.5, rng() * 6, 2);
+    carveCorridor(crystalMacroSpots[1][0], crystalMacroSpots[1][1], crystalMacroSpots[2][0], crystalMacroSpots[2][1], 1.5, rng() * 6, 2);
   }
-  const wpTopY = 9 + Math.floor(rng() * 10), wpMidY = Math.round(MH / 2 + (rng() - 0.5) * 14);
+  const wpTopY = Math.round(9 * sy) + Math.floor(rng() * Math.max(4, Math.round(10 * sy))), wpMidY = Math.round(MH / 2 + (rng() - 0.5) * 14 * sy);
   const wpMidX = Math.round(MW * (0.36 + rng() * 0.12)), laneW = highVoid ? 2 : 3;
   carveCorridor(b1x, b1y, wpMidX, wpTopY, 2.5, rng() * 6, laneW);
   carveCorridor(wpMidX, wpTopY, MW - 1 - b1x, MH - 1 - b1y, 2.8, rng() * 6, laneW);
@@ -103,7 +109,7 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = '
 
   const islands = [];
   for (let tries = 0; tries < 60 && islands.length < 2; tries++) {
-    const ix = 16 + Math.floor(rng() * 30), iy = 7 + Math.floor(rng() * (MH - 14));
+    const ix = Math.round(16 * sx) + Math.floor(rng() * Math.max(8, Math.round(30 * sx))), iy = Math.round(7 * sy) + Math.floor(rng() * Math.max(8, MH - Math.round(14 * sy)));
     let clear = true;
     for (let y = iy - 5; y <= iy + 5 && clear; y++) for (let x = ix - 5; x <= ix + 5; x++) {
       if (y < 2 || y >= MH - 2 || x < 2 || x >= MW - 2 || mLand[y]?.[x]) { clear = false; break; }
@@ -201,7 +207,8 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = '
 
   const riverCount = 1 + Math.floor(rng() * 2);
   for (let rIdx = 0; rIdx < riverCount; rIdx++) {
-    let wx = OX + (22 + Math.floor(rng() * 42)) * MC, wy = OY + (10 + Math.floor(rng() * 40)) * MC;
+    let wx = OX + (Math.round(22 * sx) + Math.floor(rng() * Math.max(10, Math.round(42 * sx)))) * MC;
+    let wy = OY + (Math.round(10 * sy) + Math.floor(rng() * Math.max(10, Math.round(40 * sy)))) * MC;
     const ang0 = rng() * Math.PI * 2;
     for (let s = 0; s < 30; s++) {
       const a = ang0 + Math.sin(s * 0.35) * 0.9; wx += Math.cos(a) * 3.2; wy += Math.sin(a) * 3.2;
@@ -219,6 +226,7 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = '
     }
   }
 
+  const maxTowers = Math.max(6, Math.round(10 * area) & ~1);
   const towers = [];
   const towerOk = (gx, gy) => {
     if (gx < 10 || gx >= COLS - 14 || gy < 10 || gy >= ROWS - 14) return false;
@@ -243,8 +251,9 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = '
     return true;
   };
   for (const isl of islands.slice(0, 1)) addTowerPair(OX + isl.mx * MC - 2, OY + isl.my * MC - 2);
-  for (let tries = 0; tries < 280 && towers.length < 10; tries++) addTowerPair(14 + Math.floor(rng() * (COLS / 2 - 14)), 14 + Math.floor(rng() * (ROWS - 28)));
+  for (let tries = 0; tries < 280 && towers.length < maxTowers; tries++) addTowerPair(14 + Math.floor(rng() * (COLS / 2 - 14)), 14 + Math.floor(rng() * (ROWS - 28)));
 
+  const maxVeins = Math.max(8, Math.round(16 * area) & ~1);
   const veins = [];
   const veinOk = (gx, gy) => {
     if (gx < 8 || gx >= COLS - 12 || gy < 8 || gy >= ROWS - 12) return false;
@@ -265,8 +274,8 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = '
     return true;
   };
   for (let tries = 0; tries < 60 && veins.length < 4; tries++) addVeinPair(p1Start.gx - 18 + Math.floor(rng() * 36), p1Start.gy - 28 + Math.floor(rng() * 56));
-  for (const isl of islands) { if (veins.length >= 16) break; addVeinPair(OX + isl.mx * MC + 4, OY + isl.my * MC - 2); }
-  for (let tries = 0; tries < 280 && veins.length < 16; tries++) addVeinPair(14 + Math.floor(rng() * (COLS / 2 - 14)), 14 + Math.floor(rng() * (ROWS - 28)));
+  for (const isl of islands) { if (veins.length >= maxVeins) break; addVeinPair(OX + isl.mx * MC + 4, OY + isl.my * MC - 2); }
+  for (let tries = 0; tries < 280 && veins.length < maxVeins; tries++) addVeinPair(14 + Math.floor(rng() * (COLS / 2 - 14)), 14 + Math.floor(rng() * (ROWS - 28)));
 
   if (window.ART?.setGrid) window.ART.setGrid(COLS, ROWS);
   const props = [];
@@ -311,12 +320,17 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = '
     return true;
   };
 
-  for (let tries = 0, cnt = 0; tries < 140 && cnt < 14; tries++) {
+  const maxRuins = Math.max(4, Math.round(14 * area));
+  const maxRocks = Math.max(10, Math.round(38 * area));
+  const maxGroves = Math.max(10, Math.round(32 * area));
+  const maxSolo = Math.max(16, Math.round(65 * area));
+
+  for (let tries = 0, cnt = 0; tries < 140 && cnt < maxRuins; tries++) {
     const rx = (16 + Math.floor(rng() * (COLS / 2 - 20))) & ~1;
     const ry = (12 + Math.floor(rng() * (ROWS - 24))) & ~1;
     if (addPropSym(rx, ry, rng() < 0.5 ? 'ruin1' : 'ruin2')) cnt++;
   }
-  for (let tries = 0, clusters = 0; tries < 220 && clusters < 38; tries++) {
+  for (let tries = 0, clusters = 0; tries < 220 && clusters < maxRocks; tries++) {
     const rx = (12 + Math.floor(rng() * (COLS / 2 - 14))) & ~1;
     const ry = (10 + Math.floor(rng() * (ROWS - 20))) & ~1;
     if (!addPropSym(rx, ry, rng() < 0.5 ? 'rock1' : 'rock2')) continue;
@@ -326,7 +340,7 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = '
       addPropSym(rx + (Math.floor(rng() * 3) - 1) * 2, ry + (Math.floor(rng() * 3) - 1) * 2, rng() < 0.5 ? 'rock1' : 'rock2');
     }
   }
-  for (let tries = 0, groves = 0; tries < 260 && groves < 32; tries++) {
+  for (let tries = 0, groves = 0; tries < 260 && groves < maxGroves; tries++) {
     const gx = (10 + Math.floor(rng() * (COLS / 2 - 12))) & ~1;
     const gy = (8 + Math.floor(rng() * (ROWS - 16))) & ~1;
     if (!addPropSym(gx, gy, rng() < 0.55 ? 'tree1' : 'tree2')) continue;
@@ -337,7 +351,7 @@ export function generateProceduralMap(seed, COLS = 370, ROWS = 244, gameMode = '
       if ((ox || oy) && Math.abs(ox) + Math.abs(oy) <= 8) addPropSym(gx + ox, gy + oy, rng() < 0.55 ? 'tree1' : 'tree2');
     }
   }
-  for (let tries = 0, solo = 0; tries < 420 && solo < 65; tries++) {
+  for (let tries = 0, solo = 0; tries < 420 && solo < maxSolo; tries++) {
     const tx = (10 + Math.floor(rng() * (COLS / 2 - 12))) & ~1;
     const ty = (8 + Math.floor(rng() * (ROWS - 16))) & ~1;
     if (addPropSym(tx, ty, rng() < 0.55 ? 'tree1' : 'tree2')) solo++;
