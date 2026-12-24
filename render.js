@@ -18,7 +18,7 @@ const MM = { w:212, h:116, pad:12 };
 export const mmRect = (viewW) => ({ x: viewW - MM.w - MM.pad, y: 12 + (window.TOP_INSET || 0), w: MM.w, h: MM.h });
 
 // Econ popups ("+3 Gold", "-2 Wheat", "+45g!") swap the word for assets/<name>.png when it has loaded
-const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Gems)|(g)!)$/;
+const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Gems|Faith|Steel)|(g)!)$/;
 function econIcon(text) {
   const m = ECON_RE.exec(text);
   const img = m && window.ART.getIcon?.(m[3] ? 'gold' : m[2].toLowerCase().replace(/s$/, ''));
@@ -72,6 +72,17 @@ function drawEconPopup(ctx, text, color, x, y) {
   if (econ) {
     const ix = left + tw + 2, iy = Math.round(y - h / 2);
     ctx.drawImage(iconBadge(econ.img, iw, h), ix - 1, iy - 1, iw + 2, h + 2);
+  }
+}
+
+const OH_COLS = ['#67e8f9', '#a5f3fc', '#e0f2fe', '#f5c451', '#fde047'];
+function drawOverhealthBars(ctx, x, baseY, w, oh, step) {
+  for (let rem = oh, tier = 0; rem > 0 && tier < 6; rem -= step, tier++) {
+    const by = baseY - tier * 3;
+    ctx.fillStyle = '#090d14';
+    ctx.fillRect(x, by - 0.5, w, 2.5);
+    ctx.fillStyle = OH_COLS[Math.min(tier, OH_COLS.length - 1)];
+    ctx.fillRect(x, by, w * Math.min(1, rem / step), 2);
   }
 }
 
@@ -268,7 +279,7 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
         ctx.fillStyle = '#090d14'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw, 3.5);
         ctx.fillStyle = b.cardId === 'crystal' ? '#38bdf8' : (b.owner === state.myId ? '#4ade80' : '#fb7185');
         ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw * Math.max(0, b.hp / b.maxHp), 3.5);
-        if (b.oh > 0) { ctx.fillStyle = '#67e8f9'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 9, bw * Math.min(1, b.oh / 50), 2); }
+        if (b.oh > 0) drawOverhealthBars(ctx, top.x - bw / 2, top.y - zOff - 9, bw, b.oh, 50);
         const hasUnitSpawn = c && c.bType === 'barracks' && c.unit;
         const hasCardSpawn = c && c.spawnCard && c.cardInterval > 0;
         if (hasUnitSpawn) {
@@ -304,7 +315,7 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
           ctx.fillStyle = u.owner === 3 ? (u.isWave ? '#fb7185' : '#f5c451') : (u.owner === state.myId ? '#4ade80' : '#fb7185');
           ctx.fillRect(p.x - w / 2, hpY, w * Math.max(0, u.hp / u.maxHp), u.isBoss ? 4.5 : 3);
           if (u.isBoss) { ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 1; ctx.strokeRect(p.x - w / 2, hpY, w, 4.5); }
-          if (u.oh > 0) { ctx.fillStyle = '#67e8f9'; ctx.fillRect(p.x - w / 2, hpY - 2.5, w * Math.min(1, u.oh / 25), 2); }
+          if (u.oh > 0) drawOverhealthBars(ctx, p.x - w / 2, hpY - 2.5, w, u.oh, 25);
         }
       }
     }

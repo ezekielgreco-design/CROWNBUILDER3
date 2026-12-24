@@ -114,19 +114,22 @@ export function createGLContext(cvs) {
       solid(p, q, r, col); solid(p, r, s, col);
     }
   }
-  const texts = new Map();
+  const texts = new Map(), MAX_TEXTS = 600;
   function text(str, x, y, outline) {
     const style = outline ? st.strokeStyle : st.fillStyle, lw = outline ? st.lineWidth : 0;
     const key = [st.font, style, lw, outline ? st.lineJoin : '', str].join('|');
     let t = texts.get(key);
-    if (!t) {
+    if (t) {
+      texts.delete(key);
+      texts.set(key, t);
+    } else {
       parser.font = st.font;
       const size = parseFloat(st.font.match(/([\d.]+)px/)[1]), w = Math.ceil(parser.measureText(str).width + lw) + 4, pad = 2 + lw / 2;
       const c = document.createElement('canvas'); c.width = w * 2; c.height = Math.ceil(size * 1.6 + lw) * 2;
-      const g = c.getContext('2d'); g.scale(2, 2); g.font = st.font; 
+      const g = c.getContext('2d'); g.scale(2, 2); g.font = st.font;
       if (outline) { g.strokeStyle = style; g.lineWidth = lw; g.lineJoin = st.lineJoin || 'miter'; g.strokeText(str, pad, size * 1.2 + lw / 2); }
       else { g.fillStyle = style; g.fillText(str, pad, size * 1.2); }
-      if (texts.size > 300) texts.clear();
+      if (texts.size >= MAX_TEXTS) texts.delete(texts.keys().next().value);
       texts.set(key, t = { c, w: c.width / 2, h: c.height / 2, base: size * 1.2 + lw / 2, pad, inner: w - 4 - lw });
     }
     const align = st.textAlign, dx = t.pad + (align === 'center' ? t.inner / 2 : (align === 'right' || align === 'end') ? t.inner : 0);

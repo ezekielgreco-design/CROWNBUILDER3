@@ -1,6 +1,9 @@
+
 // sim.js — Core Simulation, Defense Wave Director, Shop Reroll Economy, Card Buffs, Terrain Modifiers & AI
 import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, REROLL_BASE, TOWER_DEFS, AI_PROFILES, parseSpellEffects } from './data.js';
 import { mulberry32, shuffle, generateProceduralMap, ensurePortalTerrain } from './mapgen.js';
+
+export const FAITH_DMG_PER = 0.01; // +1% unit damage per Faith
 
 export const getStructDef = (data, id) => data.STRUCTURES[id] || data.CARDS[id];
 export const getHeight = (state, gx, gy) => (state?.heights && gx >= 0 && gx < state.cols && gy >= 0 && gy < state.rows) ? state.heights[gy][gx] : 0;
@@ -190,6 +193,8 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
     stone: { 1: 0, 2: 0 }, stoneInc: { 1: 0, 2: 0 }, stoneTick: 0,
     food: { 1: 0, 2: 0 }, foodInc: { 1: 0, 2: 0 }, foodTick: 0,
     gem: { 1: 0, 2: 0 }, gemInc: { 1: 0, 2: 0 },
+    faith: { 1: 0, 2: 0 }, faithInc: { 1: 0, 2: 0 },
+    steel: { 1: 0, 2: 0 }, steelInc: { 1: 0, 2: 0 },
     lumber: { 1: 0, 2: 0 },
     towerBonus: { 1: 0, 2: 0 }, peaceful: { 1: false, 2: false }, drawMult: { 1: 1, 2: 1 },
     bonuses: {
@@ -622,9 +627,16 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
   let uy = Math.max(TILE * 2, Math.min(state.wh - TILE * 2, y + (Math.random() - 0.5) * 22));
   if (!def.flying && isBlocked(state, Math.floor(ux / TILE), Math.floor(uy / TILE))) { ux = x; uy = y; }
   const maxHp = Math.round(def.hp * (def.worker ? 1 : bns.hpMult));
+  let oh = def.worker ? 0 : bns.overheal;
+  let spentSteel = false;
+  if ((owner === 1 || owner === 2) && !def.worker && (state.steel?.[owner] || 0) >= 3) {
+    state.steel[owner] -= 3;
+    oh += 20;
+    spentSteel = true;
+  }
   const u = {
     id: state.nextId++, owner, unitId, x: ux, y: uy, hp: maxHp, maxHp,
-    oh: def.worker ? 0 : bns.overheal,
+    oh,
     dmg: Math.round(def.dmg * bonus.dmgMult), armor: def.armor + bonus.armor + (def.worker ? 0 : bns.armor),
     atkCd: Math.random() * 0.2, bannerTimer: 0, slowTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0, burnOwner: 0,
     charmTimer: 0, charmOrigOwner: 0, workCd: 0, inWater: false, onRoad: false,
@@ -636,6 +648,7 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
   };
   state.units.push(u);
   insertUnitInGrid(state, state.units.length - 1);
+  if (spentSteel) addResText(state, ux, uy, '-3 Steel', '#94a3b8', owner, 0);
   return u;
 }
 
@@ -874,23 +887,34 @@ export function killPropById(state, propId, creditOwner = 0, netEv = true, showF
     spawnDust(state, prop.x, prop.y, netEv, 5, 5);
     sfxAt(state, 'destroy', prop.x, prop.y, netEv);
     if (creditOwner === 1 || creditOwner === 2) {
+      let oy = 0;
       if (prop.lumber > 0) {
         state.lumber[creditOwner] += prop.lumber;
-        addText(state, prop.x, prop.y, `+${prop.lumber} Lumber`, '#a3e635', netEv);
+        addResText(state, prop.x, prop.y, `+${prop.lumber} Lumber`, '#a3e635', creditOwner, oy, netEv);
+        oy += 14;
       }
       if (prop.stone > 0) {
         state.stone[creditOwner] += prop.stone;
-        addText(state, prop.x, prop.y, `+${prop.stone} Stone`, '#cbd5e1', netEv);
+        addResText(state, prop.x, prop.y, `+${prop.stone} Stone`, '#cbd5e1', creditOwner, oy, netEv);
+        oy += 14;
+      }
+      if (prop.kind === 'tree' || prop.kind === 'rock') {
+        const goldDrop = 10 + Math.floor(Math.random() * 6);
+        state.gold[creditOwner] += goldDrop;
+        addResText(state, prop.x, prop.y, `+${goldDrop} Gold`, '#f5c451', creditOwner, oy, netEv);
       }
     }
   }
   return prop;
 }
 
+const getUnitFaithMult = (state, attOwner, attUnit) =>
+  (attUnit && (attOwner === 1 || attOwner === 2)) ? (1 + Math.max(0, state.faith?.[attOwner] || 0) * FAITH_DMG_PER) : 1;
+
 function applyPropDmg(state, prop, raw, cls, ap, attOwner = 0, attUnit = null) {
   if (attUnit) attUnit.combatIdleT = 0;
   const bns = state.bonuses[attOwner] || { dmg:1, siege:1 };
-  let d = raw * bns.dmg * ((cls === 'siege' || cls === 'titan') ? (prop.kind === 'tree' ? 1.25 : 1.65) : 1.0);
+  let d = raw * bns.dmg * getUnitFaithMult(state, attOwner, attUnit) * ((cls === 'siege' || cls === 'titan') ? (prop.kind === 'tree' ? 1.25 : 1.65) : 1.0);
   if (!ap && prop.armor) d = Math.max(2, d - prop.armor);
   prop.hp -= d;
   if (attOwner === 1 || attOwner === 2) prop.lastHitOwner = attOwner;
@@ -927,9 +951,10 @@ function applyDmg(data, state, t, raw, cls, ap, isB, attOwner = 0, playSfx = tru
   if (attUnit) attUnit.combatIdleT = 0;
   if (!isB) t.combatIdleT = 0;
   const bns = state.bonuses[attOwner] || { dmg:1, siege:1 };
+  const fMult = getUnitFaithMult(state, attOwner, attUnit);
   let d;
-  if (isB) d = raw * bns.dmg * (cls==='siege'||cls==='titan' ? 1.65 : 1.0) * bns.siege;
-  else { d = raw * bns.dmg * clsMult(cls, data.UNITS[t.unitId]?.cls || 'swarm'); if (!ap) d = Math.max(2, d - t.armor); }
+  if (isB) d = raw * bns.dmg * fMult * (cls==='siege'||cls==='titan' ? 1.65 : 1.0) * bns.siege;
+  else { d = raw * bns.dmg * fMult * clsMult(cls, data.UNITS[t.unitId]?.cls || 'swarm'); if (!ap) d = Math.max(2, d - t.armor); }
   dealRaw(t, d); addDmgNum(state, t, d, isB);
   if (!isB) {
     if (attUnit && burnDps <= 0) { const aDef = data.UNITS[attUnit.unitId]; if (aDef && aDef.burnDps > 0) { burnDps = aDef.burnDps; burnDur = aDef.burnDur || 4; } }
@@ -947,7 +972,7 @@ function applyDmg(data, state, t, raw, cls, ap, isB, attOwner = 0, playSfx = tru
   if (playSfx) sfxAt(state, cls === 'siege' || cls === 'titan' ? 'boom' : 'hit', t.x, t.y);
 }
 
-function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwner, chains = 2, range = 130, mult = 0.75, fx = null) {
+function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwner, chains = 2, range = 130, mult = 0.75, fx = null, attUnit = null) {
   if (!state.sh.cols || state.sh.dirty) buildSpatialGrid(state);
   const sh = state.sh, hitIds = new Set([startTgt.id]);
   const shockWater = (src) => {
@@ -956,7 +981,7 @@ function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwne
     for (const e of state.units) {
       if (e.owner === attOwner || (e.owner === 3 && !e.isWave) || !e.inWater || data.UNITS[e.unitId]?.flying || hitIds.has(e.id)) continue;
       hitIds.add(e.id);
-      applyDmg(data, state, e, baseDmg * mult, 'ranged', true, false, attOwner, false, null, fx?.burnDps || 0, fx?.burnDur || 0);
+      applyDmg(data, state, e, baseDmg * mult, 'ranged', true, false, attOwner, false, attUnit, fx?.burnDps || 0, fx?.burnDur || 0);
       applyFreeze(e, fx?.freeze);
       if (bolts++ < 10) addBolt(state, src.x, src.y, e.x, e.y, '#38bdf8');
       else addRing(state, e.x, e.y, 0.75, '#38bdf8', true, '#38bdf8', 0.22);
@@ -981,7 +1006,7 @@ function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwne
     if (!next) break;
     hitIds.add(next.id);
     addBolt(state, cur.x, cur.y, next.x, next.y, '#67e8f9');
-    applyDmg(data, state, next, curDmg, 'ranged', true, false, attOwner, false, null, fx?.burnDps || 0, fx?.burnDur || 0);
+    applyDmg(data, state, next, curDmg, 'ranged', true, false, attOwner, false, attUnit, fx?.burnDps || 0, fx?.burnDur || 0);
     applyFreeze(next, fx?.freeze);
     shockWater(next);
     cur = next;
@@ -1420,7 +1445,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
   const prof = AI_PROFILES[state.diff], inc = { 1:0.6, 2: (state.pvpMode || state.gameMode === 'defense') ? 0.6 : prof.baseInc };
   const whInc = { 1:0, 2:0 }, stInc = { 1:0, 2:0 }, drawMult = { 1:1, 2:1 };
-  const fdInc = { 1: 0, 2: 0 }, gmInc = { 1: 0, 2: 0 };
+  const fdInc = { 1: 0, 2: 0 }, gmInc = { 1: 0, 2: 0 }, faInc = { 1: 0, 2: 0 }, slInc = { 1: 0, 2: 0 };
   const econTrack = [];
   for (const b of state.buildings) {
     if (b.dropT !== undefined && b.dropT < b.dropDur) {
@@ -1436,8 +1461,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     const c = getStructDef(data, b.cardId); if (!c) continue;
     if (c.drawSpd) bns[b.owner].drawSpd += c.drawSpd;
     if (c.opDrawSlow) drawMult[b.owner === 1 ? 2 : 1] *= Math.max(0.1, 1 - c.opDrawSlow);
-    if (c.bType === 'econ' || c.foodIncome || c.gemIncome) {
-      const eco = c.bType === 'econ' ? 1 : 0; // other building types only produce apples/gems
+    if (c.bType === 'econ' || c.foodIncome || c.gemIncome || c.faithIncome || c.steelIncome) {
+      const eco = c.bType === 'econ' ? 1 : 0; // other building types only produce apples/gems/faith/steel
       const wm = adjBldgs(state, b, o => (getStructDef(data, o.cardId)?.adjGold || 0) > 0);
       const m = 1 + wm.reduce((s, w) => s + getStructDef(data, w.cardId).adjGold, 0);
       const veinMult = ((c.veinHalf || b.cardId === 'mine') && !mineOnVein(state, b)) ? 0.5 : 1.0;
@@ -1446,11 +1471,13 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       const wBase = eco * (c.wheatIncome || 0) * m * aiMult;
       const sBase = eco * (c.stoneIncome || 0) * m * aiMult;
       const fBase = (c.foodIncome || 0) * m * aiMult, mBase = (c.gemIncome || 0) * m * aiMult;
+      const faBase = (c.faithIncome || 0) * m * aiMult, slBase = (c.steelIncome || 0) * m * aiMult;
       fdInc[b.owner] += fBase; gmInc[b.owner] += mBase;
+      faInc[b.owner] += faBase; slInc[b.owner] += slBase;
       inc[b.owner] += gBase;
       whInc[b.owner] += wBase;
       stInc[b.owner] += sBase;
-      if (b.owner === 1 || state.pvpMode === 'host') econTrack.push({ b, gBase, wBase, sBase, fBase, mBase });
+      if (b.owner === 1 || state.pvpMode === 'host') econTrack.push({ b, gBase, wBase, sBase, fBase, mBase, faBase, slBase });
     }
     if (c.bType === 'barracks' && c.unit && data.UNITS[c.unit]) {
       const cl = adjBldgs(state, b, o => (getStructDef(data, o.cardId)?.adjSpawn || 0) > 0), iv = c.interval || 9.0;
@@ -1560,11 +1587,15 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   state.stoneInc = stInc; state.stone[1] += stInc[1] * dt; state.stone[2] += stInc[2] * dt;
   state.foodInc = fdInc; state.food[1] += fdInc[1] * dt; state.food[2] += fdInc[2] * dt;
   state.gemInc = gmInc; state.gem[1] += gmInc[1] * dt; state.gem[2] += gmInc[2] * dt;
+  state.faithInc = faInc; state.faith[1] = Math.max(0, state.faith[1] + faInc[1] * dt); state.faith[2] = Math.max(0, state.faith[2] + faInc[2] * dt);
+  state.steelInc = slInc; state.steel[1] += slInc[1] * dt; state.steel[2] += slInc[2] * dt;
   if ((state.foodTick += dt) >= 3) { state.foodTick -= 3; eatApples(data, state); }
 
-  for (const { b, gBase, wBase, sBase, fBase, mBase } of econTrack) {
+  for (const { b, gBase, wBase, sBase, fBase, mBase, faBase, slBase } of econTrack) {
     b._fAcc = (b._fAcc || 0) + fBase * dt;
     b._mAcc = (b._mAcc || 0) + mBase * dt;
+    b._faAcc = (b._faAcc || 0) + faBase * dt;
+    b._slAcc = (b._slAcc || 0) + slBase * dt;
     const gRate = gBase * bns[b.owner].gold;
     b._gAcc = (b._gAcc || 0) + gRate * dt;
     b._wAcc = (b._wAcc || 0) + wBase * dt;
@@ -1577,6 +1608,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       if (b._sAcc >= 1) { const v = Math.floor(b._sAcc); b._sAcc -= v; addResText(state, b.x, b.y, `+${v} Stone`, '#cbd5e1', b.owner, oy); oy += 14; }
       if (b._fAcc >= 1) { const v = Math.floor(b._fAcc); b._fAcc -= v; addResText(state, b.x, b.y, `+${v} Apples`, '#f87171', b.owner, oy); oy += 14; }
       if (b._mAcc >= 1) { const v = Math.floor(b._mAcc); b._mAcc -= v; addResText(state, b.x, b.y, `+${v} Gems`, '#e879f9', b.owner, oy); oy += 14; }
+      if (b._faAcc >= 1) { const v = Math.floor(b._faAcc); b._faAcc -= v; addResText(state, b.x, b.y, `+${v} Faith`, '#fef08a', b.owner, oy); oy += 14; }
+      if (b._slAcc >= 1) { const v = Math.floor(b._slAcc); b._slAcc -= v; addResText(state, b.x, b.y, `+${v} Steel`, '#94a3b8', b.owner, oy); oy += 14; }
     }
   }
 
@@ -1717,10 +1750,10 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
             if (def.range > 40) {
               sfxAt(state, 'bow', u.x, u.y);
               const pSz = def.projSize || (def.splash ? 7 : 5), pCol = def.projColor || (def.splash ? '#fb923c' : '#4ade80'), pSpd = def.projSpd || 320;
-              state.projectiles.push({ owner:3, x:u.x, y:u.y, target:wTgt, tx:wTgt.x, ty:wTgt.y, isB:false, isProp:false, spd:pSpd, dmg:u.dmg, cls:def.cls, ap:def.ap, splash:def.splash || 0, color:pCol, pw:pSz, ph:def.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)), burnDps: def.burnDps || 0, burnDur: def.burnDur || 0, freeze: def.freeze || 0, chain: def.chain || 0, chainRange: def.chainRange || 130, chainMult: def.chainMult || 0.75 });
+              state.projectiles.push({ owner:3, x:u.x, y:u.y, target:wTgt, tx:wTgt.x, ty:wTgt.y, isB:false, isProp:false, spd:pSpd, dmg:u.dmg, cls:def.cls, ap:def.ap, splash:def.splash || 0, color:pCol, pw:pSz, ph:def.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)), attUnit:u, burnDps: def.burnDps || 0, burnDur: def.burnDur || 0, freeze: def.freeze || 0, chain: def.chain || 0, chainRange: def.chainRange || 130, chainMult: def.chainMult || 0.75 });
             } else {
               applyDmg(data, state, wTgt, u.dmg, def.cls, def.ap, false, 3, true, u);
-              if (def.chain > 0) triggerChainLightning(data, state, wTgt, false, u.dmg, 3, def.chain, def.chainRange || 130, def.chainMult || 0.75, def);
+              if (def.chain > 0) triggerChainLightning(data, state, wTgt, false, u.dmg, 3, def.chain, def.chainRange || 130, def.chainMult || 0.75, def, u);
             }
           }
         } else { u.x += (dx / dist) * moveSpd * dt; u.y += (dy / dist) * moveSpd * dt; u.walkPhase += dt * 10; }
@@ -1854,10 +1887,10 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
                 addRing(state, tgt.x, tgt.y, def.splash / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', tgt.x, tgt.y);
                 forEachUnitInRadius(state, tgt.x, tgt.y, def.splash, e => { if (e.owner !== u.owner) applyDmg(data, state, e, dmg, def.cls, def.ap, false, u.owner, false, u); });
                 for (const b of state.buildings) if (b.owner !== u.owner && distToBldg(b, tgt.x, tgt.y) <= def.splash) applyDmg(data, state, b, dmg, def.cls, def.ap, true, u.owner, false, u);
-                if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75, def);
+                if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75, def, u);
               } else {
                 applyDmg(data, state, tgt, dmg, def.cls, def.ap, isB, u.owner, true, u);
-                if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75, def);
+                if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75, def, u);
               }
             }
           } else {
@@ -1978,13 +2011,13 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           applyFreeze(e, p.freeze);
         });
         for (const b of state.buildings) if (b.owner !== p.owner && distToBldg(b, p.tx, p.ty) <= p.splash) applyDmg(data, state, b, p.dmg, p.cls, p.ap, true, p.owner, false, p.attUnit);
-        if (p.chain > 0 && p.target && !p.isProp) triggerChainLightning(data, state, p.target, p.isB, p.dmg, p.owner, p.chain, p.chainRange || 130, p.chainMult || 0.75, p);
+        if (p.chain > 0 && p.target && !p.isProp) triggerChainLightning(data, state, p.target, p.isB, p.dmg, p.owner, p.chain, p.chainRange || 130, p.chainMult || 0.75, p, p.attUnit || null);
       } else if (p.isProp) {
         if (p.target && p.target.hp > 0) applyPropDmg(state, p.target, p.dmg, p.cls, p.ap, p.owner, p.attUnit);
       } else if (p.target && p.target.hp > 0 && p.target.owner !== p.owner) {
         applyDmg(data, state, p.target, p.dmg, p.cls, p.ap, p.isB, p.owner, true, p.attUnit, p.burnDps || 0, p.burnDur || 0);
         if (!p.isB) applyFreeze(p.target, p.freeze);
-        if (p.chain > 0) triggerChainLightning(data, state, p.target, p.isB, p.dmg, p.owner, p.chain, p.chainRange || 130, p.chainMult || 0.75, p);
+        if (p.chain > 0) triggerChainLightning(data, state, p.target, p.isB, p.dmg, p.owner, p.chain, p.chainRange || 130, p.chainMult || 0.75, p, p.attUnit || null);
       }
       state.projectiles.splice(i, 1);
     } else { p.x += (dx / d) * p.spd * dt; p.y += (dy / d) * p.spd * dt; }
@@ -1999,6 +2032,9 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     if (!dead.length) break;
     state.sh.dirty = true;
     for (const u of dead) {
+      if ((u.owner === 1 || u.owner === 2) && state.faith) {
+        state.faith[u.owner] = Math.max(0, state.faith[u.owner] - 1);
+      }
       const def = data.UNITS[u.unitId];
       if (u.isWave) {
         state.gold[1] += (u.isBoss ? 35 : (def?.titan ? 4 : 1.5)) * (bns[1]?.bounty || 1);
