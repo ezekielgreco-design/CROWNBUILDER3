@@ -40,7 +40,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
     tw: state.mapTowers.map(t => [t.p1 ? 1 : 0, t.p2 ? 1 : 0, t.bonus]),
     dp: [...state.destroyedProps],
     g: state.gold[2], inc: state.income[2], wh: state.wheat[2], whi: state.wheatInc[2],
-    st: state.stone[2], sti: state.stoneInc[2], lb: state.lumber[2], fd: state.food[2], fdi: state.foodInc[2], gm: state.gem[2], gmi: state.gemInc[2], fa: state.faith[2], fai: state.faithInc[2], sl: state.steel[2], sli: state.steelInc[2], gu: p2.gemsUsed || 0, tb: state.towerBonus[2],
+    st: state.stone[2], sti: state.stoneInc[2], lb: state.lumber[2], lbi: state.lumberInc[2], fd: state.food[2], fdi: state.foodInc[2], gm: state.gem[2], gmi: state.gemInc[2], fa: state.faith[2], fai: state.faithInc[2], sl: state.steel[2], sli: state.steelInc[2], gu: p2.gemsUsed || 0, tb: state.towerBonus[2],
     p2: { h:p2.hand, hl:p2.hl || 0, la:p2.la || 0, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop, rt:p2.rerollTier || 0 },
     ev: state.netEvents, over: state.over ? (state.buildings.some(b => b.owner === 1) ? 1 : 2) : 0
   }, !hasCrit);
@@ -107,10 +107,11 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   state.gold[2] = m.g; state.income[2] = m.inc;
   if (m.wh !== undefined) { state.wheat[2] = m.wh; state.wheatInc[2] = m.whi || 0; }
   if (m.st !== undefined) { state.stone[2] = m.st; state.stoneInc[2] = m.sti || 0; }
-  if (m.lb !== undefined) state.lumber[2] = m.lb;
+  if (m.lb !== undefined) { state.lumber[2] = m.lb; state.lumberInc[2] = m.lbi || 0; }
   state.towerBonus[2] = m.tb;
-   state.food[2] = m.fd || 0; state.foodInc[2] = m.fdi || 0; state.gem[2] = m.gm || 0; state.gemInc[2] = m.gmi || 0; state.p[2].gemsUsed = m.gu || 0;
+  state.food[2] = m.fd || 0; state.foodInc[2] = m.fdi || 0; state.gem[2] = m.gm || 0; state.gemInc[2] = m.gmi || 0; state.p[2].gemsUsed = m.gu || 0;
   state.faith[2] = Math.max(0, m.fa || 0); state.faithInc[2] = m.fai || 0; state.steel[2] = m.sl || 0; state.steelInc[2] = m.sli || 0;
+
   const p2 = state.p[2];
   const nextRt = m.p2.rt || 0;
   const handChanged = JSON.stringify(p2.hand) !== JSON.stringify(m.p2.h) || JSON.stringify(p2.shop) !== JSON.stringify(m.p2.sh) || (p2.rerollTier || 0) !== nextRt;

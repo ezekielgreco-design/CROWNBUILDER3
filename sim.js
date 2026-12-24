@@ -195,7 +195,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
     gem: { 1: 0, 2: 0 }, gemInc: { 1: 0, 2: 0 },
     faith: { 1: 0, 2: 0 }, faithInc: { 1: 0, 2: 0 },
     steel: { 1: 0, 2: 0 }, steelInc: { 1: 0, 2: 0 },
-    lumber: { 1: 0, 2: 0 },
+    lumber: { 1: 0, 2: 0 }, lumberInc: { 1: 0, 2: 0 },
     towerBonus: { 1: 0, 2: 0 }, peaceful: { 1: false, 2: false }, drawMult: { 1: 1, 2: 1 },
     bonuses: {
       1:{ dmg:1, gold:1, siege:1, spawn:1, move:1, armor:0, hpMult:1, atkSpd:1, range:1, regen:0, drawSpd:1, overheal:0, bounty:1, thorns:0 },
@@ -644,7 +644,7 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
     homeId: homeBldg ? homeBldg.id : null, homeX: homeBldg ? homeBldg.x : ux, homeY: homeBldg ? homeBldg.y : uy,
     wanderX: ux, wanderY: uy, wanderTimer: Math.random() * 2,
     dropT: fromCard ? 0 : 1, dropDur: 0.28, landed: !fromCard,
-    isWave: false, isBoss: false, combatIdleT: 0, targetPropId: null, minerStallT: 0
+    isWave: false, isBoss: false, combatIdleT: 0, targetPropId: null, minerStallT: 0, minerScanCd: 0
   };
   state.units.push(u);
   insertUnitInGrid(state, state.units.length - 1);
@@ -677,7 +677,7 @@ function pickWavePortals(state, count) {
   const crystals = state.buildings.filter(b => b.cardId === 'crystal');
   const anchors = crystals.length ? crystals : state.buildings.filter(b => b.owner === 1);
   const portals = [];
-  const minDist = 48;
+  const minDist = Math.min(48, Math.floor(state.cols * 0.14));
   const okSpot = (gx, gy, strictLand) => {
     if (gx < 10 || gx >= state.cols - 14 || gy < 10 || gy >= state.rows - 14) return false;
     if (anchors.some(c => Math.hypot((gx + 2) - (c.gx + c.w / 2), (gy + 2) - (c.gy + c.h / 2)) < minDist)) return false;
@@ -1445,7 +1445,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
   const prof = AI_PROFILES[state.diff], inc = { 1:0.6, 2: (state.pvpMode || state.gameMode === 'defense') ? 0.6 : prof.baseInc };
   const whInc = { 1:0, 2:0 }, stInc = { 1:0, 2:0 }, drawMult = { 1:1, 2:1 };
-  const fdInc = { 1: 0, 2: 0 }, gmInc = { 1: 0, 2: 0 }, faInc = { 1: 0, 2: 0 }, slInc = { 1: 0, 2: 0 };
+  const fdInc = { 1: 0, 2: 0 }, gmInc = { 1: 0, 2: 0 }, faInc = { 1: 0, 2: 0 }, slInc = { 1: 0, 2: 0 }, lbInc = { 1: 0, 2: 0 };
   const econTrack = [];
   for (const b of state.buildings) {
     if (b.dropT !== undefined && b.dropT < b.dropDur) {
@@ -1461,8 +1461,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     const c = getStructDef(data, b.cardId); if (!c) continue;
     if (c.drawSpd) bns[b.owner].drawSpd += c.drawSpd;
     if (c.opDrawSlow) drawMult[b.owner === 1 ? 2 : 1] *= Math.max(0.1, 1 - c.opDrawSlow);
-    if (c.bType === 'econ' || c.foodIncome || c.gemIncome || c.faithIncome || c.steelIncome) {
-      const eco = c.bType === 'econ' ? 1 : 0; // other building types only produce apples/gems/faith/steel
+    if (c.bType === 'econ' || c.foodIncome || c.gemIncome || c.faithIncome || c.steelIncome || c.lumberIncome) {
+      const eco = c.bType === 'econ' ? 1 : 0; // other building types only produce apples/gems/faith/steel/lumber
       const wm = adjBldgs(state, b, o => (getStructDef(data, o.cardId)?.adjGold || 0) > 0);
       const m = 1 + wm.reduce((s, w) => s + getStructDef(data, w.cardId).adjGold, 0);
       const veinMult = ((c.veinHalf || b.cardId === 'mine') && !mineOnVein(state, b)) ? 0.5 : 1.0;
@@ -1472,12 +1472,15 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       const sBase = eco * (c.stoneIncome || 0) * m * aiMult;
       const fBase = (c.foodIncome || 0) * m * aiMult, mBase = (c.gemIncome || 0) * m * aiMult;
       const faBase = (c.faithIncome || 0) * m * aiMult, slBase = (c.steelIncome || 0) * m * aiMult;
+      const lbBase = (c.lumberIncome || 0) * m * aiMult;
       fdInc[b.owner] += fBase; gmInc[b.owner] += mBase;
-      faInc[b.owner] += faBase; slInc[b.owner] += slBase;
+      faInc[b.owner] += faBase; slInc[b.owner] += slBase; lbInc[b.owner] += lbBase;
       inc[b.owner] += gBase;
       whInc[b.owner] += wBase;
       stInc[b.owner] += sBase;
-      if (b.owner === 1 || state.pvpMode === 'host') econTrack.push({ b, gBase, wBase, sBase, fBase, mBase, faBase, slBase });
+      if (b.owner === 1 || state.pvpMode === 'host' || b.cardId === 'smithy') {
+        econTrack.push({ b, gBase, wBase, sBase, fBase, mBase, faBase, slBase, lbBase });
+      }
     }
     if (c.bType === 'barracks' && c.unit && data.UNITS[c.unit]) {
       const cl = adjBldgs(state, b, o => (getStructDef(data, o.cardId)?.adjSpawn || 0) > 0), iv = c.interval || 9.0;
@@ -1589,13 +1592,15 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   state.gemInc = gmInc; state.gem[1] += gmInc[1] * dt; state.gem[2] += gmInc[2] * dt;
   state.faithInc = faInc; state.faith[1] = Math.max(0, state.faith[1] + faInc[1] * dt); state.faith[2] = Math.max(0, state.faith[2] + faInc[2] * dt);
   state.steelInc = slInc; state.steel[1] += slInc[1] * dt; state.steel[2] += slInc[2] * dt;
+  state.lumberInc = lbInc; state.lumber[1] += lbInc[1] * dt; state.lumber[2] += lbInc[2] * dt;
   if ((state.foodTick += dt) >= 3) { state.foodTick -= 3; eatApples(data, state); }
 
-  for (const { b, gBase, wBase, sBase, fBase, mBase, faBase, slBase } of econTrack) {
+  for (const { b, gBase, wBase, sBase, fBase, mBase, faBase, slBase, lbBase } of econTrack) {
     b._fAcc = (b._fAcc || 0) + fBase * dt;
     b._mAcc = (b._mAcc || 0) + mBase * dt;
     b._faAcc = (b._faAcc || 0) + faBase * dt;
     b._slAcc = (b._slAcc || 0) + slBase * dt;
+    b._lbAcc = (b._lbAcc || 0) + lbBase * dt;
     const gRate = gBase * bns[b.owner].gold;
     b._gAcc = (b._gAcc || 0) + gRate * dt;
     b._wAcc = (b._wAcc || 0) + wBase * dt;
@@ -1609,7 +1614,23 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       if (b._fAcc >= 1) { const v = Math.floor(b._fAcc); b._fAcc -= v; addResText(state, b.x, b.y, `+${v} Apples`, '#f87171', b.owner, oy); oy += 14; }
       if (b._mAcc >= 1) { const v = Math.floor(b._mAcc); b._mAcc -= v; addResText(state, b.x, b.y, `+${v} Gems`, '#e879f9', b.owner, oy); oy += 14; }
       if (b._faAcc >= 1) { const v = Math.floor(b._faAcc); b._faAcc -= v; addResText(state, b.x, b.y, `+${v} Faith`, '#fef08a', b.owner, oy); oy += 14; }
-      if (b._slAcc >= 1) { const v = Math.floor(b._slAcc); b._slAcc -= v; addResText(state, b.x, b.y, `+${v} Steel`, '#94a3b8', b.owner, oy); oy += 14; }
+      if (b._lbAcc >= 1) { const v = Math.floor(b._lbAcc); b._lbAcc -= v; addResText(state, b.x, b.y, `+${v} Lumber`, '#a3e635', b.owner, oy); oy += 14; }
+      if (b._slAcc >= 1) {
+        let v = Math.floor(b._slAcc);
+        b._slAcc -= v;
+        let usedL = 0, usedS = 0;
+        if (b.cardId === 'smithy' && state.lumber[b.owner] >= 2 && state.stone[b.owner] >= 1) {
+          state.lumber[b.owner] -= 2;
+          state.stone[b.owner] -= 1;
+          state.steel[b.owner] += 1;
+          v += 1;
+          usedL = 2;
+          usedS = 1;
+        }
+        addResText(state, b.x, b.y, `+${v} Steel`, '#94a3b8', b.owner, oy); oy += 14;
+        if (usedL) { addResText(state, b.x, b.y, `-${usedL} Lumber`, '#a3e635', b.owner, oy); oy += 14; }
+        if (usedS) { addResText(state, b.x, b.y, `-${usedS} Stone`, '#cbd5e1', b.owner, oy); oy += 14; }
+      }
     }
   }
 
@@ -1854,7 +1875,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
             if (curPr && curPr.hp > 0) { tgt = curPr; isProp = true; }
             else u.targetPropId = null;
           }
-          if (!tgt) {
+          if (!tgt && (u.minerScanCd = (u.minerScanCd || 0) - dt) <= 0) {
+            u.minerScanCd = 1.5;
             let bestPr = null, bestD2 = 1200 * 1200;
             for (const pr of state.props) {
               if (pr.kind !== 'rock' || pr.hp <= 0) continue;
@@ -1862,7 +1884,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
               const dx = pr.x - u.x, dy = pr.y - u.y, d2 = dx * dx + dy * dy;
               if (d2 < bestD2 && canWalkToProp(state, u.x, u.y, pr)) { bestD2 = d2; bestPr = pr; }
             }
-            if (bestPr) { u.targetPropId = bestPr.id; tgt = bestPr; isProp = true; u.minerStallT = 0; }
+            if (bestPr) { u.targetPropId = bestPr.id; tgt = bestPr; isProp = true; u.minerStallT = 0; u.minerScanCd = 0; }
           }
         }
       }

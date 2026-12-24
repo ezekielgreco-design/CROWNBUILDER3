@@ -20,16 +20,25 @@ window.ART = (() => {
 
   const IMG = {}, MASK_CACHE = {}, MIP_CACHE = {};
   const chunkCache = new Map();
-  const CHUNK_TILES = 20, CHUNK_SCALE = 2, CHUNK_PAD = 88, MAX_CHUNKS = 56;
+  const CHUNK_TILES = 20, CHUNK_SCALE = 2, CHUNK_PAD = 72, MAX_CHUNKS = 36;
   let lastTerrain = null, curHeights = null, curDepths = null, rebuildTimer = null;
+  let terrainLoadVer = 0, poolVer = -1, cachedPools = null, onDropCanvas = null;
+
+  function setTextureDropper(fn) { onDropCanvas = fn; }
+
+  function clearChunks() {
+    if (onDropCanvas) for (const ch of chunkCache.values()) if (ch?.cvs) onDropCanvas(ch.cvs);
+    chunkCache.clear();
+  }
 
   function scheduleRebuild() {
-    chunkCache.clear();
-    if (!lastTerrain || rebuildTimer) return;
+    if (!lastTerrain) return;
+    clearTimeout(rebuildTimer);
     rebuildTimer = setTimeout(() => {
       rebuildTimer = null;
+      clearChunks();
       if (lastTerrain) paintMinimap(lastTerrain);
-    }, 60);
+    }, 180);
   }
 
   const TERRAIN_SET = new Set(TERRAIN_KEYS);
@@ -39,7 +48,7 @@ window.ART = (() => {
     const im = new Image(); im.ok = false;
     im.onload = () => {
       im.ok = im.naturalWidth > 0;
-      if (im.ok && TERRAIN_SET.has(k)) scheduleRebuild();
+      if (im.ok && TERRAIN_SET.has(k)) { terrainLoadVer++; scheduleRebuild(); }
     };
     im.src = `assets/${k}.png`;
     IMG[k] = im;
@@ -53,8 +62,17 @@ window.ART = (() => {
 
   for (const k of KEYS) ensureSprite(k);
   const hasImg = k => { const im = ensureSprite(k); return !!(im && im.ok); };
-
   const getIcon = k => hasImg(k) ? IMG[k] : null;
+
+  function getTerrainPools() {
+    if (cachedPools && poolVer === terrainLoadVer) return cachedPools;
+    poolVer = terrainLoadVer;
+    const grassPool = ['grass1','grass1','grass2','grass3','grass4'].filter(hasImg);
+    const roadPool = ['road1','road1','road2'].filter(hasImg);
+    const waterPool = ['water1','water1','water2'].filter(hasImg);
+    cachedPools = { hasGrass: grassPool.length > 0, grassPool, roadPool, waterPool };
+    return cachedPools;
+  }
 
   function setLocalOwner(id) { LOCAL_OWNER = id; }
   function setHeights(heights, depths = null) { curHeights = heights; curDepths = depths; }
@@ -264,10 +282,7 @@ window.ART = (() => {
 
   function paintBlockSurface(g, t, col, r, span, ctxScale, yOff) {
     const { cols, rows, land, rocks, water } = t;
-    const hasGrass = hasImg('grass1') || hasImg('grass2') || hasImg('grass3') || hasImg('grass4');
-    const grassPool = ['grass1','grass1','grass2','grass3','grass4'].filter(hasImg);
-    const roadPool = ['road1','road1','road2'].filter(hasImg);
-    const waterPool = ['water1','water1','water2'].filter(hasImg);
+    const { hasGrass, grassPool, roadPool, waterPool } = getTerrainPools();
 
     const subs = [];
     for (let dy = 0; dy < span; dy++) for (let dx = 0; dx < span; dx++) {
@@ -281,8 +296,7 @@ window.ART = (() => {
       ? `rgba(255,255,255,${Math.min(0.10, (bz - 2) * 0.01)})`
       : (bz < 2 ? `rgba(0,0,0,${Math.min(0.06, (2 - bz) * 0.015)})` : null);
 
-    g.save();
-    if (yOff) g.translate(0, yOff);
+    if (yOff) { g.save(); g.translate(0, yOff); }
     for (const [sx, sy] of subs) {
       const sh = hash(sx, sy), p = gridToIso(sx + 0.5, sy + 0.5);
       if (water[sy][sx]) {
@@ -301,7 +315,7 @@ window.ART = (() => {
       drawIsoPoly(g, sx + 0.14, sy + 0.14, 0.72, 0.72, 'rgba(245, 196, 81, 0.05)', 'rgba(245, 196, 81, 0.16)', 0.75);
       if (rocks[sy][sx]) drawIsoPoly(g, sx, sy, 1, 1, 'rgba(28,44,44,0.45)', null);
     }
-    g.restore();
+    if (yOff) g.restore();
     return true;
   }
 
@@ -411,8 +425,10 @@ window.ART = (() => {
     const entry = { cvs: c, wx0, wy0, ww, wh };
     chunkCache.set(key, entry);
     if (chunkCache.size > MAX_CHUNKS) {
-      const oldest = chunkCache.keys().next().value;
-      chunkCache.delete(oldest);
+      const oldestKey = chunkCache.keys().next().value;
+      const oldest = chunkCache.get(oldestKey);
+      if (oldest?.cvs && onDropCanvas) onDropCanvas(oldest.cvs);
+      chunkCache.delete(oldestKey);
     }
     return entry;
   }
@@ -421,9 +437,8 @@ window.ART = (() => {
     if (!lastTerrain) return;
     const { cols, rows } = lastTerrain;
     const cxMax = Math.ceil(cols / CHUNK_TILES), cyMax = Math.ceil(rows / CHUNK_TILES);
-    const prevS = g.imageSmoothingEnabled, prevQ = g.imageSmoothingQuality;
+    const prevS = g.imageSmoothingEnabled;
     g.imageSmoothingEnabled = true;
-    g.imageSmoothingQuality = 'high';
 
     for (let cy = 0; cy < cyMax; cy++) {
       for (let cx = 0; cx < cxMax; cx++) {
@@ -440,7 +455,6 @@ window.ART = (() => {
     }
 
     g.imageSmoothingEnabled = prevS;
-    g.imageSmoothingQuality = prevQ;
   }
 
   function paintMinimap(t) {
@@ -472,7 +486,10 @@ window.ART = (() => {
     setGrid(cols, rows);
     if (heights) curHeights = heights;
     if (depths) curDepths = depths;
-    chunkCache.clear();
+    clearTimeout(rebuildTimer);
+    rebuildTimer = null;
+    clearChunks();
+    if (lastTerrain?.c && onDropCanvas) onDropCanvas(lastTerrain.c);
     const ws = getWorldSize(cols, rows), scale = 0.25;
     const c = document.createElement('canvas');
     c.width = Math.ceil(ws.w * scale);
@@ -487,7 +504,11 @@ window.ART = (() => {
     const cy0 = Math.max(0, Math.floor((gy0 - 4) / CHUNK_TILES));
     const cx1 = Math.floor((gx1 + 6) / CHUNK_TILES);
     const cy1 = Math.floor((gy1 + 6) / CHUNK_TILES);
-    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) chunkCache.delete(`${cx}_${cy}`);
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+      const key = `${cx}_${cy}`, hit = chunkCache.get(key);
+      if (hit?.cvs && onDropCanvas) onDropCanvas(hit.cvs);
+      chunkCache.delete(key);
+    }
     if (lastTerrain) paintMinimap(lastTerrain);
   }
 
@@ -793,14 +814,12 @@ window.ART = (() => {
     g.imageSmoothingEnabled = true;
     g.imageSmoothingQuality = 'high';
     const sky = { econ:'#1c3329', barracks:'#162c3d', support:'#173330', unit:'#142b3b', titan:'#29183d', spell:'#3b1822' }[c.bType] || '#1a2836';
-    // background: soft top-to-bottom gradient in the card type's color
     const bg = g.createLinearGradient(0, 0, 0, H);
     bg.addColorStop(0, sky); bg.addColorStop(1, '#0d151b');
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
 
     const key = c.sprite || (c.kind === 'building' ? c.id : (c.kind === 'unit' ? c.unit : c.id));
     if (hasImg(key)) {
-      // spells: cover the whole frame with a slight overfill; the canvas edges crop the excess
       if (c.kind !== 'unit' && c.kind !== 'building') {
         const im = IMG[key], s = Math.max(W / im.naturalWidth, H / im.naturalHeight) * 1.06;
         const w = im.naturalWidth * s, h = im.naturalHeight * s;
@@ -848,7 +867,7 @@ window.ART = (() => {
   }
 
   return {
-    ISO_W, ISO_H, ELEV_PX, hasFreezeCube: true, getIcon,
+    ISO_W, ISO_H, ELEV_PX, hasFreezeCube: true, getIcon, setTextureDropper,
     setGrid, getWorldSize, setLocalOwner, setHeights, registerSprites,
     gridToIso, isoToGrid, buildProps, drawProp, buildTerrain, drawTerrain, drawElevBlock,
     drawIsoPoly, drawIsoEllipse, drawMapTower, drawPortal, drawChest, drawBuilding, drawUnit, paintCardArt, invalidateArea

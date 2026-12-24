@@ -46,6 +46,7 @@ export const PROP_DEFS = {
 const hasVal = (v) => v !== undefined && v !== null && v !== '';
 const numVal = (v, def = 0) => (!hasVal(v) || Number.isNaN(Number(v))) ? def : Number(v);
 const boolVal = (v) => ['1', 'true', 'yes', 'y'].includes(String(v || '').trim().toLowerCase());
+const colVal = (r, ...keys) => { for (const k of keys) if (hasVal(r[k])) return r[k]; return ''; };
 
 export function parseCSV(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
@@ -133,6 +134,7 @@ export async function loadGameData() {
       foodIncome: numVal(r.food, 0), gemIncome: numVal(r.gem, 0),
  faithIncome: numVal(hasVal(r.Faith) ? r.Faith : (hasVal(r.faith) ? r.faith : r.faithIncome), 0),
       steelIncome: numVal(hasVal(r.Steel) ? r.Steel : (hasVal(r.steel) ? r.steel : r.steelIncome), 0),
+ lumberIncome: numVal(colVal(r, 'lumber', 'Lumber', 'wood', 'Wood', 'lumberIncome', 'woodIncome'), 0),
       drawSpd: numVal(r.drawSpd, 0), opDrawSlow: numVal(r.opDrawSlow, 0),
       unit: r.unit || '', count: Math.max(1, Math.floor(numVal(r.count, 1))),
       interval: hasVal(r.interval) ? Math.max(0.5, numVal(r.interval, 8.0)) : 0,
@@ -215,6 +217,7 @@ export async function loadGameData() {
 foodIncome: numVal(r.food, 0), gemIncome: numVal(r.gem, 0),
         faithIncome: numVal(hasVal(r.Faith) ? r.Faith : (hasVal(r.faith) ? r.faith : r.faithIncome), 0),
         steelIncome: numVal(hasVal(r.Steel) ? r.Steel : (hasVal(r.steel) ? r.steel : r.steelIncome), 0),
+ lumberIncome: numVal(colVal(r, 'lumber', 'Lumber', 'wood', 'Wood', 'lumberIncome', 'woodIncome'), 0),
         drawSpd: numVal(r.drawSpd, 0), opDrawSlow: numVal(r.opDrawSlow, 0),
         unit: card.unit || '', count: card.count || 1, interval: card.interval || 0,
         spawnCard: sc, cardCount: card.cardCount || 1, cardInterval: scIv, cardBurner: !!card.cardBurner,
@@ -247,7 +250,7 @@ foodIncome: numVal(r.food, 0), gemIncome: numVal(r.gem, 0),
   if (!STRUCTURES.crystal) {
     STRUCTURES.crystal = {
       id:'crystal', name:'Crown Crystal', bType:'support', w:7, h:7, hp:3000,
-       income:0, wheatIncome:0, stoneIncome:0, foodIncome:0, gemIncome:0, faithIncome:0, steelIncome:0, drawSpd:0, opDrawSlow:0,
+       income:0, wheatIncome:0, stoneIncome:0, foodIncome:0, gemIncome:0, faithIncome:0, steelIncome:0, lumberIncome:0, drawSpd:0, opDrawSlow:0,
       unit:'', count:1, interval:0, spawnCard:'', cardCount:1, cardInterval:0, cardBurner:false,
       buffCard:'', buffCardDmg:0, buffCardRad:0,
       range:0, dmg:0, cd:1, splash:0, healPerSec:0, healRadius:0,

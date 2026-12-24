@@ -1,4 +1,5 @@
 // game.js — Entry Point, Defense Mode Default, Card Buff UI, Topbar Tooltips, Input & Main Loop
+
 import { createGLContext } from './glcanvas.js';
 import { TILE, SOFT_HAND, DRAW_INT, CLS_TAG, PROP_DEFS, loadGameData } from './data.js';
 import {
@@ -549,12 +550,10 @@ function showTooltip(e) {
   if (hovU) {
     const def = data.UNITS[hovU.unitId], bns = state.bonuses[hovU.owner] || { dmg:1, move:1 };
     const own = hovU.isWave ? '<span style="color:var(--red)">Wave Mob</span>' : (hovU.owner === 3 ? '<span style="color:var(--gold)">Neutral</span>' : (hovU.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : '<span style="color:var(--red)">Enemy</span>'));
-    const faithMult = (hovU.owner === 1 || hovU.owner === 2) ? (1 + Math.max(0, state.faith?.[hovU.owner] || 0) * FAITH_DMG_PER) : 1;
-    const dmg = Math.round((hovU.dmg ?? def.dmg) * bns.dmg * faithMult * (hovU.bannerTimer > 0 ? 1.45 : 1));
+    const dmg = Math.round((hovU.dmg ?? def.dmg) * bns.dmg * (hovU.bannerTimer > 0 ? 1.45 : 1));
     const arm = hovU.armor ?? def.armor;
     const spd = hovU.slowTimer > 0 ? 0 : Math.round(def.spd * bns.move * (hovU.inWater ? 0.5 : (hovU.onRoad ? 1.12 : 1)) * (hovU.bannerTimer > 0 ? 1.5 : 1));
     const tags = [];
-    if (faithMult > 1) tags.push(`<span style="color:var(--gold)">Faith +${Math.round((faithMult - 1) * 100)}% DMG</span>`);
     if (hovU.isBoss) tags.push('<span style="color:var(--gold)">★ 3× Boss</span>');
     if (def.ap) tags.push('AP'); if (def.splash > 0) tags.push('Splash');
     if (def.flying) tags.push('<span style="color:var(--cyn)">Flying</span>');
@@ -1038,20 +1037,15 @@ function loop(now) {
     if (pwEl) { pwEl.style.display = (wh > 0 || whi > 0) ? '' : 'none'; document.getElementById('u-wh').textContent = Math.floor(wh); document.getElementById('u-wh-inc').textContent = `(+${whi.toFixed(1)}/s)`; }
     const st = state.stone[myId], sti = state.stoneInc[myId], psEl = document.getElementById('pill-stone');
     if (psEl) { psEl.style.display = (st > 0 || sti > 0) ? '' : 'none'; document.getElementById('u-st').textContent = Math.floor(st); document.getElementById('u-st-inc').textContent = `(+${sti.toFixed(1)}/s)`; }
-    for (const [key, have, rate] of [
-      ['food', state.food[myId], state.foodInc[myId]],
-      ['gem', state.gem[myId], state.gemInc[myId]],
-      ['faith', state.faith[myId], state.faithInc[myId]],
-      ['steel', state.steel[myId], state.steelInc[myId]]
-    ]) {
+    for (const [key, have, rate] of [['food', state.food[myId], state.foodInc[myId]], ['gem', state.gem[myId], state.gemInc[myId]]]) {
       const el = document.getElementById(`pill-${key}`); if (!el) continue;
       el.style.display = (have > 0 || rate > 0) ? '' : 'none';
       document.getElementById(`u-${key}`).textContent = Math.floor(have);
       document.getElementById(`u-${key}-inc`).textContent = `(+${rate.toFixed(1)}/s)`;
     }
     gemPopup(ps);
-    const lb = state.lumber[myId], plEl = document.getElementById('pill-lumber');
-    if (plEl) { plEl.style.display = lb > 0 ? '' : 'none'; document.getElementById('u-lb').textContent = Math.floor(lb); }
+    const lb = state.lumber[myId], lbi = state.lumberInc?.[myId] || 0, plEl = document.getElementById('pill-lumber');
+    if (plEl) { plEl.style.display = (lb > 0 || lbi > 0) ? '' : 'none'; document.getElementById('u-lb').textContent = Math.floor(lb); document.getElementById('u-lb-inc').textContent = `(+${lbi.toFixed(1)}/s)`; }
     document.getElementById('u-pop').textContent = state.units.filter(u => u.owner === myId).length;
     if (state.gameMode === 'defense' && state.td) {
       const td = state.td, waveEl = document.getElementById('u-wave');
