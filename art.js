@@ -18,11 +18,11 @@ window.ART = (() => {
     'gold','wheat','stone','lumber','charge','apple','gem' // econ popup icons
   ];
 
-  const IMG = {}, MASK_CACHE = {}, MIP_CACHE = {};
+  const IMG = {}, MASK_CACHE = {}, OUTLINE_CACHE = {}, MIP_CACHE = {};
   const chunkCache = new Map();
   const CHUNK_TILES = 20, CHUNK_SCALE = 2, CHUNK_PAD = 72, MAX_CHUNKS = 36;
   let lastTerrain = null, curHeights = null, curDepths = null, rebuildTimer = null;
-  let terrainLoadVer = 0, poolVer = -1, cachedPools = null, onDropCanvas = null;
+  let terrainLoadVer = 0, poolVer = -1, cachedPools = null, onDropCanvas = null, SHADOW_CVS = null;
 
   function setTextureDropper(fn) { onDropCanvas = fn; }
 
@@ -74,6 +74,19 @@ window.ART = (() => {
     return cachedPools;
   }
 
+  function getShadowSprite() {
+    if (SHADOW_CVS) return SHADOW_CVS;
+    const c = document.createElement('canvas');
+    c.width = 48; c.height = 24;
+    const sg = c.getContext('2d');
+    sg.fillStyle = '#080e10';
+    sg.beginPath();
+    sg.ellipse(24, 12, 22, 10, 0, 0, Math.PI * 2);
+    sg.fill();
+    SHADOW_CVS = c;
+    return c;
+  }
+
   function setLocalOwner(id) { LOCAL_OWNER = id; }
   function setHeights(heights, depths = null) { curHeights = heights; curDepths = depths; }
 
@@ -92,6 +105,31 @@ window.ART = (() => {
     mg.fillStyle = side === 1 ? '#38bdf8' : '#ff4d6d';
     mg.fillRect(0, 0, c.width, c.height);
     MASK_CACHE[ck] = c;
+    return c;
+  }
+
+  function getBakedUnit(key, im, owner, isWave, dw, dh) {
+    if (dw < 1 || dh < 1) return im;
+    const side = (owner === 1 || owner === 2 || (owner === 3 && isWave)) ? (owner === LOCAL_OWNER ? 1 : 2) : 0;
+    if (!side) return im;
+    const ck = `${key}_${side}_${dw}x${dh}`;
+    if (OUTLINE_CACHE[ck]) return OUTLINE_CACHE[ck];
+    const mask = getGlowMask(key, owner, isWave);
+    if (!mask) return im;
+    const pad = 2, S = 2;
+    const c = document.createElement('canvas');
+    c.width = (dw + pad * 2) * S;
+    c.height = (dh + pad * 2) * S;
+    const mg = c.getContext('2d');
+    mg.scale(S, S);
+    mg.imageSmoothingEnabled = false;
+    mg.globalAlpha = 0.28;
+    for (const [ox, oy] of [[-1.1,-1.1],[1.1,-1.1],[-1.1,1.1],[1.1,1.1]]) mg.drawImage(mask, pad + ox, pad + oy, dw, dh);
+    mg.globalAlpha = 0.75;
+    for (const [ox, oy] of [[-0.6,0],[0.6,0],[0,-0.6],[0,0.6]]) mg.drawImage(mask, pad + ox, pad + oy, dw, dh);
+    mg.globalAlpha = 1;
+    mg.drawImage(im, pad, pad, dw, dh);
+    OUTLINE_CACHE[ck] = c;
     return c;
   }
 
@@ -160,14 +198,14 @@ window.ART = (() => {
   }
 
   function drawImgResampled(g, im, dx, dy, dw, dh, key = null, ctxScale = 1) {
-    const targetPx = dw * ctxScale;
-    const src = getMipSrc(key, im, targetPx);
-    const prevS = g.imageSmoothingEnabled, prevQ = g.imageSmoothingQuality;
-    g.imageSmoothingEnabled = true;
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(src, dx, dy, dw, dh);
-    g.imageSmoothingEnabled = prevS;
-    g.imageSmoothingQuality = prevQ;
+    const src = getMipSrc(key, im, dw * ctxScale);
+    if (!g.imageSmoothingEnabled) {
+      g.imageSmoothingEnabled = true;
+      g.drawImage(src, dx, dy, dw, dh);
+      g.imageSmoothingEnabled = false;
+    } else {
+      g.drawImage(src, dx, dy, dw, dh);
+    }
   }
 
   function drawGroundTile(g, key, gx, gy, span, ctxScale = 1, yOff = 0) {
@@ -387,6 +425,8 @@ window.ART = (() => {
     c.width = Math.ceil(ww * CHUNK_SCALE);
     c.height = Math.ceil(wh * CHUNK_SCALE);
     const g = c.getContext('2d');
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
     g.save();
     g.scale(CHUNK_SCALE, CHUNK_SCALE);
     g.translate(-wx0, -wy0);
@@ -674,15 +714,19 @@ window.ART = (() => {
     const isAir = u.unitId === 'airship';
     const spriteKey = def.sprite || u.unitId;
     const prevS = g.imageSmoothingEnabled;
-    g.imageSmoothingEnabled = false;
 
     if (u.inWater && shadowY === iy) {
       g.strokeStyle = 'rgba(165,243,252,0.75)'; g.lineWidth = 1.4;
       g.beginPath(); g.ellipse(ix, shadowY + 2, def.r * 0.75, def.r * 0.38, 0, 0, Math.PI * 2); g.stroke();
     } else {
-      g.fillStyle = isAir ? 'rgba(8,14,16,0.32)' : 'rgba(8,14,16,0.45)';
-      g.beginPath(); g.ellipse(ix, shadowY + 2, def.r * (isAir ? 0.85 : 0.65), def.r * (isAir ? 0.42 : 0.32), 0, 0, Math.PI * 2); g.fill();
+      const rx = def.r * (isAir ? 0.85 : 0.65), ry = def.r * (isAir ? 0.42 : 0.32);
+      g.save();
+      g.globalAlpha = isAir ? 0.32 : 0.45;
+      g.drawImage(getShadowSprite(), Math.round(ix - rx), Math.round(shadowY + 2 - ry), Math.round(rx * 2), Math.round(ry * 2));
+      g.restore();
     }
+
+    g.imageSmoothingEnabled = false;
 
     if (hasImg(spriteKey)) {
       const im = IMG[spriteKey];
@@ -691,19 +735,13 @@ window.ART = (() => {
       const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
       const lift = isAir ? 7 : 0;
       const dx = Math.round(-w / 2), dy = Math.round(-h + 3 - lift), dw = Math.round(w), dh = Math.round(h);
-      const mask = (u.owner === 1 || u.owner === 2 || (u.owner === 3 && isWave)) ? getGlowMask(spriteKey, u.owner, isWave) : null;
+      const baked = getBakedUnit(spriteKey, im, u.owner, isWave, dw, dh);
 
       g.save();
       g.translate(Math.round(ix), Math.round(iy + bob));
       g.scale(u.facing, 1);
-      if (mask) {
-        g.globalAlpha = 0.28;
-        for (const [ox, oy] of [[-1.1,-1.1],[1.1,-1.1],[-1.1,1.1],[1.1,1.1]]) g.drawImage(mask, dx + ox, dy + oy, dw, dh);
-        g.globalAlpha = 0.75;
-        for (const [ox, oy] of [[-0.6,0],[0.6,0],[0,-0.6],[0,0.6]]) g.drawImage(mask, dx + ox, dy + oy, dw, dh);
-        g.globalAlpha = 1;
-      }
-      g.drawImage(im, dx, dy, dw, dh);
+      if (baked !== im) g.drawImage(baked, dx - 2, dy - 2, dw + 4, dh + 4);
+      else g.drawImage(im, dx, dy, dw, dh);
       g.restore();
       drawUnitOverlays(g, u, def, ix, iy, bob);
       g.imageSmoothingEnabled = prevS;

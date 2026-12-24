@@ -1,4 +1,4 @@
-// glcanvas.js — Batched WebGL2 2D Context Subset with Context-Loss Recovery, Pre-Allocated VBO & Texture Lifecycle
+// glcanvas.js — Batched WebGL2 2D Context Subset with Context-Loss Recovery, Pre-Allocated VBO & Fast Quad Path
 export function createGLContext(cvs) {
   const gl = cvs.getContext('webgl2', { alpha: false, antialias: true });
   if (!gl) return null;
@@ -145,8 +145,26 @@ export function createGLContext(cvs) {
     tri(ax, ay, cx, cy, dx, dy, 0, 0, 1, 1, 0, 1, col, slot);
   }
 
-  // ear clipping, because some art polygons (wings etc.) are concave
+  // Fast path for triangles & convex 4-point quads; ear clipping for concave / >4-point polygons
   function fillPoly(pts, col) {
+    const len = pts.length;
+    if (len < 3) return;
+    if (len === 3) {
+      solid(pts[0][0], pts[0][1], pts[1][0], pts[1][1], pts[2][0], pts[2][1], col);
+      return;
+    }
+    if (len === 4) {
+      const a = pts[0], b = pts[1], c = pts[2], d = pts[3];
+      const c1 = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      const c2 = (c[0] - b[0]) * (d[1] - c[1]) - (c[1] - b[1]) * (d[0] - c[0]);
+      const c3 = (d[0] - c[0]) * (a[1] - d[1]) - (d[1] - c[1]) * (a[0] - d[0]);
+      const c4 = (a[0] - d[0]) * (b[1] - a[1]) - (a[1] - d[1]) * (b[0] - a[0]);
+      if ((c1 >= 0 && c2 >= 0 && c3 >= 0 && c4 >= 0) || (c1 <= 0 && c2 <= 0 && c3 <= 0 && c4 <= 0)) {
+        solid(a[0], a[1], b[0], b[1], c[0], c[1], col);
+        solid(a[0], a[1], c[0], c[1], d[0], d[1], col);
+        return;
+      }
+    }
     const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     const p = pts.slice(), area = p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0);
     for (let guard = p.length * 2; p.length > 2 && guard > 0; guard--) {

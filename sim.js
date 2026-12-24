@@ -1,4 +1,3 @@
-
 // sim.js — Core Simulation, Defense Wave Director, Shop Reroll Economy, Card Buffs, Terrain Modifiers & AI
 import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, REROLL_BASE, TOWER_DEFS, AI_PROFILES, parseSpellEffects } from './data.js';
 import { mulberry32, shuffle, generateProceduralMap, ensurePortalTerrain } from './mapgen.js';
@@ -186,7 +185,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
     cols, rows, ww: cols * TILE, wh: rows * TILE,
     pvpMode: mode, gameMode: activeMode, myId, opId, netEvents: [],
     time: 0, over: false, diff, seed, land, rocks, water, roads, heights, depths,
-    props, destroyedProps: new Set(),
+    props, destroyedProps: new Set(), bldgVer: 1,
     gold: { 1: 75, 2: mode ? 75 : prof.startGold },
     income: { 1: 0.6, 2: mode ? 0.6 : prof.baseInc },
     wheat: { 1: 0, 2: 0 }, wheatInc: { 1: 0, 2: 0 },
@@ -390,6 +389,7 @@ export function placeBuilding(data, state, owner, structId, gx, gy, free = false
     dropT: free ? 1 : 0, dropDur: 0.28, landed: !!free
   };
   state.buildings.push(bObj);
+  state.bldgVer = (state.bldgVer || 0) + 1;
   for (const v of state.veins) {
     if (!v.covered && rectsNear(bObj, v, 0)) {
       v.covered = true;
@@ -525,7 +525,14 @@ export function recomputeFlow(state, data = null) {
   if (needT2) runFlowJob(state, 't2'); else { state.flowTitan[2] = null; state.flowTitan[3] = null; }
 }
 
-const adjBldgs = (state, b, fn) => state.buildings.filter(o => o.owner === b.owner && o.id !== b.id && rectsNear(b, o, 2) && (!fn || fn(o)));
+const adjBldgs = (state, b, fn) => {
+  const ver = state.bldgVer || 0;
+  if (b._adjVer !== ver || !b._adj) {
+    b._adj = state.buildings.filter(o => o.owner === b.owner && o.id !== b.id && rectsNear(b, o, 2));
+    b._adjVer = ver;
+  }
+  return fn ? b._adj.filter(fn) : b._adj;
+};
 
 const SH_CELL = 80;
 function buildSpatialGrid(state) {
@@ -1683,15 +1690,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     if (u.bannerTimer > 0) u.bannerTimer -= dt;
     const frozen = u.slowTimer > 0;
     if (frozen) { u.slowTimer -= dt; if (u.slowTimer < 0) u.slowTimer = 0; }
-if ((u.owner === 1 || u.owner === 2) && def.faithIncome > 0) {
-      faInc[u.owner] += def.faithIncome;
-      state.faith[u.owner] = Math.max(0, state.faith[u.owner] + def.faithIncome * dt);
-      u._faAcc = (u._faAcc || 0) + def.faithIncome * dt;
-      if ((u._prodT = (u._prodT || 0) + dt) >= 1.2) {
-        u._prodT -= 3.0;
-        if (u._faAcc >= 1) { const v = Math.floor(u._faAcc); u._faAcc -= v; addResText(state, u.x, u.y, `+${v} Faith`, '#fef08a', u.owner, 0); }
-      }
-    }
+
     if (u.charmTimer > 0) {
       u.charmTimer -= dt;
       if (u.charmTimer <= 0) {
@@ -1722,6 +1721,16 @@ if ((u.owner === 1 || u.owner === 2) && def.faithIncome > 0) {
     }
 
     if (frozen) { u._px = u.x; u._py = u.y; continue; }
+
+    if ((u.owner === 1 || u.owner === 2) && def.faithIncome > 0) {
+      faInc[u.owner] += def.faithIncome;
+      state.faith[u.owner] = Math.max(0, state.faith[u.owner] + def.faithIncome * dt);
+      u._faAcc = (u._faAcc || 0) + def.faithIncome * dt;
+      if ((u._prodT = (u._prodT || 0) + dt) >= 1.2) {
+        u._prodT -= 3.0;
+        if (u._faAcc >= 1) { const v = Math.floor(u._faAcc); u._faAcc -= v; addResText(state, u.x, u.y, `+${v} Faith`, '#fef08a', u.owner, 0); }
+      }
+    }
 
     const haste = u.bannerTimer > 0 ? 1.5 : 1.0;
     const moveSpd = def.spd * haste * myBns.move * (u.inWater ? 0.5 : (u.onRoad ? 1.12 : 1.0));
@@ -2126,7 +2135,7 @@ if ((u.owner === 1 || u.owner === 2) && def.faithIncome > 0) {
     const b = state.buildings[i]; state.gold[b.owner === 1 ? 2 : 1] += 4;
     addRing(state, b.x, b.y, 2.0, '#fb7185'); spawnDust(state, b.x, b.y); sfxAt(state, 'destroy', b.x, b.y);
     const hadCardBuff = !!getStructDef(data, b.cardId)?.buffCard;
-    state.buildings.splice(i, 1); state.flow.timer = 0;
+    state.buildings.splice(i, 1); state.bldgVer = (state.bldgVer || 0) + 1; state.flow.timer = 0;
     if (hadCardBuff && b.owner === state.myId) ui.onHudDirty?.();
     if (state.gameMode === 'defense' && b.cardId === 'crystal') {
       const leftC = state.buildings.filter(x => x.cardId === 'crystal').length;
