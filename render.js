@@ -25,7 +25,7 @@ function econIcon(text) {
   return img ? { num: m[1].replace('+', ''), img } : null;
 }
 
-// Costs: colored box with outlined white text. Gains: colored text, no box. Centered on (x, y). Icon replaces the resource word when available.
+// Costs: outlined white text. Gains: colored text. Centered on (x, y). Icon replaces the resource word when available.
 // White silhouette of an icon, built once per image and used to outline it
 const ICON_SIL = new WeakMap();
 function iconSilhouette(img) {
@@ -50,18 +50,16 @@ function drawEconPopup(ctx, text, color, x, y) {
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   const h = 10, iw = econ ? Math.round(h * econ.img.naturalWidth / econ.img.naturalHeight) : 0;
   const tw = Math.ceil(ctx.measureText(label).width);
-  const cw = tw + (econ ? iw + 2 : 0), bw = cw + 6, bh = 12;
-  const left = Math.round(x - cw / 2), bx = left - 3, by = Math.round(y - bh / 2);
+  const cw = tw + (econ ? iw + 2 : 0);
+  const left = Math.round(x - cw / 2);
 
-  if (!isMinus) { // gains: plain colored text; costs get the box
+  if (!isMinus) { // gains: colored text with a drop shadow
     ctx.fillStyle = '#060a0d'; ctx.fillText(label, left + 1, y + 1);
     ctx.fillStyle = color;
-  } else {
-    ctx.fillStyle = RES_BOX_BG[color] || color;
-    ctx.fillRect(bx, by, bw, bh);
-    ctx.fillStyle = RES_BOX_TEXT;
+  } else { // costs: white with a dark outline; the fill covers the outline's inner half
     ctx.strokeStyle = '#091015'; ctx.lineWidth = 2; ctx.lineJoin = 'round';
-    ctx.strokeText(label, left, y); // dark outline; the fill below covers its inner half
+    ctx.strokeText(label, left, y);
+    ctx.fillStyle = '#ffffff';
   }
   ctx.fillText(label, left, y);
 
@@ -97,17 +95,6 @@ function isoSort(items) {
   for (let i = 0; i < n; i++) visit(i);
   return out;
 }
-
-const RES_BOX_TEXT = '#ffffff'; // Text color on cost boxes
-const RES_BOX_BG = {
-  '#f5c451': '#f5c451', // Gold (light gold)
-  '#fde047': '#fef08a', // Wheat (light yellow)
-  '#cbd5e1': '#e2e8f0', // Stone (light gray)
-  '#67e8f9': '#a5f3fc', // Charge (light cyan)
-  '#c4b5fd': '#ddd6fe'  // Chrono Charge (light purple)
-  ,'#f87171': '#fca5a5', // Apples
-  '#e879f9': '#f0abfc'  // Gems
-};
 
 const PX_FONT = {
   '0':['.##.','#..#','#..#','#..#','.##.'], '1':['.##.','#.#.','..#.','..#.','####'],

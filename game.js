@@ -1,10 +1,11 @@
 // game.js — Entry Point, Defense Mode Default, Card Buff UI, Topbar Tooltips, Input & Main Loop
-import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, CLS_TAG, PROP_DEFS, loadGameData } from './data.js';
+import { TILE, SOFT_HAND, DRAW_INT, CLS_TAG, PROP_DEFS, loadGameData } from './data.js';
 import {
   getStructDef, getCardBuffs, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein,
   findOpenSpot, canPlace, initMatch, giveCardToHand, playHandCard, reorderHandCard, removeFromHand,
   burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, addRing, sfxAt, stepSimulation
 } from './sim.js';
+import { encodeWorld, decodeWorld } from './share.js';
 import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
 import { isoToGridH, mmRect, draw } from './render.js';
 
@@ -144,6 +145,8 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
 
   ['b-pause','b-1x','b-2x'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !!mode; });
   document.getElementById('b-chill').classList.toggle('selected', isChill);
+  document.getElementById('b-share').style.display = isChill ? '' : 'none';
+  document.getElementById('share-modal').style.display = 'none';
   // Exactly one mode button is lit. The Endless button reads "Skirmish" while a regular AI match is running.
   const endlessBtn = document.getElementById('b-defense');
   endlessBtn.textContent = !mode && curGameMode === 'skirmish' ? '⚔ Skirmish' : '🛡 Endless';
@@ -224,10 +227,11 @@ function renderHUD() {
   // scroll position is kept relative to the centre so overflowing hands don't jump either
   const fromMid = hr.scrollLeft - (hr.scrollWidth - hr.clientWidth) / 2;
   hr.innerHTML = ''; sr.innerHTML = '';
-  document.getElementById('u-hc').textContent = `Hand ${ps.hand.length}/${MAX_HAND}`;
+  document.getElementById('u-hc').textContent = ps.hand.length;
   const dc = state.pvpMode === 'guest' ? (ps.drawCount ?? 15) : ps.drawPile.length;
   const ds = state.pvpMode === 'guest' ? (ps.discCount ?? 0) : ps.discardPile.length;
-  document.getElementById('u-deck').textContent = `${dc} | ${ds}`;
+  document.getElementById('u-deck').textContent = dc;
+  document.getElementById('u-disc').textContent = ds;
   document.getElementById('shop-gold').textContent = `(${Math.floor(state.gold[state.myId])}g)`;
 
   const rCost = getRerollCost(ps);
@@ -693,7 +697,7 @@ document.getElementById('b-pvp-join').onclick = () => window.NET.join(document.g
 document.getElementById('pvp-join-in').onkeydown = (e) => { if (e.key === 'Enter') window.NET.join(e.target.value); };
 document.getElementById('b-pvp-leave').onclick = () => { window.NET.close(); togglePvp(false); initGame(null, null, curGameMode); };
 
-const toggleShop = (force) => { shopOpen = force !== undefined ? force : !shopOpen; document.getElementById('shop-modal').style.display = shopOpen ? 'flex' : 'none'; if (shopOpen && state) renderHUD(); };
+const toggleShop = (force) => { const wasOpen = shopOpen; shopOpen = force !== undefined ? force : !shopOpen; if (wasOpen && !shopOpen) sfxUI('shopClose'); document.getElementById('shop-modal').style.display = shopOpen ? 'flex' : 'none'; if (shopOpen && state) renderHUD(); };
 const toggleMute = () => { if (!window.SFX) return; window.SFX.toggleMute(); document.getElementById('vol-sfx').value = window.SFX.getVolumes().sfx * 100; };
 
 function rerollShop() {
@@ -713,7 +717,31 @@ document.getElementById('b-chill').onclick = () => {
   if (state?.pvpMode) window.NET.close();
   initGame(null, null, 'chill');
 };
-document.getElementById('b-shop').onclick = () => toggleShop();
+let shopPopping = false;
+// the knock plays the instant the button goes down
+document.getElementById('b-shop').onpointerdown = (e) => { if (e.button === 0 && !shopPopping) sfxUI('shopOpen'); };
+document.getElementById('b-shop').onclick = (e) => {
+  if (shopPopping) return;
+  shopPopping = true;
+  if (e.detail === 0) sfxUI('shopOpen'); // pressed from the keyboard, so there was no pointerdown
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // squash down, spring up, settle
+    e.currentTarget.animate([
+      { transform:'translateY(5px) scale(1.04, 0.88)' },
+      { transform:'translateY(-4px) scale(0.97, 1.09)', offset:0.35 },
+      { transform:'translateY(1px) scale(1.02, 0.97)', offset:0.65 },
+      { transform:'none' }
+    ], { duration:280, easing:'ease-out' });
+    // the coin icon hops a beat behind the button
+    e.currentTarget.querySelector('.res-icon')?.animate([
+      { transform:'none' },
+      { transform:'translateY(-7px) rotate(-12deg)', offset:0.45 },
+      { transform:'none' }
+    ], { duration:260, delay:40, easing:'ease-out' });
+  }
+  // open after the pop, so the shop window doesn't hide it
+  setTimeout(() => { shopPopping = false; toggleShop(true); }, 150);
+};
 document.getElementById('b-shop-close').onclick = () => toggleShop(false);
 document.getElementById('shop-modal').onclick = e => { if (e.target.id === 'shop-modal') toggleShop(false); };
 document.getElementById('b-chest-skip').onclick = () => {
@@ -755,7 +783,7 @@ window.addEventListener('keydown', e => {
     }
   }
   if (e.code === 'KeyP' && !e.repeat && state) { state.peaceful[state.myId] = !state.peaceful[state.myId]; if (state.pvpMode === 'guest') window.NET.send({ type:'PEACE', val: state.peaceful[state.myId] }); sfxUI('order'); }
-  if ((e.code === 'Tab' && !e.altKey) || e.code === 'KeyB') { e.preventDefault(); if (!chestOpen) toggleShop(); }
+  if ((e.code === 'Tab' && !e.altKey) || e.code === 'KeyB') { e.preventDefault(); if (!chestOpen && !e.repeat) { if (!shopOpen) sfxUI('shopOpen'); toggleShop(); } }
   if (e.code === 'KeyM') toggleMute();
   if (e.code === 'Escape') { if (shopOpen) toggleShop(false); else if (state) state.selectedUnits.clear(); }
 });
@@ -767,6 +795,38 @@ document.getElementById('b-pause').onclick = () => { if (state && !state.pvpMode
 document.getElementById('b-1x').onclick = () => { if (state && !state.pvpMode) { speedMult = 1; document.getElementById('b-1x').classList.add('active'); document.getElementById('b-2x').classList.remove('active'); } };
 document.getElementById('b-2x').onclick = () => { if (state && !state.pvpMode) { speedMult = 2; document.getElementById('b-2x').classList.add('active'); document.getElementById('b-1x').classList.remove('active'); } };
 document.getElementById('b-guide').onclick = () => { const g = document.getElementById('guide'); g.style.display = g.style.display === 'block' ? 'none' : 'block'; };
+// ---- Save World codes (Peaceful only) ----
+const shareEl = id => document.getElementById(id);
+const shareSay = text => { shareEl('share-status').textContent = text; };
+// keep typing and pasting in the code boxes from firing game hotkeys
+for (const id of ['share-in', 'share-out']) for (const type of ['keydown', 'keyup']) shareEl(id).addEventListener(type, e => e.stopPropagation());
+
+shareEl('b-share').onclick = async () => {
+  shareEl('share-modal').style.display = 'flex';
+  shareEl('share-out').value = ''; shareEl('share-in').value = ''; shareSay('');
+  if (curGameMode !== 'chill') { shareEl('share-modal').style.display = 'none'; return; }
+  try { shareEl('share-out').value = await encodeWorld(state); }
+  catch { shareSay('Could not create a save code in this browser.'); }
+};
+shareEl('b-share-close').onclick = () => { shareEl('share-modal').style.display = 'none'; };
+shareEl('b-share-copy').onclick = () => {
+  const box = shareEl('share-out'); if (!box.value) return;
+  box.select();
+  navigator.clipboard?.writeText(box.value).then(() => shareSay('Copied!'), () => shareSay('Press Ctrl+C to copy.'));
+  if (!navigator.clipboard) shareSay('Press Ctrl+C to copy.');
+};
+shareEl('b-share-load').onclick = async () => {
+  let world;
+  try { world = await decodeWorld(shareEl('share-in').value); }
+  catch { shareSay("That code didn't work. Make sure you pasted all of it."); return; }
+  if (state.pvpMode) window.NET.close();
+  initGame(null, world.seed, world.gameMode === 'defense' ? 'defense' : (world.diff === 'chill' ? 'chill' : 'skirmish'));
+  state = world;
+  terrainCvs = window.ART.buildTerrain(state.cols, state.rows, state.land, state.rocks, state.water, state.veins, state.roads, state.heights, state.depths);
+  shareEl('share-modal').style.display = 'none';
+  renderHUD();
+};
+
 document.getElementById('b-reset').onclick = () => { if (state?.pvpMode) window.NET.close(); initGame(null, null, curGameMode); };
 document.getElementById('b-again').onclick = () => {
   if (!state?.pvpMode) { initGame(null, null, curGameMode); return; }

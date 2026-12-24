@@ -139,7 +139,7 @@ window.SFX = (() => {
     osc.start(t0); osc.stop(t0 + dur + 0.02);
   }
 
-  function noise(dur, filterFreq, q, vol, pan = 0) {
+  function noise(dur, filterFreq, q, vol, pan = 0, delay = 0) {
     if (!ensure() || vol <= 0.01) return;
     const len = Math.floor(ac.sampleRate * dur);
     const buf = ac.createBuffer(1, len, ac.sampleRate);
@@ -147,7 +147,7 @@ window.SFX = (() => {
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     const src = ac.createBufferSource(); src.buffer = buf;
     const flt = ac.createBiquadFilter(); flt.type = 'lowpass'; flt.frequency.value = filterFreq; flt.Q.value = q;
-    const g = ac.createGain(), t0 = ac.currentTime;
+    const g = ac.createGain(), t0 = ac.currentTime + delay;
     g.gain.setValueAtTime(vol, t0);
     g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
     if (ac.createStereoPanner) {
@@ -220,8 +220,20 @@ window.SFX = (() => {
     } else if (kind === 'buy') {
       tone(784, 784, 0.07, 'sine', 0.20, 0);
       tone(1046, 1175, 0.14, 'sine', 0.22, 0, 0.06);
+    } else if (kind === 'shopOpen') {
+      // a soft wooden "thock". Pitch varies a little each time.
+      const j = 0.94 + Math.random() * 0.12;
+      noise(0.035, 2200 * j, 2, 0.34, 0);
+      tone(340 * j, 150 * j, 0.09, 'triangle', 0.40, 0);
+    } else if (kind === 'shopClose') {
+      const j = 0.94 + Math.random() * 0.12;
+      noise(0.03, 1600 * j, 2, 0.18, 0);
+      tone(270 * j, 130 * j, 0.07, 'triangle', 0.22, 0);
     } else if (kind === 'reroll') {
-      tone(340, 520, 0.08, 'triangle', 0.15, 0);
+      // quiet rising chime
+      [784, 988, 1175, 1568, 1976].forEach((f, i) => {
+        tone(f, f, 0.3, 'sine', 0.045, 0, i * 0.045);
+      });
     } else if (kind === 'order') {
       tone(520, 640, 0.05, 'sine', 0.10, 0);
     } else if (kind === 'waveStart') {

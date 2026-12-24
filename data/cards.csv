@@ -20,7 +20,7 @@ banner,War Banner,spell,spell,70,,,,98,9,,,,buff,0,0,1,0,0,0,6,0,banner,45% Atk 
 repair,Field Repair,spell,spell,65,,,,98,,190,,,repair,0,0,1,0,0,0,5,0,repair,Heal 190 HP to buildings. Exhaust.,,,,,,
 wizardhome,Wizard's Tower,building,barracks,165,,,,,,,,,,0,0,0,0,0,0,6,0,wizardhome,Summons powerful wizards.,,,,,,
 hauntedtree,Haunted Tree,building,barracks,165,,,,,,,,,,0,0,0,0,0,0,6,0,hauntedtree,Conjures exploding ghosts.,,,,,,
-farm,Farm,building,econ,55,,,,,,,,,,0,0,0,0,0,2,5,0,farm,Generates +0.9g/s +0.8 Wheat/s.,,,,,,
+farm,Farm,building,econ,55,,,,,,,,,,0,0,0,0,0,2,5,0,farm,Produces wheat and food.,,,,,,
 mine,Gold Mine,building,econ,65,,,,,,,,,,0,0,0,0,0,1,5,0,mine,Generates +1g/s. Double on gold veins.,,,,,,
 spire,Arcane Spire,building,support,140,,,,,,,,,,0,0,0,0,0,0,5,0,spire,Long-range splash AP tower.,,,,,,
 assassins,Shadow Blades,unit,titan,155,assassin,3,,,,,,,,0,0,0,1,0,0,4.5,0,assassin,ELITE: 3 AP Assassins.,,,,,,

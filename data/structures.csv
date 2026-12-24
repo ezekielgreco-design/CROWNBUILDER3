@@ -1,7 +1,7 @@
 id,name,bType,w,h,hp,income,unit,count,interval,range,dmg,cd,splash,healPerSec,healRadius,adjGold,adjDmg,adjArmor,adjSpawn,tauntRadius,veinHalf,workerUnit,workerCount,projColor,projSize,projSpd,wheatIncome,stoneIncome,drawSpd,opDrawSlow,spawnCard,cardCount,cardInterval,cardBurner,buffCard,buffCardDmg,buffCardRad,gem,food
-farm,Farm,econ,4,4,220,0.9,,,,,,,,,,,,,,,,farmer,3,,,,0.8,0,,,,,,,,,,,0.3
+farm,Farm,econ,4,4,220,0.3,,,,,,,,,,,,,,,,farmer,3,,,,0.7,0,,,,,,,,,,,0.2
 mine,Gold Mine,econ,2,2,190,2,,,,,,,,,,,,,,,1,,,,,,,,,,,,,,,,,0.1,
-quarry,Quarry,econ,6,6,260,0.4,,,,,,,,,,,,,,,,miner,2,,,,0,1.6,,,,,,,,,,0.2,
+quarry,Quarry,econ,6,6,260,0.3,,,,,,,,,,,,,,,,miner,2,,,,0,1.6,,,,,,,,,,0.2,
 barracks,Barracks,barracks,4,4,290,,militia,2,12,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
 watchtower,Watchtower,support,2,2,250,,,,,170,16,0.95,,,,,,,,,,,,,5,390,,,,,,,,,1,,,,
 wall,Stone Wall,support,4,2,700,,,,,,,,,,,,,,,135,,,,,,,,,,,,,,,,,,,

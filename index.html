@@ -94,19 +94,32 @@
     box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), inset -2px -2px 0 rgba(0,0,0,0.55), 5px 5px 0 rgba(0,0,0,0.7);
   }
   #draw-bar-wrap {
-    width:100%; height:10px; background:#091015; border:2px solid var(--bd); padding:1px; overflow:hidden;
+    width:100%; height:20px; flex-shrink:0; background:#091015; border:2px solid var(--bd); padding:1px; overflow:hidden;
   }
   #draw-bar {
     height:100%; width:0%;
     background:repeating-linear-gradient(90deg, var(--cyn) 0px, var(--cyn) 6px, #38bdf8 6px, #38bdf8 8px);
   }
   #b-shop {
-    font-family:'Silkscreen', var(--px-head); background:#382a10; border:2px solid #d4a338; color:var(--gold); letter-spacing:0.04em;
-    padding:6px 10px; font-weight:400; font-size:16px; line-height:1.1; cursor:pointer;
-    box-shadow:inset 2px 2px 0 rgba(253,224,71,0.22), inset -2px -2px 0 rgba(0,0,0,0.55), 0 3px 0 #070b0e;
+    font-family:'Silkscreen', var(--px-head); background:var(--gold); border:3px solid #fff3c4; color:#2b1d03; letter-spacing:0.05em;
+    padding:9px 10px; font-weight:400; font-size:24px; line-height:1; cursor:pointer;
+    box-shadow:inset 3px 3px 0 rgba(255,255,255,0.45), inset -3px -3px 0 rgba(120,75,0,0.55), 0 6px 0 #6b4a0c;
+    margin-bottom:6px;
   }
-  #b-shop:hover { filter:brightness(1.16); transform:translateY(-1px); }
-  #b-shop:active { transform:translateY(2px); box-shadow:inset 2px 2px 0 rgba(0,0,0,0.45), 0 1px 0 #070b0e; }
+  #b-shop .res-icon { height:20px; vertical-align:-2px; }
+  #b-shop:hover { background:#ffd768; }
+  #b-shop:active { transform:translateY(4px); box-shadow:inset 3px 3px 0 rgba(120,75,0,0.45), 0 2px 0 #6b4a0c; }
+
+  .shop-actions { display:flex; gap:16px; justify-content:center; flex-wrap:wrap; margin-bottom:6px; }
+  .chunky {
+    font-family:'Silkscreen', var(--px-head); font-size:18px; line-height:1; letter-spacing:0.05em;
+    min-width:165px; padding:8px 12px; cursor:pointer; border:3px solid;
+    box-shadow:inset 3px 3px 0 rgba(255,255,255,0.4), inset -3px -3px 0 rgba(0,0,0,0.3), 0 6px 0 var(--edge);
+  }
+  .chunky:hover { filter:brightness(1.12); }
+  .chunky:active { transform:translateY(4px); box-shadow:inset 3px 3px 0 rgba(0,0,0,0.3), 0 2px 0 var(--edge); }
+  #b-reroll { --edge:#6b4a0c; background:var(--gold); border-color:#fff3c4; color:#2b1d03; }
+  #b-shop-close { --edge:#8f2438; background:var(--red); border-color:#ffe4e6; color:#3b0610; }
 
   #hand-row {
     display:flex; gap:10px; align-items:flex-end; pointer-events:auto;
@@ -172,7 +185,7 @@
   @keyframes card-wiggle { from { rotate:-1deg; translate:0 0; } to { rotate:1deg; translate:0 -1px; } }
   .gem-pop {
     position:fixed; z-index:96; pointer-events:none; transform:translateX(-50%); white-space:nowrap;
-    background:#f0abfc; color:#fff; padding:4px 8px; font:15px 'Silkscreen', monospace;
+    color:#fff; padding:4px 8px; font:15px 'Silkscreen', monospace;
     text-shadow:1px 0 #091015, -1px 0 #091015, 0 1px #091015, 0 -1px #091015;
     animation:gem-pop 1.85s linear forwards;
   }
@@ -192,6 +205,12 @@
     transition:transform 0.55s steps(14), opacity 0.55s linear;
   }
   input { font-family:var(--px-body) !important; }
+  #b-share { background:var(--grn); border-color:#dcfce7; color:#052e16; }
+  #b-share:hover { background:#86efac; border-color:#fff; }
+  .share-code {
+    display:block; width:100%; box-sizing:border-box; height:64px; resize:none; margin-bottom:8px; padding:6px;
+    background:var(--p2); color:var(--txt); border:2px solid var(--bd); font:11px monospace; word-break:break-all;
+  }
 </style>
 </head>
 <body>
@@ -219,6 +238,7 @@
         <label>SFX <input type="range" id="vol-sfx" min="0" max="100" value="100"></label>
       </div>
     </div>
+    <button class="btn" id="b-share">💾 Save</button>
     <button class="btn" id="b-guide">Guide</button>
     <button class="btn" id="b-pause">Pause</button>
     <button class="btn active" id="b-1x">1x</button>
@@ -243,8 +263,9 @@
 
 <div id="hud-float">
   <div id="hud-side">
-    <div style="font-size:10.5px;font-weight:700;color:var(--mut);display:flex;justify-content:space-between;gap:6px">
-      <span id="u-hc">Hand 0/15</span><span id="u-deck" style="color:var(--txt)">-- | 0</span>
+    <div style="font-size:15px;font-weight:700;color:var(--mut);display:flex;justify-content:space-between;gap:8px;white-space:nowrap">
+      <span>Hand <span id="u-hc" style="color:var(--txt)">0</span></span>
+      <span>Deck <span style="color:var(--txt)"><span id="u-deck">--</span> | <span id="u-disc">0</span></span></span>
     </div>
     <div id="draw-bar-wrap"><div id="draw-bar"></div></div>
     <button id="b-shop"><span data-icon="gold"></span> Shop</button>
@@ -252,17 +273,33 @@
   <div id="hand-row"></div>
 </div>
 
+<div class="modal" id="share-modal">
+  <div class="mbox" style="width:min(520px, 92vw)">
+    <h2 style="margin:0;color:var(--gold);font-size:26px">Save World</h2>
+    <p style="margin:8px 0 10px;font-size:13px">Show your kingdom to your friends! Send them this code and they can explore your world exactly as it is right now.</p>
+    <textarea id="share-out" class="share-code" readonly></textarea>
+    <button class="btn" id="b-share-copy">Copy Code</button>
+    <p style="margin:16px 0 6px;color:var(--mut);font-size:12px">Got a code? Paste it here. Loading replaces your current world.</p>
+    <textarea id="share-in" class="share-code" placeholder="CB1.…"></textarea>
+    <div style="display:flex;gap:8px;justify-content:center">
+      <button class="btn active" id="b-share-load">Load World</button>
+      <button class="btn" id="b-share-close">Close</button>
+    </div>
+    <div id="share-status" style="margin-top:10px;font-size:12px;color:var(--cyn);min-height:16px"></div>
+  </div>
+</div>
+
 <div class="modal" id="shop-modal">
   <div class="mbox">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
       <h2 style="margin:0;color:var(--gold);font-size:26px">Royal Card Shop <span id="shop-gold" style="font-family:var(--px-body);font-size:13px;color:var(--txt)"></span></h2>
-      <div class="grp">
-        <button class="btn" id="b-reroll" style="color:var(--gold);border-color:#a8822a">Reroll (10g)</button>
-        <button class="btn" id="b-shop-close">Close</button>
-      </div>
     </div>
     <p style="margin:8px 0 0;color:var(--mut);font-size:12px">Bought slots stay empty until you Reroll (Space). Each timed draw lowers Reroll cost 1 step.</p>
     <div class="mrow" id="shop-row"></div>
+    <div class="shop-actions">
+      <button class="chunky" id="b-reroll">Reroll (10g)</button>
+      <button class="chunky" id="b-shop-close">Close</button>
+    </div>
   </div>
 </div>
 
