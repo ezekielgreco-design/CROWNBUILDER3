@@ -1829,14 +1829,14 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       }
     }
 
-    const isIdleWorker = u.unitId === 'farmer' || u.unitId === 'miner' || u.unitId === 'blacksmith';
+    const isIdleWorker = !!def.worker;
     let walkingToAutoProp = null;
     if (!bsBusy) {
       let tgt = null, isB = false, isProp = false, patrolGoal = null, movedByOrder = false;
       if (u.order) u.targetPropId = null;
       if (u.order && u.order.type === 'move') {
         const dx = u.order.x - u.x, dy = u.order.y - u.y, d = Math.hypot(dx, dy);
-        if (d < 12) { u.order = null; u.stallT = 0; u.wanderX = u.x; u.wanderY = u.y; }
+        if (d < 12) { u.order = null; u.stallT = 0; u.wanderX = u.x; u.wanderY = u.y; if (!u.homeId) { u.homeX = u.x; u.homeY = u.y; } }
         else {
           u.x += (dx / d) * moveSpd * dt; u.y += (dy / d) * moveSpd * dt;
           if (Math.abs(dx - dy) > 1) u.facing = (dx - dy) >= 0 ? 1 : -1;
@@ -1871,18 +1871,17 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         }
       }
 
-      const isFieldWorker = u.unitId === 'farmer' || u.unitId === 'miner';
       if (!movedByOrder && !tgt && !patrolGoal && u.unitId !== 'blacksmith') {
-        const scanR = isFieldWorker ? 95 : ((state.peaceful[u.owner] || isResting) ? 150 : 240);
-        if (!isFieldWorker && tauntBldgs.length) {
+        const scanR = isIdleWorker ? 95 : ((state.peaceful[u.owner] || isResting) ? 150 : 240);
+        if (!isIdleWorker && u.dmg > 0 && tauntBldgs.length) {
           let wallBest = Infinity;
           for (const tb of tauntBldgs) if (tb.b.owner !== u.owner) {
             const d = Math.hypot(tb.b.x - u.x, tb.b.y - u.y);
             if (d <= tb.tr && d < wallBest) { wallBest = d; tgt = tb.b; isB = true; }
           }
         }
-        if (!tgt) { tgt = findNearestEnemyUnit(state, u.x, u.y, scanR, u.owner, true); if (tgt) isB = false; }
-        if (!tgt && !isFieldWorker && !state.peaceful[u.owner] && !isResting) {
+        if (!tgt && u.dmg > 0) { tgt = findNearestEnemyUnit(state, u.x, u.y, scanR, u.owner, true); if (tgt) isB = false; }
+        if (!tgt && !isIdleWorker && !state.peaceful[u.owner] && !isResting) {
           let bb = 195;
           for (const b of state.buildings) if (b.owner !== u.owner) { const d = Math.hypot(b.x - u.x, b.y - u.y); if (d < bb) { bb = d; tgt = b; isB = true; } }
         }
@@ -1941,7 +1940,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           if (d > 4) { u.x += (dx / d) * moveSpd * dt; u.y += (dy / d) * moveSpd * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * (u.inWater ? 6 : 11); }
         } else if (isIdleWorker || state.peaceful[u.owner] || isResting) {
           const ax = isIdleWorker ? u.homeX : u.wanderX, ay = isIdleWorker ? u.homeY : u.wanderY;
-          if ((u.wanderTimer -= dt) <= 0) { u.wanderTimer = 2 + Math.random() * 3; const rSpan = isFieldWorker ? 95 : 70; u.wanderX = ax + (Math.random() - 0.5) * rSpan; u.wanderY = ay + (Math.random() - 0.5) * rSpan; }
+          if ((u.wanderTimer -= dt) <= 0) { u.wanderTimer = 2 + Math.random() * 3; const rSpan = isIdleWorker ? 95 : 70; u.wanderX = ax + (Math.random() - 0.5) * rSpan; u.wanderY = ay + (Math.random() - 0.5) * rSpan; }
           const dx = u.wanderX - u.x, dy = u.wanderY - u.y, d = Math.hypot(dx, dy);
           if (d > 8) { u.x += (dx / d) * moveSpd * 0.55 * dt; u.y += (dy / d) * moveSpd * 0.55 * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * 6; }
         } else if (def.flying) {
