@@ -1,5 +1,4 @@
 // game.js — Entry Point, Defense Mode Default, Card Buff UI, Topbar Tooltips, Input & Main Loop
-
 import { createGLContext } from './glcanvas.js';
 import { TILE, SOFT_HAND, DRAW_INT, CLS_TAG, PROP_DEFS, loadGameData } from './data.js';
 import {
@@ -12,6 +11,7 @@ import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js
 import { isoToGridH, mmRect, draw } from './render.js';
 
 const cvs = document.getElementById('game'), ctx = createGLContext(cvs) || cvs.getContext('2d');
+if (ctx?.dropTexture && window.ART?.setTextureDropper) window.ART.setTextureDropper(ctx.dropTexture);
 const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
 
 let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'chill';
@@ -30,10 +30,20 @@ for (const el of document.querySelectorAll('#topbar [data-icon], #b-shop [data-i
   img.src = `assets/${el.dataset.icon}.png`;
 }
 
+let needResize = true, lastTopH = -1;
+window.addEventListener('resize', () => { needResize = true; });
+function updateTopInset() {
+  const topH = document.getElementById('topbar').offsetHeight;
+  if (topH !== lastTopH) {
+    lastTopH = topH;
+    window.TOP_INSET = topH;
+    document.documentElement.style.setProperty('--top-h', `${topH}px`);
+  }
+}
 function resizeCanvas() {
-  // The top bar floats over the map, so overlays near the top need to sit below it
-  window.TOP_INSET = document.getElementById('topbar').offsetHeight;
-  document.documentElement.style.setProperty('--top-h', `${window.TOP_INSET}px`);
+  if (!needResize) return false;
+  needResize = false;
+  updateTopInset();
   const wrap = document.getElementById('wrap');
   const dpr = 1; // pixel art: draw at standard resolution and let the browser scale it up
   // hard-edged scaling on 2x screens; fractional ratios like 1.5 would give uneven pixels, so those stay smooth
@@ -173,6 +183,7 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   if (mode === 'host') window.NET.send({ type:'SEED', seed: state.seed });
 
   worldSz = window.ART.getWorldSize(state.cols, state.rows);
+  needResize = true;
   resizeCanvas(); cam.zoom = 1.85;
   const anchor = state.myId === 1 ? state.p1Start : state.p2Start;
   const p0 = isoPos(anchor.gx + 2, anchor.gy + 2, getHeight(state, anchor.gx + 2, anchor.gy + 2));
@@ -550,10 +561,12 @@ function showTooltip(e) {
   if (hovU) {
     const def = data.UNITS[hovU.unitId], bns = state.bonuses[hovU.owner] || { dmg:1, move:1 };
     const own = hovU.isWave ? '<span style="color:var(--red)">Wave Mob</span>' : (hovU.owner === 3 ? '<span style="color:var(--gold)">Neutral</span>' : (hovU.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : '<span style="color:var(--red)">Enemy</span>'));
-    const dmg = Math.round((hovU.dmg ?? def.dmg) * bns.dmg * (hovU.bannerTimer > 0 ? 1.45 : 1));
+    const faithMult = (hovU.owner === 1 || hovU.owner === 2) ? (1 + Math.max(0, state.faith?.[hovU.owner] || 0) * FAITH_DMG_PER) : 1;
+    const dmg = Math.round((hovU.dmg ?? def.dmg) * bns.dmg * faithMult * (hovU.bannerTimer > 0 ? 1.45 : 1));
     const arm = hovU.armor ?? def.armor;
     const spd = hovU.slowTimer > 0 ? 0 : Math.round(def.spd * bns.move * (hovU.inWater ? 0.5 : (hovU.onRoad ? 1.12 : 1)) * (hovU.bannerTimer > 0 ? 1.5 : 1));
     const tags = [];
+    if (faithMult > 1) tags.push(`<span style="color:var(--gold)">Faith +${Math.round((faithMult - 1) * 100)}% DMG</span>`);
     if (hovU.isBoss) tags.push('<span style="color:var(--gold)">★ 3× Boss</span>');
     if (def.ap) tags.push('AP'); if (def.splash > 0) tags.push('Splash');
     if (def.flying) tags.push('<span style="color:var(--cyn)">Flying</span>');
@@ -1037,7 +1050,12 @@ function loop(now) {
     if (pwEl) { pwEl.style.display = (wh > 0 || whi > 0) ? '' : 'none'; document.getElementById('u-wh').textContent = Math.floor(wh); document.getElementById('u-wh-inc').textContent = `(+${whi.toFixed(1)}/s)`; }
     const st = state.stone[myId], sti = state.stoneInc[myId], psEl = document.getElementById('pill-stone');
     if (psEl) { psEl.style.display = (st > 0 || sti > 0) ? '' : 'none'; document.getElementById('u-st').textContent = Math.floor(st); document.getElementById('u-st-inc').textContent = `(+${sti.toFixed(1)}/s)`; }
-    for (const [key, have, rate] of [['food', state.food[myId], state.foodInc[myId]], ['gem', state.gem[myId], state.gemInc[myId]]]) {
+    for (const [key, have, rate] of [
+      ['food', state.food?.[myId] || 0, state.foodInc?.[myId] || 0],
+      ['gem', state.gem?.[myId] || 0, state.gemInc?.[myId] || 0],
+      ['faith', state.faith?.[myId] || 0, state.faithInc?.[myId] || 0],
+      ['steel', state.steel?.[myId] || 0, state.steelInc?.[myId] || 0]
+    ]) {
       const el = document.getElementById(`pill-${key}`); if (!el) continue;
       el.style.display = (have > 0 || rate > 0) ? '' : 'none';
       document.getElementById(`u-${key}`).textContent = Math.floor(have);
@@ -1045,7 +1063,12 @@ function loop(now) {
     }
     gemPopup(ps);
     const lb = state.lumber[myId], lbi = state.lumberInc?.[myId] || 0, plEl = document.getElementById('pill-lumber');
-    if (plEl) { plEl.style.display = (lb > 0 || lbi > 0) ? '' : 'none'; document.getElementById('u-lb').textContent = Math.floor(lb); document.getElementById('u-lb-inc').textContent = `(+${lbi.toFixed(1)}/s)`; }
+    if (plEl) {
+      plEl.style.display = (lb > 0 || lbi > 0) ? '' : 'none';
+      document.getElementById('u-lb').textContent = Math.floor(lb);
+      const lbiEl = document.getElementById('u-lb-inc');
+      if (lbiEl) lbiEl.textContent = `(+${lbi.toFixed(1)}/s)`;
+    }
     document.getElementById('u-pop').textContent = state.units.filter(u => u.owner === myId).length;
     if (state.gameMode === 'defense' && state.td) {
       const td = state.td, waveEl = document.getElementById('u-wave');
@@ -1058,8 +1081,11 @@ function loop(now) {
     const rCost = getRerollCost(ps), rrBtn = document.getElementById('b-reroll');
     if (rrBtn) { rrBtn.textContent = `Reroll (${rCost}g)`; rrBtn.style.opacity = state.gold[myId] >= rCost ? '1' : '0.45'; }
     document.getElementById('draw-bar').style.width = ps.hand.length >= SOFT_HAND ? '100%' : `${Math.min(100, (ps.drawTimer / DRAW_INT) * 100)}%`;
-    const sc = document.getElementById('shop-row').children;
-    ps.shop.forEach((id, i) => { if (sc[i] && data.CARDS[id]) sc[i].classList.toggle('dim', state.gold[myId] < data.CARDS[id].cost); });
+    if (shopOpen) {
+      const sc = document.getElementById('shop-row').children;
+      ps.shop.forEach((id, i) => { if (sc[i] && data.CARDS[id]) sc[i].classList.toggle('dim', state.gold[myId] < data.CARDS[id].cost); });
+    }
+    updateTopInset();
   }
 }
 
