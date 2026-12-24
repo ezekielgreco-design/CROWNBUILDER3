@@ -52,4 +52,4 @@ sawmill,Sawmill,building,econ,50,,,,,,,,,,0,0,0,0,0,0,5,0,sawmill,Generates lumb
 lotuspalace,Grand Lotus Plaza,building,barracks,200,,,,,,,,,,0,0,0,0,0,0,1,1,lotuspalace,Summons Lotus Dancers.,,,Ultra Rare,,,
 samuraihome,Temple of the Ion Blade,building,barracks,200,,,,,,,,,,0,0,0,0,0,0,1,1,samuraihome,Summons Neon Samurai.,,,Ultra Rare,,,
 angel,Baneslayer Angel,unit,titan,270,angel,1,,,,,,,,0,0,0,1,0,0,11,1,angel,Flying.,,,Ultra Rare,,,
-pharaoh,Dark Pharaoh,unit,titan,270,pharaoh,1,,,,,,,,0,0,0,1,0,0,11,1,pharaoh,Freezes enemies with dark magic.,,,Ultra Rare,,,
+pharaoh,Dark Pharaoh,unit,titan,270,pharaoh,1,,,,,,,,0,0,0,1,0,0,11,1,pharaoh,Cast volleys of dark magic.,,,Ultra Rare,,,

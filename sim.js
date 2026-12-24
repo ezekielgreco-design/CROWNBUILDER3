@@ -1683,7 +1683,15 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     if (u.bannerTimer > 0) u.bannerTimer -= dt;
     const frozen = u.slowTimer > 0;
     if (frozen) { u.slowTimer -= dt; if (u.slowTimer < 0) u.slowTimer = 0; }
-
+if ((u.owner === 1 || u.owner === 2) && def.faithIncome > 0) {
+      faInc[u.owner] += def.faithIncome;
+      state.faith[u.owner] = Math.max(0, state.faith[u.owner] + def.faithIncome * dt);
+      u._faAcc = (u._faAcc || 0) + def.faithIncome * dt;
+      if ((u._prodT = (u._prodT || 0) + dt) >= 1.2) {
+        u._prodT -= 3.0;
+        if (u._faAcc >= 1) { const v = Math.floor(u._faAcc); u._faAcc -= v; addResText(state, u.x, u.y, `+${v} Faith`, '#fef08a', u.owner, 0); }
+      }
+    }
     if (u.charmTimer > 0) {
       u.charmTimer -= dt;
       if (u.charmTimer <= 0) {

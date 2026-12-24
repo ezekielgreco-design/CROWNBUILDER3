@@ -365,11 +365,21 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
     }
   }
 
-  for (const p of state.projectiles) {
+ for (const p of state.projectiles) {
     const pt = isoPos(p.x / TILE, p.y / TILE, getHeight(state, Math.floor(p.x / TILE), Math.floor(p.y / TILE)));
-    const pw = Math.min(24, p.pw || (p.splash ? 7 : 5)), ph = Math.min(24, p.ph || (p.splash ? 7 : 3));
+    const rx = Math.min(24, p.pw || (p.splash ? 7 : 5)) * 0.55;
+    const ry = Math.min(24, p.ph || (p.splash ? 7 : 3)) * 0.55;
+    const cx = pt.x, cy = pt.y - 10;
     ctx.fillStyle = (typeof p.color === 'string' && !/^\d+$/.test(p.color)) ? p.color : '#fde047';
-    ctx.fillRect(Math.round(pt.x - pw / 2), Math.round(pt.y - 10 - ph / 2), pw, ph);
+    ctx.beginPath();
+    ctx.moveTo(cx + rx, cy);
+    ctx.lineTo(cx + rx * 0.5, cy + ry);
+    ctx.lineTo(cx - rx * 0.5, cy + ry);
+    ctx.lineTo(cx - rx, cy);
+    ctx.lineTo(cx - rx * 0.5, cy - ry);
+    ctx.lineTo(cx + rx * 0.5, cy - ry);
+    ctx.closePath();
+    ctx.fill();
   }
   for (const ef of state.effects) {
     const p = ef.t / ef.dur;

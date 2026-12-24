@@ -118,7 +118,8 @@ export async function loadGameData() {
       onDeathRad: numVal(r.onDeathRad, r.id === 'dryad' ? 130 : 85),
       burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0), freeze: numVal(r.freeze, 0),
       chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75),
-      mobTier: numVal(r.mobTier, 0), mobWeight: numVal(r.mobWeight, 10), mobBoss: boolVal(r.mobBoss)
+      mobTier: numVal(r.mobTier, 0), mobWeight: numVal(r.mobWeight, 10), mobBoss: boolVal(r.mobBoss),
+  faithIncome: numVal(colVal(r, 'Faith', 'faith', 'faithIncome'), 0)
     };
     UNIT_NAMES[r.id] = r.name || r.id;
   }

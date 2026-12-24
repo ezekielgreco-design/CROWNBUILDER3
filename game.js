@@ -15,7 +15,7 @@ if (ctx?.dropTexture && window.ART?.setTextureDropper) window.ART.setTextureDrop
 const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
 
 let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'chill';
-let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:1.85 }, speedMult = 1, paused = false;
+let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:2.1 }, speedMult = 1, paused = false;
 let snapTimer = 0, chestAutoTimer = 0, toastTimer = null, rematch = { me:false, op:false }, pingT = 0;
 let keys = {}, dragCard = null, rightDrag = null, miniDrag = false, shopOpen = false, chestOpen = false;
 let mouse = { sx:0, sy:0, ix:0, iy:0, wx:0, wy:0, gx:-1, gy:-1, down:false, dragStart:null, dragging:false };
@@ -184,7 +184,7 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
 
   worldSz = window.ART.getWorldSize(state.cols, state.rows);
   needResize = true;
-  resizeCanvas(); cam.zoom = 1.85;
+  resizeCanvas(); cam.zoom = 2.1;
   const anchor = state.myId === 1 ? state.p1Start : state.p2Start;
   const p0 = isoPos(anchor.gx + 2, anchor.gy + 2, getHeight(state, anchor.gx + 2, anchor.gy + 2));
   cam.x = p0.x - (viewW / cam.zoom) * (state.myId === 1 ? 0.35 : 0.65);
@@ -633,7 +633,7 @@ cvs.addEventListener('wheel', e => {
   if (!state) return;
   e.preventDefault(); updateCoords(e);
   const ixB = mouse.ix, iyB = mouse.iy;
-  cam.zoom = Math.max(1, Math.min(3.8, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
+  cam.zoom = Math.max(1.3, Math.min(3.8, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
   cam.x = ixB - mouse.sx / cam.zoom; cam.y = iyB - mouse.sy / cam.zoom; clampCam();
 }, { passive: false });
 
