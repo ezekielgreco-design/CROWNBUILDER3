@@ -145,7 +145,7 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
 
   ['b-pause','b-1x','b-2x'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !!mode; });
   document.getElementById('b-chill').classList.toggle('selected', isChill);
-  document.getElementById('b-share').style.display = isChill ? '' : 'none';
+  document.getElementById('b-share').style.display = (isChill || curGameMode === 'defense') ? '' : 'none';
   document.getElementById('share-modal').style.display = 'none';
   // Exactly one mode button is lit. The Endless button reads "Skirmish" while a regular AI match is running.
   const endlessBtn = document.getElementById('b-defense');
@@ -795,7 +795,7 @@ document.getElementById('b-pause').onclick = () => { if (state && !state.pvpMode
 document.getElementById('b-1x').onclick = () => { if (state && !state.pvpMode) { speedMult = 1; document.getElementById('b-1x').classList.add('active'); document.getElementById('b-2x').classList.remove('active'); } };
 document.getElementById('b-2x').onclick = () => { if (state && !state.pvpMode) { speedMult = 2; document.getElementById('b-2x').classList.add('active'); document.getElementById('b-1x').classList.remove('active'); } };
 document.getElementById('b-guide').onclick = () => { const g = document.getElementById('guide'); g.style.display = g.style.display === 'block' ? 'none' : 'block'; };
-// ---- Save World codes (Peaceful only) ----
+// ---- Save World codes (Peaceful and Endless) ----
 const shareEl = id => document.getElementById(id);
 const shareSay = text => { shareEl('share-status').textContent = text; };
 // keep typing and pasting in the code boxes from firing game hotkeys
@@ -804,7 +804,7 @@ for (const id of ['share-in', 'share-out']) for (const type of ['keydown', 'keyu
 shareEl('b-share').onclick = async () => {
   shareEl('share-modal').style.display = 'flex';
   shareEl('share-out').value = ''; shareEl('share-in').value = ''; shareSay('');
-  if (curGameMode !== 'chill') { shareEl('share-modal').style.display = 'none'; return; }
+  if (curGameMode !== 'chill' && curGameMode !== 'defense') { shareEl('share-modal').style.display = 'none'; return; }
   try { shareEl('share-out').value = await encodeWorld(state); }
   catch { shareSay('Could not create a save code in this browser.'); }
 };
