@@ -76,24 +76,56 @@ function drawEconPopup(ctx, text, color, x, y) {
 }
 
 function isoSort(items) {
+  const n = items.length;
+  for (let i = 0; i < n; i++) {
+    const it = items[i];
+    it.d = it.cx + it.cy + it.cz * 0.25;
+    it.isBox = it.kind !== 'u' && it.kind !== 'ch';
+  }
   items.sort((a, b) => {
-    const da = (a.cx + a.cy + a.cz * 0.25) - (b.cx + b.cy + b.cz * 0.25);
+    const da = a.d - b.d;
     return Math.abs(da) > 0.01 ? da : (a.cy - a.cx) - (b.cy - b.cx);
   });
-  const n = items.length, vis = new Uint8Array(n), out = [];
+
+  // Track box indices (buildings, terrain blocks, props, monuments, portals) so units
+  // rely on plain depth sorting against each other and only run box tests against boxes.
+  const boxIdx = [], boxPos = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    boxPos[i] = boxIdx.length;
+    if (items[i].isBox) boxIdx.push(i);
+  }
+  const nb = boxIdx.length;
+  if (nb === 0) return items;
+
+  const vis = new Uint8Array(n), out = [];
+  const isBehind = (b, a) =>
+    (b.x2 <= a.x1 + 0.02 && b.y1 < a.y2 - 0.02 && b.z1 < a.z2 - 0.02) ||
+    (b.y2 <= a.y1 + 0.02 && b.x1 < a.x2 - 0.02 && b.z1 < a.z2 - 0.02) ||
+    (b.z2 <= a.z1 + 0.02 && b.x1 < a.x2 - 0.02 && b.y1 < a.y2 - 0.02);
+
   function visit(i) {
-    if (vis[i]) return; vis[i] = 1; const a = items[i], ad = a.cx + a.cy + a.cz * 0.25;
-    for (let j = i - 1; j >= 0 && ad - (items[j].cx + items[j].cy + items[j].cz * 0.25) <= 14; j--) {
-      if (vis[j]) continue; const b = items[j];
-      if ((b.x2 <= a.x1 + 0.02 && b.y1 < a.y2 - 0.02 && b.z1 < a.z2 - 0.02) ||
-          (b.y2 <= a.y1 + 0.02 && b.x1 < a.x2 - 0.02 && b.z1 < a.z2 - 0.02) ||
-          (b.z2 <= a.z1 + 0.02 && b.x1 < a.x2 - 0.02 && b.y1 < a.y2 - 0.02)) visit(j);
-    }
-    for (let j = i + 1; j < n && (items[j].cx + items[j].cy + items[j].cz * 0.25) - ad <= 14; j++) {
-      if (vis[j]) continue; const b = items[j];
-      if ((b.x2 <= a.x1 + 0.02 && b.y1 < a.y2 - 0.02 && b.z1 < a.z2 - 0.02) ||
-          (b.y2 <= a.y1 + 0.02 && b.x1 < a.x2 - 0.02 && b.z1 < a.z2 - 0.02) ||
-          (b.z2 <= a.z1 + 0.02 && b.x1 < a.x2 - 0.02 && b.y1 < a.y2 - 0.02)) visit(j);
+    if (vis[i]) return;
+    vis[i] = 1;
+    const a = items[i], ad = a.d;
+    if (!a.isBox) {
+      const bp = boxPos[i];
+      for (let k = bp - 1; k >= 0; k--) {
+        const j = boxIdx[k];
+        if (ad - items[j].d > 14) break;
+        if (!vis[j] && isBehind(items[j], a)) visit(j);
+      }
+      for (let k = bp; k < nb; k++) {
+        const j = boxIdx[k];
+        if (items[j].d - ad > 14) break;
+        if (!vis[j] && isBehind(items[j], a)) visit(j);
+      }
+    } else {
+      for (let j = i - 1; j >= 0 && ad - items[j].d <= 14; j--) {
+        if (!vis[j] && isBehind(items[j], a)) visit(j);
+      }
+      for (let j = i + 1; j < n && items[j].d - ad <= 14; j++) {
+        if (!vis[j] && isBehind(items[j], a)) visit(j);
+      }
     }
     out.push(a);
   }

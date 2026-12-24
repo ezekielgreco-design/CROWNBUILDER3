@@ -77,7 +77,7 @@ export async function decodeWorld(code) {
   return Object.assign(s, {
     pvpMode: null, myId: 1, opId: 2, over: false,
     effects: [], netEvents: [], selectedUnits: new Set(),
-    flow: { 1: null, 2: null, 3: null, timer: 0 }, flowTitan: { 1: null, 2: null, 3: null },
-    sh: { cols: 0, rows: 0, buckets: [] }
+    flow: { 1: null, 2: null, 3: null, timer: 0, queue: [], _q: null }, flowTitan: { 1: null, 2: null, 3: null },
+    sh: { cols: 0, rows: 0, buckets: [], dirty: true }
   });
 }

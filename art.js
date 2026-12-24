@@ -445,6 +445,7 @@ window.ART = (() => {
 
   function paintMinimap(t) {
     const { c, cols, rows, land, rocks, water, veins, scale, heights } = t;
+    c._v = (c._v || 0) + 1;
     setGrid(cols, rows);
     const g = c.getContext('2d');
     g.setTransform(1, 0, 0, 1, 0, 0);

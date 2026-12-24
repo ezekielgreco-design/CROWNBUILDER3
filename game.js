@@ -1,4 +1,5 @@
 // game.js — Entry Point, Defense Mode Default, Card Buff UI, Topbar Tooltips, Input & Main Loop
+import { createGLContext } from './glcanvas.js';
 import { TILE, SOFT_HAND, DRAW_INT, CLS_TAG, PROP_DEFS, loadGameData } from './data.js';
 import {
   getStructDef, getCardBuffs, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein,
@@ -9,7 +10,7 @@ import { encodeWorld, decodeWorld } from './share.js';
 import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
 import { isoToGridH, mmRect, draw } from './render.js';
 
-const cvs = document.getElementById('game'), ctx = cvs.getContext('2d');
+const cvs = document.getElementById('game'), ctx = createGLContext(cvs) || cvs.getContext('2d');
 const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
 
 let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'chill';
@@ -812,7 +813,7 @@ if (window.NET) {
     onClose: (reason) => {
       document.getElementById('pvp-status').textContent = reason;
       document.getElementById('pvp-code-box').style.display = 'none';
-      if (state?.pvpMode) { alert(reason); initGame(null, null, curGameMode); }
+      if (state?.pvpMode) { showToast(reason, '#fb7185', '#fecdd3'); initGame(null, null, curGameMode); }
     }
   });
 }
@@ -1008,13 +1009,15 @@ function swayHand(dt) {
 function drawFrame() {
   if (resizeCanvas()) clampCam();
   try {
+    ctx.begin?.();
     draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH, dragCard, mouse, paused, lastErr });
+    ctx.flush?.();
   } catch (err) {
     if (!lastErr) { lastErr = String(err?.message || err); console.error(err); }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = 'rgba(127,29,29,0.92)'; ctx.fillRect(16, 16, 560, 30);
     ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left';
-    ctx.fillText('DRAW ERR: ' + lastErr, 24, 35);
+    ctx.fillText('DRAW ERR: ' + lastErr, 24, 35); ctx.flush?.();
   }
 }
 
