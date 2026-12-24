@@ -53,3 +53,8 @@ lotuspalace,Grand Lotus Plaza,building,barracks,200,,,,,,,,,,0,0,0,0,0,0,1,1,lot
 samuraihome,Temple of the Ion Blade,building,barracks,200,,,,,,,,,,0,0,0,0,0,0,1,1,samuraihome,Summons Neon Samurai.,,,Ultra Rare,,,
 angel,Baneslayer Angel,unit,titan,270,angel,1,,,,,,,,0,0,0,1,0,0,11,1,angel,Flying.,,,Ultra Rare,,,
 pharaoh,Dark Pharaoh,unit,titan,270,pharaoh,1,,,,,,,,0,0,0,1,0,0,11,1,pharaoh,Cast volleys of dark magic.,,,Ultra Rare,,,
+spirefire,Immolating Spire,building,support,75,,,,,,,,,,0,0,0,0,0,0,10,0,spire,Burns enemies.,,,Ultra Rare,,,
+spireice,Frozen Spire,building,support,75,,,,,,,,,,0,0,0,0,0,0,10,0,spire,Freezes enemies.,,,Ultra Rare,,,
+spirelightning,Ionic Spire,building,support,75,,,,,,,,,,0,0,0,0,0,0,10,0,spire,Chain lightning between enemies.,,,Ultra Rare,,,
+dwarvenfortress,Dwarven Outpost,building,econ,200,,,,,,,,,,0,0,0,0,0,0,10,0,dwarvenfortress,Generates steel.,,,Ultra Rare,,,
+elvenpalace,Elven Palace,building,econ,340,,,,,,,,,,0,0,0,0,0,0,10,0,elvenpalace,A modest elven outpost.,,,Ultra Rare,,,
