@@ -125,7 +125,7 @@ function drawPixelNum(g, str, cx, cy, sz, col) {
 
 export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH, dragCard, mouse, paused, lastErr }) {
   const ART = window.ART, ELEV_PX = ART.ELEV_PX || 7;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const dpr = 1; // keep in step with resizeCanvas in game.js
   const vw = viewW / cam.zoom, vh = viewH / cam.zoom, effZoom = cam.zoom * dpr;
   if (window.SFX) window.SFX.setCamera(cam.x + vw / 2, cam.y + vh / 2, vw, vh);
 

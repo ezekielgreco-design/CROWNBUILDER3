@@ -33,7 +33,9 @@ function resizeCanvas() {
   window.TOP_INSET = document.getElementById('topbar').offsetHeight;
   document.documentElement.style.setProperty('--top-h', `${window.TOP_INSET}px`);
   const wrap = document.getElementById('wrap');
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const dpr = 1; // pixel art: draw at standard resolution and let the browser scale it up
+  // hard-edged scaling on 2x screens; fractional ratios like 1.5 would give uneven pixels, so those stay smooth
+  cvs.style.imageRendering = Number.isInteger(window.devicePixelRatio) ? 'pixelated' : 'auto';
   viewW = wrap.clientWidth || 1200; viewH = wrap.clientHeight || 600;
   const pw = Math.round(viewW * dpr), ph = Math.round(viewH * dpr);
   if (cvs.width !== pw || cvs.height !== ph) { cvs.width = pw; cvs.height = ph; return true; }
