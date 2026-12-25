@@ -38,5 +38,5 @@ spireice,Frozen Spire,support,4,4,380,,,,,220,34,1.1,10,,,,,,,,,,,#C4FDFF,7,300,
 spirelightning,Ionic Spire,support,4,4,380,,,,,220,34,1.1,10,,,,,,,,,,,#FFFEB5,7,300,,,,,,,,,,,,,,,,,1,,,,
 ,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
 elvenpalace,Elven Palace,econ,8,8,1500,0.3,,,,,,,,,,,,,,,,elvenarcher,3,,,,0.7,0,,,,,,,,,,,0.2,,,,,,,,
-dwarvenfortress,Dwarven Outpost,econ,4,4,500,0.3,,,,,,,,,,,,,,,,dwarvenknight,1,,,,0.7,0,,,,,,,,,,,0.2,,,,,,1.21,,
+dwarvenfortress,Dwarven Outpost,econ,6,6,500,0.3,,,,,,,,,,,,,,,,dwarfknight,1,,,,0.7,0,,,,,,,,,,,0.2,,,,,,1.21,,
 market,Market,econ,4,4,220,0.61,,,,,,,,,,,,,,,,,,,,,0.13,0.07,,,,,,,,,,0.07,0.1,,,,,,,0.04,0.07

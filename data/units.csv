@@ -32,4 +32,4 @@ pharaoh,Dark Pharaoh,ranged,1360,350,0,1,40,152,2,30,9,42,0,0,0,0,#70FFEE,21,150
 lumberjack,Lumberjack,armored,180,7,3,0,54,22,1,0,9,22,0,0,1,0,,,,,,,,,,,,,,,,,
 priestess,Priestess,ranged,38,77,3,0,50,25,2.5,10,9,22,0,0,1,0,#FFFFFF,7,245,,,,,,,,,,,,,,
 elvenarcher,Elven Archer,ranged,95,30,2,1,65,172,1.1,0,9,28,0,0,1,0,#BFFFDC,5,350,,,,,,,,,,,,,,
-dwarvenknight,Dwarven Smith,armored,440,25,3,0,54,22,2,5,9,24,0,0,1,0,,,,,,,,,,,,,,,,,
+dwarfknight,Dwarven Smith,armored,440,25,3,0,54,22,2,5,9,24,0,0,1,0,,,,,,,,,,,,,,,,,
