@@ -6,7 +6,8 @@ window.ART = (() => {
 
   const TERRAIN_KEYS = [
     'grass1','grass2','grass3','grass4','road1','road2','water1','water2',
-    'rock1','rock2','tree1','tree2','ruin1','ruin2'
+    'rock1','rock2','tree1','tree2','ruin1','ruin2',
+    'goldvein' // listed here so the chunks redraw once it loads
   ];
   const KEYS = [
     ...TERRAIN_KEYS,
@@ -451,8 +452,14 @@ window.ART = (() => {
       if (v.gx + v.w >= cStart && v.gx < cEnd && v.gy + v.h >= rStart && v.gy < rEnd) {
         const vz = curHeights?.[v.gy]?.[v.gx] ?? 0;
         g.save(); if (vz) g.translate(0, -vz * ELEV_PX);
-        drawIsoPoly(g, v.gx, v.gy, v.w, v.h, 'rgba(245,196,81,0.69)', '#f5c451', 1.2);
-        if (!v.covered) {
+        // built-on veins keep just the outline; assets/goldvein.png replaces only the nuggets
+        drawIsoPoly(g, v.gx, v.gy, v.w, v.h, v.covered ? null : 'rgba(245,196,81,0.69)', '#f5c451', 1.2);
+        if (!v.covered && hasImg('goldvein')) {
+          // half the vein's width, sitting where the nuggets' front corner was
+          const im = IMG.goldvein, p = gridToIso(v.gx + v.w / 2, v.gy + v.h / 2), front = gridToIso(v.gx + 2.4, v.gy + 2.2);
+          const w = (v.w + v.h) * (ISO_W / 4), h = w * (im.naturalHeight / im.naturalWidth);
+          drawImgResampled(g, im, p.x - w / 2, front.y - h, w, h, 'goldvein', CHUNK_SCALE);
+        } else if (!v.covered) {
           drawIsoBox(g, v.gx + 0.6, v.gy + 0.6, 1.1, 1.1, 8, '#fde047', '#b45309', '#f5c451', '#451a03');
           drawIsoBox(g, v.gx + 1.5, v.gy + 1.3, 0.9, 0.9, 6, '#f5c451', '#92400e', '#d97706', '#451a03');
         }

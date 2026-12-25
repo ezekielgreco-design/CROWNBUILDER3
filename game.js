@@ -558,6 +558,8 @@ function showTooltip(e) {
     const dmg = Math.round((hovU.dmg ?? def.dmg) * bns.dmg * faithMult * (hovU.bannerTimer > 0 ? 1.45 : 1));
     const arm = hovU.armor ?? def.armor;
     const spd = hovU.slowTimer > 0 ? 0 : Math.round(def.spd * bns.move * (hovU.inWater ? 0.5 : (hovU.onRoad ? 1.12 : 1)) * (hovU.bannerTimer > 0 ? 1.5 : 1));
+    // seconds between attacks, after Banner and attack speed bonuses
+    const atkEvery = def.cd ? +(def.cd / ((hovU.bannerTimer > 0 ? 1.5 : 1) * (bns.atkSpd || 1))).toFixed(2) : null;
     const tags = [];
     if (faithMult > 1) tags.push(`<span style="color:var(--gold)">Faith +${Math.round((faithMult - 1) * 100)}% DMG</span>`);
     if (hovU.isBoss) tags.push('<span style="color:var(--gold)">★ 3× Boss</span>');
@@ -573,7 +575,7 @@ function showTooltip(e) {
     else if (hovU.onRoad) tags.push('<span style="color:#d6b37c">Road +12% Spd</span>');
     const ohStr = hovU.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(hovU.oh)} OH)</span>` : '';
 
-    placeTip(`<b>${hovU.isBoss ? '★ ' : ''}${data.UNIT_NAMES[hovU.unitId] || hovU.unitId}</b> — ${own}<br><span style="color:var(--mut);font-size:11px">${CLS_TAG[def.cls] || def.cls}</span><br>HP: <b>${Math.ceil(hovU.hp)}/${hovU.maxHp}</b>${ohStr} • DMG: <b>${dmg}</b><br>Armor: <b>${arm}</b> • Spd: <b>${spd}</b>` + (tags.length ? `<br><span style="font-size:11px">${tags.join(' • ')}</span>` : ''));
+    placeTip(`<b>${hovU.isBoss ? '★ ' : ''}${data.UNIT_NAMES[hovU.unitId] || hovU.unitId}</b> — ${own}<br><span style="color:var(--mut);font-size:11px">${CLS_TAG[def.cls] || def.cls}</span><br>HP: <b>${Math.ceil(hovU.hp)}/${hovU.maxHp}</b>${ohStr} • DMG: <b>${dmg}</b>${atkEvery ? ` / <b>${atkEvery}s</b>` : ''}<br>Armor: <b>${arm}</b> • Spd: <b>${spd}</b>` + (tags.length ? `<br><span style="font-size:11px">${tags.join(' • ')}</span>` : ''));
     return;
   }
 

@@ -617,6 +617,20 @@ function findNearestEnemyUnit(state, x, y, maxR, myOwner, skipWild = true) {
   return best;
 }
 
+// Units re-pick a target every SCAN_INT seconds, or at once when the old one is dead or out of range
+const SCAN_INT = 0.77;
+function scanTarget(state, u, uById, x, y, r, dt) {
+  let e = u.scanId ? uById.get(u.scanId) : null;
+  const lost = u.scanId && (!e || e.hp <= 0 || e.owner === u.owner || Math.hypot(e.x - x, e.y - y) > r);
+  if ((u.scanCd = (u.scanCd || 0) - dt) <= 0 || lost) {
+    // the first wait is random so units spawned together don't all search on the same frame
+    u.scanCd = u.scanId === undefined ? Math.random() * SCAN_INT : SCAN_INT;
+    e = findNearestEnemyUnit(state, x, y, r, u.owner, true);
+    u.scanId = e ? e.id : null;
+  }
+  return e;
+}
+
 function canWalkToProp(state, x0, y0, pr) {
   const dx = pr.x - x0, dy = pr.y - y0, dist = Math.hypot(dx, dy);
   if (dist < 40) return true;
@@ -1886,7 +1900,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         else {
           const pRad = (Math.max(pb.w, pb.h) * 0.5 + 2.4) * TILE;
           if (u.unitId !== 'blacksmith') {
-            const cand = findNearestEnemyUnit(state, pb.x, pb.y, 260, u.owner, true);
+            const cand = scanTarget(state, u, uById, pb.x, pb.y, 260, dt);
             if (cand) { tgt = cand; isB = false; }
           }
           if (!tgt) {
@@ -1907,7 +1921,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
             if (d <= tb.tr && d < wallBest) { wallBest = d; tgt = tb.b; isB = true; }
           }
         }
-        if (!tgt && u.dmg > 0) { tgt = findNearestEnemyUnit(state, u.x, u.y, scanR, u.owner, true); if (tgt) isB = false; }
+        if (!tgt && u.dmg > 0) { tgt = scanTarget(state, u, uById, u.x, u.y, scanR, dt); if (tgt) isB = false; }
         if (!tgt && !isIdleWorker && !state.peaceful[u.owner] && !isResting) {
           let bb = 195;
           for (const b of state.buildings) if (b.owner !== u.owner) { const d = Math.hypot(b.x - u.x, b.y - u.y); if (d < bb) { bb = d; tgt = b; isB = true; } }
@@ -1966,7 +1980,9 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         } else if (patrolGoal) {
           const dx = patrolGoal.x - u.x, dy = patrolGoal.y - u.y, d = Math.hypot(dx, dy);
           if (d > 4) { u.x += (dx / d) * moveSpd * dt; u.y += (dy / d) * moveSpd * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * (u.inWater ? 6 : 11); }
-        } else if (isIdleWorker || state.peaceful[u.owner] || isResting) {
+        } else if (isIdleWorker || state.peaceful[u.owner] || isResting
+          // the AI roams like it does when peaceful once you have no buildings left
+          || (u.owner === 2 && !state.pvpMode && !state.buildings.some(b => b.owner !== u.owner))) {
           const ax = isIdleWorker ? u.homeX : u.wanderX, ay = isIdleWorker ? u.homeY : u.wanderY;
           if ((u.wanderTimer -= dt) <= 0) { u.wanderTimer = 2 + Math.random() * 3; const rSpan = isIdleWorker ? (u.unitId === 'farmer' ? 95 : 240) : 70; u.wanderX = ax + (Math.random() - 0.5) * rSpan; u.wanderY = ay + (Math.random() - 0.5) * rSpan; }
           const dx = u.wanderX - u.x, dy = u.wanderY - u.y, d = Math.hypot(dx, dy);
