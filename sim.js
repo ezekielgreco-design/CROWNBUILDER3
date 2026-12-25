@@ -633,6 +633,16 @@ function scanTarget(state, u, uById, x, y, r, dt) {
   return e;
 }
 
+// no enemy structures, and no enemies left to head for: the unit roams instead of standing still
+function nothingToMarchOn(state, u, def, maxStep) {
+  if (state.buildings.some(b => b.owner !== u.owner)) return false;
+  if (def.flying) return !(u.owner === 1 && state.td?.portals?.length) &&
+    !state.units.some(e => e.owner !== u.owner && (e.owner !== 3 || e.isWave));
+  const fg = (maxStep > 1 && state.flowTitan?.[u.owner]) || state.flow[u.owner];
+  const gx = Math.floor(u.x / TILE), gy = Math.floor(u.y / TILE);
+  return !(fg?.[gy * state.cols + gx] > 0);
+}
+
 function canWalkToProp(state, x0, y0, pr) {
   const dx = pr.x - x0, dy = pr.y - y0, dist = Math.hypot(dx, dy);
   if (dist < 40) return true;
@@ -1984,7 +1994,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         } else if (patrolGoal) {
           const dx = patrolGoal.x - u.x, dy = patrolGoal.y - u.y, d = Math.hypot(dx, dy);
           if (d > 4) { u.x += (dx / d) * moveSpd * dt; u.y += (dy / d) * moveSpd * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * (u.inWater ? 6 : 11); }
-        } else if (isIdleWorker || state.peaceful[u.owner] || isResting
+        } else if (isIdleWorker || state.peaceful[u.owner] || isResting || nothingToMarchOn(state, u, def, maxStep)
           // the AI roams like it does when peaceful once you have no buildings left
           || (u.owner === 2 && !state.pvpMode && !state.buildings.some(b => b.owner !== u.owner))) {
           const ax = isIdleWorker ? u.homeX : u.wanderX, ay = isIdleWorker ? u.homeY : u.wanderY;
