@@ -408,10 +408,13 @@ export function placeBuilding(data, state, owner, structId, gx, gy, free = false
   }
   const wUnit = c.workerUnit || (structId === 'forge' ? 'blacksmith' : (structId === 'quarry' ? 'miner' : ((structId === 'farm' || structId === 'estate') ? 'farmer' : '')));
   const wCount = c.workerUnit ? (c.workerCount || 1) : (structId === 'forge' ? 1 : (structId === 'quarry' ? 2 : 3));
-  if (wUnit && data.UNITS[wUnit]) {
-    const sx = cx + (wCount === 1 ? (owner === 1 ? 28 : -28) : 0);
-    for (let i = 0; i < wCount; i++) spawnUnit(data, state, owner, wUnit, sx, cy, { dmgMult:1, armor:0 }, bObj, false);
-  }
+  // "a|b|c" spawns each listed unit; workerCount applies to each one
+  const workers = String(wUnit).split(/[|+]/).map(s => s.trim()).filter(id => data.UNITS[id])
+    .flatMap(id => Array(wCount).fill(id));
+  workers.forEach((id, i) => {
+    const sx = cx + (workers.length === 1 ? (owner === 1 ? 28 : -28) : (i - (workers.length - 1) / 2) * 12);
+    spawnUnit(data, state, owner, id, sx, cy, { dmgMult:1, armor:0 }, bObj, false);
+  });
   if (!free) { addRing(state, cx, cy, Math.max(w, h) * 0.75, owner === 1 ? '#5eead4' : '#fb7185'); sfxAt(state, 'spawn', cx, cy); }
   state.flow.timer = 0;
   return true;

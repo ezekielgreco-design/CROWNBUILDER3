@@ -37,7 +37,6 @@ window.ART = (() => {
     rebuildTimer = setTimeout(() => {
       rebuildTimer = null;
       clearChunks();
-      if (lastTerrain) paintMinimap(lastTerrain);
     }, 180);
   }
 
@@ -497,31 +496,6 @@ window.ART = (() => {
     g.imageSmoothingEnabled = prevS;
   }
 
-  function paintMinimap(t) {
-    const { c, cols, rows, land, rocks, water, veins, scale, heights } = t;
-    c._v = (c._v || 0) + 1;
-    setGrid(cols, rows);
-    const g = c.getContext('2d');
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, c.width, c.height);
-    g.save();
-    g.scale(scale, scale);
-
-    for (let r = 0; r < rows; r += 2) {
-      for (let col = 0; col < cols; col += 2) {
-        if (!land[r]?.[col] && !land[r + 1]?.[col + 1]) continue;
-        const z = heights?.[r]?.[col] ?? 2;
-        let colFill = z >= 4 ? '#3d735b' : (z === 3 ? '#356550' : '#2f5947');
-        if (rocks[r]?.[col]) colFill = '#3b5163';
-        else if (water[r]?.[col]) colFill = '#266c78';
-        else if (isRoadAt(t, col, r)) colFill = '#5c5f4e';
-        drawIsoPoly(g, col, r, 2, 2, colFill, null);
-      }
-    }
-    for (const v of veins) drawIsoPoly(g, v.gx, v.gy, v.w, v.h, '#f5c451', null);
-    g.restore();
-  }
-
   function buildTerrain(cols, rows, land, rocks, water, veins, roads = null, heights = null, depths = null) {
     setGrid(cols, rows);
     if (heights) curHeights = heights;
@@ -529,14 +503,8 @@ window.ART = (() => {
     clearTimeout(rebuildTimer);
     rebuildTimer = null;
     clearChunks();
-    if (lastTerrain?.c && onDropCanvas) onDropCanvas(lastTerrain.c);
-    const ws = getWorldSize(cols, rows), scale = 0.25;
-    const c = document.createElement('canvas');
-    c.width = Math.ceil(ws.w * scale);
-    c.height = Math.ceil(ws.h * scale);
-    lastTerrain = { c, cols, rows, land, rocks, water, veins, roads, heights: curHeights, depths: curDepths, scale };
-    paintMinimap(lastTerrain);
-    return c;
+    lastTerrain = { cols, rows, land, rocks, water, veins, roads, heights: curHeights, depths: curDepths };
+    return null;
   }
 
   function invalidateArea(gx0, gy0, gx1, gy1) {
@@ -549,7 +517,6 @@ window.ART = (() => {
       if (hit?.cvs && onDropCanvas) onDropCanvas(hit.cvs);
       chunkCache.delete(key);
     }
-    if (lastTerrain) paintMinimap(lastTerrain);
   }
 
   function drawMapTower(g, mt, zoom = 1.85) {

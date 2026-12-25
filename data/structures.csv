@@ -1,11 +1,11 @@
 id,name,bType,w,h,hp,income,unit,count,interval,range,dmg,cd,splash,healPerSec,healRadius,adjGold,adjDmg,adjArmor,adjSpawn,tauntRadius,veinHalf,workerUnit,workerCount,projColor,projSize,projSpd,wheatIncome,stoneIncome,drawSpd,opDrawSlow,spawnCard,cardCount,cardInterval,cardBurner,buffCard,buffCardDmg,buffCardRad,gem,food,burnDps,burnDur,freeze,chain,chainMult,steel,faith,lumberIncome
-farm,Farm,econ,4,4,220,0.3,,,,,,,,,,,,,,,,farmer,3,,,,0.7,0,,,,,,,,,,,0.2,,,,,,,,
+farm,Farm,econ,4,4,220,0.3,,,,,,,,,,,,,,,,farmer+chicken,2,,,,0.7,0,,,,,,,,,,,0.2,,,,,,,,
 mine,Gold Mine,econ,2,2,190,2,,,,,,,,,,,,,,,1,,,,,,,,,,,,,,,,,0.1,,,,,,,,,
 quarry,Quarry,econ,6,6,260,0.3,,,,,,,,,,,,,,,,miner,2,,,,0,1.6,,,,,,,,,,0.2,,,,,,,,,
 barracks,Barracks,barracks,4,4,290,,militia,2,12,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
 watchtower,Watchtower,support,2,2,250,,,,,170,16,0.7,,,,,,,,,,,,,5,390,,,,,,,,,1,,,,,,,,,,,,
 wall,Stone Wall,support,4,2,700,,,,,,,,,,,,,,,135,,,,,,,,,,,,,,,,,,,,,,,,,,,
-estate,Grand Estate,econ,6,6,420,2.4,,,,,,,,,,,,,,,,farmer,3,,,,2.1,0,,,,,,,,,,,,,,,,,,,
+estate,Grand Estate,econ,5,5,420,2.4,,,,,,,,,,,,,,,,farmer,3,,,,2.1,0,,,,,,,,,,,,,,,,,,,
 windmill,Windmill,support,4,4,260,,,,,,,,,,,0.45,,,,,,,,,,,,,,,,,,,,,,,1,,,,,,,,
 range,Archery Range,barracks,4,4,260,,crossbow,2,12,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
 stable,Knight Stable,barracks,5,4,360,,knight,1,15,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
@@ -24,10 +24,10 @@ library,Grand Library,econ,8,8,500,0.1,,,,,,,,,,,,,,,,librarian,1,,,,,,0.05,,,,,
 blindwell,Blind Well,econ,5,5,250,0.1,,,,,,,,,,,,,,,,,,,,,,,,,,,,1,,,,,,,,,,,,0.1,
 milleniumwall,Millenium Wall,support,4,2,2300,,,,,,,,,,,,,,,135,,,,,,,,,,,,,,,,,,,,,,,,,,,
 crystal,Crystal,support,5,5,3000,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
-lotustemple,Lotus Pavillion,barracks,6,6,900,2.1,lotusdancer,1,20,,,,,,,,,,,,,,,,,,,,,,,,,,,,,0.1,,,,,,,,0.7,
+lotustemple,Lotus Pavillion,barracks,4,4,900,2.1,lotusdancer,1,20,,,,,,,,,,,,,,,,,,,,,,,,,,,,,0.1,,,,,,,,0.7,
 ,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
 yourhouse,Your House,econ,2,2,220,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,0.05,,,,,,,,,
-church,Church,econ,4,4,200,0.7,,,,,,,,,,,,,,,,priestess,1,,,,,,,,,,,,,,,0.1,,,,,,,,0.62,
+church,Church,econ,4,4,200,0.7,,,,,,,,,,,,,,,,priestess+villagera+villagerb,1,,,,,,,,,,,,,,,0.1,,,,,,,,0.62,
 smithy,Blacksmith,econ,3,3,300,0.1,,,,,,,,,,,,,,,,blacksmith,1,,,,,,,,,,,,,,,,,,,,,,0.7,,
 sawmill,Sawmill,econ,4,4,300,0.1,,,,,,,,,,,,,,,,lumberjack,1,,,,,,,,,,,,,,,,0.1,,,,,,,,0.7
 lotuspalace,Grand Lotus Plaza,barracks,8,8,1500,3.13,lotusdancer,2,20,,,,,,,,,,,,,,,,,,,,,,,,,,,,,0.27,,,,,,,,1,
@@ -39,4 +39,4 @@ spirelightning,Ionic Spire,support,4,4,380,,,,,220,34,1.1,10,,,,,,,,,,,#FFFEB5,7
 ,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
 elvenpalace,Elven Palace,econ,8,8,1500,0.3,,,,,,,,,,,,,,,,elvenarcher,3,,,,0.7,0,,,,,,,,,,,0.2,,,,,,,,
 dwarvenfortress,Dwarven Outpost,econ,6,6,500,0.3,,,,,,,,,,,,,,,,dwarfknight,1,,,,0.7,0,,,,,,,,,,,0.2,,,,,,1.21,,
-market,Market,econ,4,4,220,0.61,,,,,,,,,,,,,,,,,,,,,0.13,0.07,,,,,,,,,,0.07,0.1,,,,,,,0.04,0.07
+market,Market,econ,3,3,220,0.61,,,,,,,,,,,,,,,,villagera+villagerb+villagerc+villagerd,1,,,,0.13,0.07,,,,,,,,,,0.07,0.1,,,,,,,0.04,0.07

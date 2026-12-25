@@ -58,4 +58,4 @@ spireice,Frozen Spire,building,support,75,,,,,,,,,,0,0,0,0,0,0,10,0,spireice,Fre
 spirelightning,Ionic Spire,building,support,75,,,,,,,,,,0,0,0,0,0,0,10,0,spirelightning,Chain lightning between enemies.,,,Ultra Rare,,,,
 dwarvenfortress,Dwarven Outpost,building,econ,200,,,,,,,,,,0,0,0,0,0,0,10,0,dwarvenfortress,Generates steel.,,,Ultra Rare,,,,
 elvenpalace,Elven Palace,building,econ,340,,,,,,,,,,0,0,0,0,0,0,10,0,elvenpalace,A modest elven outpost.,,,Ultra Rare,,,,
-market,Market,building,econ,55,,,,,,,,,,0,0,0,0,0,0,5,0,market,Wares from all over the kingdom.,,,Rare,,,,
+market,Market,building,econ,55,,,,,,,,,,0,0,0,0,0,1,5,0,market,Wares from all over the kingdom.,,,Rare,,,,

@@ -78,8 +78,7 @@ export function isoToGridH(state, ix, iy) {
   return window.ART.isoToGrid(ix, iy);
 }
 
-const MM = { w:212, h:116, pad:12 };
-export const mmRect = (viewW) => ({ x: viewW - MM.w - MM.pad, y: 12 + (window.TOP_INSET || 0), w: MM.w, h: MM.h });
+
 
 // Econ popups ("+3 Gold", "-2 Wheat", "+45g!") swap the word for assets/<name>.png when it has loaded
 const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Gems|Faith|Steel)|(g)!)$/;
@@ -230,7 +229,7 @@ function drawPixelNum(g, str, cx, cy, sz, col) {
   }
 }
 
-export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH, dragCard, mouse, paused, lastErr }) {
+export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, paused, lastErr }) {
   const ART = window.ART, ELEV_PX = ART.ELEV_PX || 7;
   const dpr = 1; // keep in step with resizeCanvas in game.js
   const vw = viewW / cam.zoom, vh = viewH / cam.zoom, effZoom = cam.zoom * dpr;
@@ -518,37 +517,6 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
     ctx.strokeRect(x, y, Math.abs(mouse.ix - mouse.dragStart.ix), Math.abs(mouse.iy - mouse.dragStart.iy));
   }
   ctx.restore();
-
-  const m = mmRect(viewW), sx = m.w / worldSz.w, sy = m.h / worldSz.h;
-  ctx.fillStyle = 'rgba(10,17,22,0.92)'; ctx.fillRect(m.x, m.y, m.w, m.h);
-  ctx.strokeStyle = '#3d5663'; ctx.lineWidth = 1.5; ctx.strokeRect(m.x, m.y, m.w, m.h);
-  ctx.drawImage(terrainCvs, m.x, m.y, m.w, m.h);
-  for (const ch of state.chests) { const pt = ART.gridToIso(ch.x / TILE, ch.y / TILE); ctx.fillStyle = '#fde047'; ctx.fillRect(m.x + pt.x * sx - 2, m.y + pt.y * sy - 2, 4, 4); }
-  for (const mt of state.mapTowers) {
-    const pt = ART.gridToIso(mt.gx + 2, mt.gy + 2), me = state.myId === 1 ? mt.p1 : mt.p2, op = state.myId === 1 ? mt.p2 : mt.p1;
-    ctx.fillStyle = me && op ? '#c4b5fd' : (me ? '#67e8f9' : (op ? '#fb7185' : '#fff'));
-    ctx.fillRect(m.x + pt.x * sx - 2, m.y + pt.y * sy - 2, 4, 4);
-  }
-  if (state.td?.portals) {
-    for (const pt0 of state.td.portals) {
-      const pt = ART.gridToIso(pt0.gx + 2, pt0.gy + 2);
-      ctx.fillStyle = '#c084fc'; ctx.fillRect(m.x + pt.x * sx - 2, m.y + pt.y * sy - 2, 4, 4);
-    }
-  }
-  for (const b of state.buildings) {
-    const pt = ART.gridToIso(b.gx + b.w / 2, b.gy + b.h / 2);
-    ctx.fillStyle = b.cardId === 'crystal' ? '#38bdf8' : (b.owner === state.myId ? '#5eead4' : '#fb7185');
-    const sz = b.cardId === 'crystal' ? 5 : 4;
-    ctx.fillRect(m.x + pt.x * sx - sz / 2, m.y + pt.y * sy - sz / 2, sz, sz);
-  }
-  for (const u of state.units) {
-    const pt = ART.gridToIso(u.x / TILE, u.y / TILE);
-    ctx.fillStyle = u.owner === 3 ? (u.isWave ? '#fb7185' : '#f5c451') : (u.owner === state.myId ? '#a5f3fc' : '#fecdd3');
-    const sz = u.isBoss ? 4 : 2;
-    ctx.fillRect(m.x + pt.x * sx - sz / 2, m.y + pt.y * sy - sz / 2, sz, sz);
-  }
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
-  ctx.strokeRect(m.x + cam.x * sx, m.y + cam.y * sy, (viewW / cam.zoom) * sx, (viewH / cam.zoom) * sy);
 
   if (paused) {
     ctx.fillStyle = 'rgba(10,17,22,0.82)'; const py = 18 + (window.TOP_INSET || 0);

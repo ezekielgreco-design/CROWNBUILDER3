@@ -8,7 +8,7 @@ import {
 } from './sim.js';
 import { encodeWorld, decodeWorld } from './share.js';
 import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
-import { isoToGridH, mmRect, draw } from './render.js';
+import { isoToGridH, draw } from './render.js';
 
 const cvs = document.getElementById('game'), ctx = createGLContext(cvs) || cvs.getContext('2d');
 if (ctx?.dropTexture && window.ART?.setTextureDropper) window.ART.setTextureDropper(ctx.dropTexture);
@@ -17,7 +17,7 @@ const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
 let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'chill';
 let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:2.1 }, speedMult = 1, paused = false;
 let snapTimer = 0, chestAutoTimer = 0, toastTimer = null, rematch = { me:false, op:false }, pingT = 0;
-let keys = {}, dragCard = null, rightDrag = null, miniDrag = false, shopOpen = false, chestOpen = false;
+let keys = {}, dragCard = null, rightDrag = null, shopOpen = false, chestOpen = false;
 let mouse = { sx:0, sy:0, ix:0, iy:0, wx:0, wy:0, gx:-1, gy:-1, down:false, dragStart:null, dragging:false };
 let lastErr = '';
 let rightPress = null; // card the right button went down on
@@ -516,13 +516,6 @@ function rotateHeldBuilding() {
   return true;
 }
 
-function panToMinimap(sx, sy) {
-  const m = mmRect(viewW);
-  cam.x = ((sx - m.x) / m.w) * worldSz.w - (viewW / cam.zoom) / 2;
-  cam.y = ((sy - m.y) / m.h) * worldSz.h - (viewH / cam.zoom) / 2;
-  clampCam();
-}
-
 function hitProp(pr) {
   if (getPropAt(state, mouse.gx, mouse.gy) === pr) return true;
   const py = pr.sy - getHeight(state, pr.col, pr.r) * ((window.ART && window.ART.ELEV_PX) || 7);
@@ -688,15 +681,13 @@ window.addEventListener('mousemove', e => {
       }
     }
   }
-  if (miniDrag) { panToMinimap(mouse.sx, mouse.sy); recentreHand(); }
   if (mouse.down && mouse.dragStart && Math.hypot(mouse.ix - mouse.dragStart.ix, mouse.iy - mouse.dragStart.iy) > 6 / cam.zoom) mouse.dragging = true;
   showTooltip(e);
 });
 
 cvs.addEventListener('mousedown', e => {
   if (!state || shopOpen || (!state.pvpMode && chestOpen)) return;
-  updateCoords(e); const m = mmRect(viewW);
-  if (e.button === 0 && mouse.sx >= m.x && mouse.sx <= m.x + m.w && mouse.sy >= m.y && mouse.sy <= m.y + m.h) { miniDrag = true; panToMinimap(mouse.sx, mouse.sy); recentreHand(); return; }
+  updateCoords(e);
   if (e.button === 2) { rightDrag = { mx:e.clientX, my:e.clientY, cx:cam.x, cy:cam.y, moved:false }; return; }
   if (e.button === 0 && !dragCard) { mouse.down = true; mouse.dragStart = { ix:mouse.ix, iy:mouse.iy }; mouse.dragging = false; }
 });
@@ -705,7 +696,6 @@ window.addEventListener('mouseup', e => {
   if (!state) return;
   if (e.button === 2) rightPress = null; // the card's own handler has already run
   if (e.button === 2 && rightDrag) { if (!rightDrag.moved && !dragCard) state.selectedUnits.clear(); rightDrag = null; return; }
-  miniDrag = false;
   if (dragCard && e.button === 0) {
     syncDrag();
     const g = document.getElementById('ghost'); g.style.display = 'none'; g.style.borderColor = '';

@@ -235,8 +235,8 @@ export async function loadGameData() {
         adjGold: structId === 'windmill' ? 0.45 : 0, adjDmg: structId === 'sanctum' ? 0.35 : (structId === 'forge' ? 0.30 : 0),
         adjArmor: structId === 'forge' ? 2 : 0, adjSpawn: structId === 'clockwork' ? 0.35 : 0,
         tauntRadius: structId === 'wall' ? 135 : 0, veinHalf: structId === 'mine',
-        workerUnit: structId === 'forge' ? 'blacksmith' : (structId === 'quarry' ? 'miner' : ((structId === 'farm' || structId === 'estate') ? 'farmer' : '')),
-        workerCount: structId === 'forge' ? 1 : (structId === 'quarry' ? 2 : 3), sprite: card.sprite,
+        workerUnit: r.workerUnit || (structId === 'forge' ? 'blacksmith' : (structId === 'quarry' ? 'miner' : ((structId === 'farm' || structId === 'estate') ? 'farmer' : ''))),
+        workerCount: r.workerUnit ? Math.max(1, Math.floor(numVal(r.workerCount, 1))) : (structId === 'forge' ? 1 : (structId === 'quarry' ? 2 : 3)), sprite: card.sprite,
         projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
         burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0), freeze: numVal(r.freeze, 0),
         chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75)
