@@ -56,6 +56,7 @@ export function createGLContext(cvs) {
     if (n) {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, buf.subarray(0, n * F));
       gl.drawArrays(gl.TRIANGLES, 0, n);
+      window.drawCalls = (window.drawCalls || 0) + 1;
     }
     n = 0; slots = [];
   };
@@ -265,6 +266,7 @@ export function createGLContext(cvs) {
     flush() {
       if (lost || gl.isContextLost()) { n = 0; slots = []; return; }
       flush(); frame++;
+      if (frame % 60 === 0) { console.log('draw calls per frame', ((window.drawCalls || 0) / 60).toFixed(1)); window.drawCalls = 0; }
       if (frame % 60 === 0) {
         for (const [k, e] of cache) if (frame - e.used > 180) { gl.deleteTexture(e.tex); cache.delete(k); }
       }

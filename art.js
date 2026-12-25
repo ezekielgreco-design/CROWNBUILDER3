@@ -21,7 +21,8 @@ window.ART = (() => {
 
   const IMG = {}, MASK_CACHE = {}, OUTLINE_CACHE = {}, MIP_CACHE = {};
   const chunkCache = new Map();
-  const CHUNK_TILES = 20, CHUNK_SCALE = 2, CHUNK_PAD = 72, MAX_CHUNKS = 36;
+  const CHUNK_TILES = 20, CHUNK_SCALE = 2, CHUNK_PAD = 72, MIN_CHUNKS = 36;
+  let maxChunks = MIN_CHUNKS; // grows with the number of terrain pieces on screen
   let lastTerrain = null, curHeights = null, curDepths = null, rebuildTimer = null;
   let terrainLoadVer = 0, poolVer = -1, cachedPools = null, onDropCanvas = null, SHADOW_CVS = null;
 
@@ -470,7 +471,7 @@ window.ART = (() => {
     g.restore();
     const entry = { cvs: c, wx0, wy0, ww, wh };
     chunkCache.set(key, entry);
-    if (chunkCache.size > MAX_CHUNKS) {
+    if (chunkCache.size > maxChunks) {
       const oldestKey = chunkCache.keys().next().value;
       const oldest = chunkCache.get(oldestKey);
       if (oldest?.cvs && onDropCanvas) onDropCanvas(oldest.cvs);
@@ -486,6 +487,7 @@ window.ART = (() => {
     const prevS = g.imageSmoothingEnabled;
     g.imageSmoothingEnabled = true;
 
+    const visible = [];
     for (let cy = 0; cy < cyMax; cy++) {
       for (let cx = 0; cx < cxMax; cx++) {
         const cStart = cx * CHUNK_TILES, rStart = cy * CHUNK_TILES;
@@ -495,9 +497,15 @@ window.ART = (() => {
         const ww = (eIso.x - wIso.x) + CHUNK_PAD * 2, wh = (sIso.y - nIso.y) + CHUNK_PAD * 2;
         if (wx0 + ww < camX || wx0 > camX + vw || wy0 + wh < camY || wy0 > camY + vh) continue;
 
-        const ch = getChunk(cx, cy);
-        if (ch && !ch.empty) g.drawImage(ch.cvs, ch.wx0, ch.wy0, ch.ww, ch.wh);
+        visible.push([cx, cy]);
       }
+    }
+
+    // the cache must hold everything on screen, or pieces get thrown out and repainted every frame
+    maxChunks = Math.max(MIN_CHUNKS, visible.length + 12);
+    for (const [cx, cy] of visible) {
+      const ch = getChunk(cx, cy);
+      if (ch && !ch.empty) g.drawImage(ch.cvs, ch.wx0, ch.wy0, ch.ww, ch.wh);
     }
 
     g.imageSmoothingEnabled = prevS;
