@@ -698,6 +698,32 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
   return u;
 }
 
+// Turns a unit into another one for good, on the neutral side. "to" is a unit id from units.csv,
+// or "random" for any unit that isn't a worker or titan. Bosses are immune.
+function transformUnit(data, state, u, to) {
+  if (u.hp <= 0 || u.isBoss) return false;
+  let id = to;
+  if (String(to).toLowerCase() === 'random') {
+    const pool = Object.keys(data.UNITS).filter(k => k !== u.unitId && !data.UNITS[k].worker && !data.UNITS[k].titan);
+    id = pool[Math.floor(Math.random() * pool.length)];
+  }
+  const def = data.UNITS[id];
+  if (!def) return false;
+  const hpLeft = Math.min(1, u.hp / u.maxHp);
+  if (!def.flying && isBlocked(state, Math.floor(u.x / TILE), Math.floor(u.y / TILE))) {
+    const open = findOpenSpot(state, u.x, u.y);
+    if (open) { u.x = open.x; u.y = open.y; }
+  }
+  Object.assign(u, {
+    unitId: id, owner: 3, maxHp: def.hp, hp: Math.max(1, Math.round(def.hp * hpLeft)), oh: 0, dmg: def.dmg, armor: def.armor,
+    order: null, aggroId: null, scanId: null, targetPropId: null, isWave: false, charmWave: false, charmTimer: 0, charmOrigOwner: 0,
+    bannerTimer: 0, homeId: null, homeX: u.x, homeY: u.y, wanderX: u.x, wanderY: u.y
+  });
+  state.selectedUnits.delete(u.id);
+  addRing(state, u.x, u.y, 1.2, '#4ade80');
+  return true;
+}
+
 function spawnWildlife(data, state, kind) {
   const def = data.UNITS[kind]; if (!def) return;
   for (let i = 0; i < 40; i++) {
@@ -1213,6 +1239,10 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
       if (!effs.has('damage')) { if (!boom) addRing(state, wx, wy, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', wx, wy); }
       forEachUnitInRadius(state, wx, wy, rad, u => { if (u.owner !== owner) applyBurn(state, u, c.burnDps || 12, c.burnDur || c.dur || 5, owner); });
     }
+    if (effs.has('transform') && c.transform) {
+      if (!boom) addRing(state, wx, wy, rad / TILE, '#4ade80'); sfxAt(state, 'levelup', wx, wy);
+      forEachUnitInRadius(state, wx, wy, rad, u => { transformUnit(data, state, u, c.transform); });
+    }
     if (effs.has('convert')) {
       if (!boom) addRing(state, wx, wy, rad / TILE, '#c084fc'); sfxAt(state, 'levelup', wx, wy);
       let cnt = 0;
@@ -1333,7 +1363,7 @@ function aiTryPlayCard(data, state, ui, cardId, prof) {
     const effs = parseSpellEffects(c);
     // terrain-only spells would do nothing for a Peaceful AI, so it passes on them
     if (state.diff === 'chill' && !state.pvpMode && [...effs.keys()].every(k => k === 'crater' || k === 'raise')) return false;
-    if (effs.has('damage') || effs.has('burn') || effs.has('convert') || effs.has('freeze') || effs.has('lightning') || effs.has('crater')) {
+    if (effs.has('damage') || effs.has('burn') || effs.has('convert') || effs.has('freeze') || effs.has('lightning') || effs.has('crater') || effs.has('transform')) {
       const pu = state.units.filter(u => u.owner === 1);
       const tgt = pu.length ? pu[Math.floor(Math.random() * pu.length)] : (effs.has('damage') ? state.buildings.find(b => b.owner === 1) : null);
       return tgt ? deployCard(data, state, ui, 2, cardId, tgt.x, tgt.y) : false;
@@ -2173,6 +2203,10 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         const rad = def.onDeathRad || 100, dps = def.onDeathVal || def.burnDps || 12, dur = def.burnDur || 4;
         addRing(state, u.x, u.y, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', u.x, u.y);
         forEachUnitInRadius(state, u.x, u.y, rad, e => { if (e.owner !== u.owner) applyBurn(state, e, dps, dur, u.owner); });
+      } else if (od === 'transform' && def.transform) {
+        const rad = def.onDeathRad || 100;
+        addExplosion(state, u.x, u.y, rad / TILE, '#4ade80', 1, u.owner); sfxAt(state, 'levelup', u.x, u.y);
+        forEachUnitInRadius(state, u.x, u.y, rad, e => { transformUnit(data, state, e, def.transform); });
       } else if (od === 'charm' && (u.owner !== 3 || u.isWave)) {
         const rad = def.onDeathRad || 100, dur = def.onDeathVal || 5;
         addRing(state, u.x, u.y, rad / TILE, '#c084fc'); sfxAt(state, 'levelup', u.x, u.y);

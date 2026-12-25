@@ -77,7 +77,7 @@ export function parseSpellEffects(card) {
     card.id === 'repair' ? 'repair' :
     card.id === 'chronomancer' ? 'chrono' :
     card.id === 'banner' ? 'buff' :
-    (card.raiseVal > 0 || card.craterVal > 0 || card.drawCount > 0) ? '' : 'damage'
+    (card.raiseVal > 0 || card.craterVal > 0 || card.drawCount > 0 || card.transform) ? '' : 'damage'
   );
   const effs = new Map();
   for (const part of String(raw).toLowerCase().split(/[+|]/)) {
@@ -88,6 +88,7 @@ export function parseSpellEffects(card) {
   }
   if (card.craterVal > 0 && !effs.has('crater')) effs.set('crater', card.craterVal);
   if (card.raiseVal > 0 && !effs.has('raise')) effs.set('raise', card.raiseVal);
+  if (card.transform && !effs.has('transform')) effs.set('transform', null);
   if (card.drawCount > 0 && !effs.has('draw')) effs.set('draw', card.drawCount);
   return effs;
 }
@@ -113,6 +114,7 @@ export async function loadGameData() {
       splash: numVal(r.splash, 0), r: numVal(r.r, 9), sz: numVal(r.sz, 22), flying: boolVal(r.flying),
       titan: boolVal(r.titan), worker: boolVal(r.worker), vehicle: hasVal(r.vehicle) ? boolVal(r.vehicle) : (r.id === 'airship' || r.id === 'catapult'), wild: boolVal(r.wild), sprite: r.sprite || r.id,
       projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
+      transform: String(r.transform || '').trim(),
       onDeath: r.onDeath || (r.id === 'dryad' ? 'heal_killer' : ''),
       onDeathVal: numVal(r.onDeathVal, r.id === 'dryad' ? 40 : 0),
       onDeathRad: numVal(r.onDeathRad, r.id === 'dryad' ? 130 : 85),
@@ -185,6 +187,7 @@ export async function loadGameData() {
     if (hasVal(r.freeze)) card.freeze = numVal(r.freeze, 0);
     if (hasVal(r.drawCount)) card.drawCount = Math.max(1, Math.floor(numVal(r.drawCount, 2)));
     if (hasVal(r.spellEffect)) card.spellEffect = r.spellEffect;
+    if (hasVal(r.transform)) card.transform = String(r.transform).trim();
     if (hasVal(r.burnDps)) card.burnDps = numVal(r.burnDps, 0);
     if (hasVal(r.burnDur)) card.burnDur = numVal(r.burnDur, 0);
     if (hasVal(r.chain)) card.chain = numVal(r.chain, 0); else if (sDef && sDef.chain) card.chain = sDef.chain;

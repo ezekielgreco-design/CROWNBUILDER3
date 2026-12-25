@@ -531,9 +531,10 @@ function cardStatsHtml(c) {
   const rows = [];
   const add = (label, value) => rows.push(`<tr><td style="color:var(--mut);padding-right:10px">${label}</td><td><b>${value}</b></td></tr>`);
   if (ud) {
-    add('HP', ud.hp); add('DMG', ud.dmg); add('Armor', ud.armor); add('Spd', ud.spd);
+    add('HP', ud.hp); add('DMG', `${ud.dmg}/${ud.cd}s`); add('Armor', ud.armor); add('Spd', ud.spd);
   } else {
     add('HP', sd.hp); add('Size', `${sd.w}×${sd.h}`);
+    if (sd.range > 0) add('DMG', `${sd.dmg || 15}/${sd.cd || 1}s`); // 15 is the sim's default tower damage
     for (const [label, key] of [['Gold', 'income'], ['Wheat', 'wheatIncome'], ['Stone', 'stoneIncome'], ['Lumber', 'lumberIncome'], ['Apples', 'foodIncome'], ['Gems', 'gemIncome'], ['Faith', 'faithIncome'], ['Steel', 'steelIncome']])
       if (sd[key] > 0) add(label, `+${sd[key]}/s`);
   }
