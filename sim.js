@@ -60,6 +60,16 @@ export function addRing(state, x, y, r, color, netEv = true, fill = null, dur = 
   }
 }
 
+export function addExplosion(state, x, y, r, color, shake = null, owner = 0, netEv = true) {
+  state.effects.push({ type:'boom', x, y, r, color, shake, owner, seed: Math.random() * 100, t:0, dur:0.75 });
+  if (netEv && state.pvpMode === 'host') state.netEvents.push({ t:'boom', x:Math.round(x), y:Math.round(y), r, col:color, sh:shake, own:owner });
+}
+
+function harvestKind(unitId) {
+  const id = String(unitId).replace(/[_\s-]/g, '').toLowerCase(); // lumberjack, lumber_jack, lumberJack
+  return id === 'miner' ? 'rock' : id === 'lumberjack' ? 'tree' : null;
+}
+
 export function addText(state, x, y, text, color, netEv = true) {
   state.effects.push({ type:'text', x, y, text, color, t:0, dur:1.0 });
   if (netEv && state.pvpMode === 'host') state.netEvents.push({ t:'txt', x:Math.round(x), y:Math.round(y), s:text, col:color });
@@ -1119,9 +1129,16 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
     const cb = getCardBuffs(data, state, owner, cardId);
     const effs = parseSpellEffects(c), rad = Math.min(260, (c.radius || 90) + cb.rad);
     const spellDmg = (c.dmg !== undefined ? c.dmg : 80) + cb.dmg;
+    // only spells with boom=1 in cards.csv explode
+    const boom = !!c.boom;
+    if (boom) {
+      const col = c.boomColor || (c.freeze || effs.has('freeze') ? '#67e8f9' : c.burnDps || effs.has('burn') ? '#fb923c' : effs.has('damage') ? '#fb7185'
+        : effs.has('crater') ? '#d97706' : effs.has('lightning') ? '#67e8f9' : effs.has('raise') ? '#a3e635' : effs.has('convert') ? '#c084fc' : '#fb923c');
+      addExplosion(state, wx, wy, rad / TILE * (c.boomSize ?? 1), col, c.boomShake ?? null, owner);
+    }
     if (effs.has('damage')) {
       const bCol = c.freeze ? '#67e8f9' : (c.burnDps ? '#fb923c' : '#fb7185');
-      addRing(state, wx, wy, rad / TILE, bCol, true, bCol, 0.32);
+      if (!boom) addRing(state, wx, wy, rad / TILE, bCol, true, bCol, 0.32);
       sfxAt(state, c.freeze ? 'frost' : 'boom', wx, wy);
       forEachUnitInRadius(state, wx, wy, rad, u => {
         if (u.owner === owner) return;
@@ -1139,17 +1156,17 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
     const noTerra = owner === 2 && !state.pvpMode && state.diff === 'chill';
     if (effs.has('crater') && !noTerra) {
       const lv = effs.get('crater') ?? c.craterVal ?? c.levels ?? 1;
-      if (!effs.has('damage')) { addRing(state, wx, wy, rad / TILE, '#d97706', true, '#78350f', 0.35); sfxAt(state, 'boom', wx, wy); }
+      if (!effs.has('damage')) { if (!boom) addRing(state, wx, wy, rad / TILE, '#d97706', true, '#78350f', 0.35); sfxAt(state, 'boom', wx, wy); }
       applyCrater(data, state, wx, wy, rad, lv, true, owner);
     }
     if (effs.has('raise') && !noTerra) {
       const lv = effs.get('raise') ?? c.raiseVal ?? c.levels ?? 1;
-      addRing(state, wx, wy, rad / TILE, '#a3e635', true, '#4ade80', 0.35); sfxAt(state, 'place', wx, wy);
+      if (!boom) addRing(state, wx, wy, rad / TILE, '#a3e635', true, '#4ade80', 0.35); sfxAt(state, 'place', wx, wy);
       applyRaise(state, wx, wy, rad, lv, true);
     }
     if (effs.has('lightning')) {
       const tgt = findNearestEnemyUnit(state, wx, wy, rad, owner, true);
-      addRing(state, wx, wy, rad / TILE, '#67e8f9'); sfxAt(state, 'frost', wx, wy);
+      if (!boom) addRing(state, wx, wy, rad / TILE, '#67e8f9'); sfxAt(state, 'frost', wx, wy);
       const dmg = (c.dmg !== undefined ? c.dmg : 70) + cb.dmg;
       if (tgt) {
         addBolt(state, wx, wy, tgt.x, tgt.y, '#67e8f9');
@@ -1160,15 +1177,15 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
       }
     }
     if (effs.has('freeze') && !effs.has('damage')) {
-      addRing(state, wx, wy, rad / TILE, '#67e8f9', true, '#67e8f9', 0.30); sfxAt(state, 'frost', wx, wy);
+      if (!boom) addRing(state, wx, wy, rad / TILE, '#67e8f9', true, '#67e8f9', 0.30); sfxAt(state, 'frost', wx, wy);
       forEachUnitInRadius(state, wx, wy, rad, u => { if (u.owner !== owner) u.slowTimer = Math.max(u.slowTimer, c.freeze || c.dur || 4); });
     }
     if (effs.has('burn') && !(effs.has('damage') && c.burnDps > 0)) {
-      if (!effs.has('damage')) { addRing(state, wx, wy, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', wx, wy); }
+      if (!effs.has('damage')) { if (!boom) addRing(state, wx, wy, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', wx, wy); }
       forEachUnitInRadius(state, wx, wy, rad, u => { if (u.owner !== owner) applyBurn(state, u, c.burnDps || 12, c.burnDur || c.dur || 5, owner); });
     }
     if (effs.has('convert')) {
-      addRing(state, wx, wy, rad / TILE, '#c084fc'); sfxAt(state, 'levelup', wx, wy);
+      if (!boom) addRing(state, wx, wy, rad / TILE, '#c084fc'); sfxAt(state, 'levelup', wx, wy);
       let cnt = 0;
       forEachUnitInRadius(state, wx, wy, rad, u => {
         if (u.owner === owner) return;
@@ -1805,14 +1822,20 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     }
 
     let bsBusy = false;
-    if (u.unitId === 'blacksmith') {
+    // matches dwarfknight, dwarf_knight, dwarfKnight
+    const isKnight = String(u.unitId).replace(/[_\s-]/g, '').toLowerCase() === 'dwarfknight';
+    // the knight puts orders and nearby enemies ahead of repairs
+    if (u.unitId === 'blacksmith' || (isKnight && (!u.order || u.order.type === 'patrol') && !findNearestEnemyUnit(state, u.x, u.y, 150, u.owner, true))) {
       const anchorB = u.order?.type === 'patrol' ? bById.get(u.order.bldgId) : null;
       const centerX = anchorB ? anchorB.x : u.x, centerY = anchorB ? anchorB.y : u.y;
-      if ((u.workCd -= dt) <= 0) {
+      if ((u.workCd = (u.workCd || 0) - dt) <= 0 || isKnight) {
         const need = state.buildings.find(b => b.owner === u.owner && Math.hypot(b.x - centerX, b.y - centerY) <= 155 && (b.hp < b.maxHp || b.oh < 50));
         if (need) {
           const dist = Math.hypot(need.x - u.x, need.y - u.y);
           if (dist <= Math.max(need.w, need.h) * TILE * 0.5 + 32) {
+            if (isKnight) bsBusy = true; // stay put between hammer swings
+            if (u.workCd > 0) { /* cooling down */ }
+            else if (need.hp < need.maxHp || need.oh < 50) {
             u.workCd = 0.85;
             if (need.hp < need.maxHp) {
               const before = need.hp;
@@ -1821,6 +1844,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
             }
             if (need.oh < 50) need.oh = Math.min(50, (need.oh || 0) + 15);
             addRing(state, need.x, need.y, Math.max(need.w, need.h) * 0.55, '#f5c451'); sfxAt(state, 'place', need.x, need.y);
+            }
           } else {
             const dx = need.x - u.x, dy = need.y - u.y;
             u.x += (dx / dist) * moveSpd * dt; u.y += (dy / dist) * moveSpd * dt; u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * 9; bsBusy = true;
@@ -1885,7 +1909,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           let bb = 195;
           for (const b of state.buildings) if (b.owner !== u.owner) { const d = Math.hypot(b.x - u.x, b.y - u.y); if (d < bb) { bb = d; tgt = b; isB = true; } }
         }
-        if (!tgt && u.unitId === 'miner') {
+        const harvest = harvestKind(u.unitId); // miners seek rocks, lumberjacks seek trees
+        if (!tgt && harvest) {
           if (u.targetPropId) {
             const curPr = propById.get(u.targetPropId);
             if (curPr && curPr.hp > 0) { tgt = curPr; isProp = true; }
@@ -1895,7 +1920,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
             u.minerScanCd = 1.5;
             let bestPr = null, bestD2 = 1200 * 1200;
             for (const pr of state.props) {
-              if (pr.kind !== 'rock' || pr.hp <= 0) continue;
+              if (pr.kind !== harvest || pr.hp <= 0) continue;
               if (u.skipProps && (u.skipProps.get(pr.id) || 0) > state.time) continue;
               const dx = pr.x - u.x, dy = pr.y - u.y, d2 = dx * dx + dy * dy;
               if (d2 < bestD2 && canWalkToProp(state, u.x, u.y, pr)) { bestD2 = d2; bestPr = pr; }
@@ -1940,7 +1965,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           if (d > 4) { u.x += (dx / d) * moveSpd * dt; u.y += (dy / d) * moveSpd * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * (u.inWater ? 6 : 11); }
         } else if (isIdleWorker || state.peaceful[u.owner] || isResting) {
           const ax = isIdleWorker ? u.homeX : u.wanderX, ay = isIdleWorker ? u.homeY : u.wanderY;
-          if ((u.wanderTimer -= dt) <= 0) { u.wanderTimer = 2 + Math.random() * 3; const rSpan = isIdleWorker ? 95 : 70; u.wanderX = ax + (Math.random() - 0.5) * rSpan; u.wanderY = ay + (Math.random() - 0.5) * rSpan; }
+          if ((u.wanderTimer -= dt) <= 0) { u.wanderTimer = 2 + Math.random() * 3; const rSpan = isIdleWorker ? (u.unitId === 'farmer' ? 95 : 240) : 70; u.wanderX = ax + (Math.random() - 0.5) * rSpan; u.wanderY = ay + (Math.random() - 0.5) * rSpan; }
           const dx = u.wanderX - u.x, dy = u.wanderY - u.y, d = Math.hypot(dx, dy);
           if (d > 8) { u.x += (dx / d) * moveSpd * 0.55 * dt; u.y += (dy / d) * moveSpd * 0.55 * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * 6; }
         } else if (def.flying) {
@@ -1983,7 +2008,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         u.minerStallT = (u.minerStallT || 0) + dt;
         if (u.minerStallT > 0.5) {
           const blk = getPropAt(state, Math.floor((u.x + walkingToAutoProp.nx * 20) / TILE), Math.floor((u.y + walkingToAutoProp.ny * 20) / TILE));
-          if (blk && blk.kind === 'rock' && blk.id !== walkingToAutoProp.tgt.id && blk.hp > 0) {
+          if (blk && blk.kind === harvestKind(u.unitId) && blk.id !== walkingToAutoProp.tgt.id && blk.hp > 0) {
             u.targetPropId = blk.id;
           } else {
             if (!u.skipProps) u.skipProps = new Map();

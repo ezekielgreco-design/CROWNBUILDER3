@@ -570,7 +570,7 @@ function showTooltip(e) {
     if (hovU.isBoss) tags.push('<span style="color:var(--gold)">★ 3× Boss</span>');
     if (def.ap) tags.push('AP'); if (def.splash > 0) tags.push('Splash');
     if (def.flying) tags.push('<span style="color:var(--cyn)">Flying</span>');
-    if (hovU.unitId === 'blacksmith') tags.push('<span style="color:var(--gold)">Repairs & +50 OH</span>');
+    if (hovU.unitId === 'blacksmith' || String(hovU.unitId).replace(/[_\s-]/g, '').toLowerCase() === 'dwarfknight') tags.push('<span style="color:var(--gold)">Repairs & +50 OH</span>');
     if (hovU.order?.type === 'patrol') tags.push('<span style="color:var(--cyn)">Patrolling</span>');
     if (hovU.bannerTimer > 0) tags.push('<span style="color:var(--gold)">Banner!</span>');
     if (hovU.charmTimer > 0) tags.push('<span style="color:var(--pur)">Charmed</span>');

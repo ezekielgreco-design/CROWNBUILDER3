@@ -193,6 +193,11 @@ export async function loadGameData() {
     if (boolVal(r.titan)) card.titan = true;
     if (boolVal(r.rare)) card.rare = true;
     card.rarity = r.rarity || '';
+    // explosion overrides from cards.csv; a blank cell keeps the default
+    if (hasVal(r.boom)) card.boom = boolVal(r.boom);
+    if (hasVal(r.boomSize)) card.boomSize = Math.max(0.1, numVal(r.boomSize, 1));
+    if (hasVal(r.boomColor)) card.boomColor = r.boomColor;
+    if (hasVal(r.boomShake)) card.boomShake = Math.max(0, numVal(r.boomShake, 0));
     if (boolVal(r.exhaust) || tagList.includes('exhaust')) card.exhaust = true;
 
     const baseLevels = numVal(r.levels ?? r.heightLevels ?? r.terraVal, 0);

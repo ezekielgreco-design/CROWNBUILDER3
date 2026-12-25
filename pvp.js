@@ -1,7 +1,7 @@
 // pvp.js — Binary Unit Packing & Host/Guest PvP Synchronization
 import { TILE, TOWER_DEFS } from './data.js';
 import {
-  addBolt, addDmgNum, addHealNum, addResText, addRing, addText, applyCrater, applyRaise,
+  addBolt, addDmgNum, addExplosion, addHealNum, addResText, addRing, addText, applyCrater, applyRaise,
   burnCardAtBldg, buyShopCard, flattenFootprint, giveCardToHand, killPropById,
   playHandCard, removeFromHand, reorderHandCard, rerollShopCards, sfxAt, spawnDust
 } from './sim.js';
@@ -30,7 +30,7 @@ function packUnitsB64(data, units) {
 export function sendHostSnapshot(data, state, forceReliable = false) {
   if (!window.NET) return;
   const p2 = state.p[2];
-  const hasCrit = forceReliable || state.netEvents.some(e => ['draw','chest','dust','crater','raise','flat','propKill'].includes(e.t));
+  const hasCrit = forceReliable || state.netEvents.some(e => ['boom','draw','chest','dust','crater','raise','flat','propKill'].includes(e.t));
   window.NET.send({
     type: 'SNAP', seed: state.seed, time: state.time, bns: state.bonuses, p2Peace: state.peaceful[2],
     b: state.buildings.map(b => [b.id, b.owner, data.BLDG_IDX[b.cardId] ?? b.cardId, b.gx, b.gy, b.w, b.h, b.lvl, Math.round(b.hp), b.maxHp, Math.round(b.oh || 0), +(b.timer.toFixed(2)), +((b.cardTimer || 0).toFixed(2)), b.rot ? 1 : 0]),
@@ -124,6 +124,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     if (ev.t === 'dmg') addDmgNum(state, { x:ev.x, y:ev.y, owner:ev.own }, ev.v, ev.isB, false);
     else if (ev.t === 'heal') addHealNum(state, { x:ev.x, y:ev.y }, ev.v, ev.isB, false);
     else if (ev.t === 'ring') addRing(state, ev.x, ev.y, ev.r, ev.col, false, ev.f || null, ev.d || 0.45);
+    else if (ev.t === 'boom') addExplosion(state, ev.x, ev.y, ev.r, ev.col, ev.sh, ev.own, false);
     else if (ev.t === 'bolt') addBolt(state, ev.x1, ev.y1, ev.x2, ev.y2, ev.col, false);
     else if (ev.t === 'crater') applyCrater(data, state, ev.x, ev.y, ev.r, ev.lv || 1, false);
     else if (ev.t === 'raise') applyRaise(state, ev.x, ev.y, ev.r, ev.lv || 1, false);

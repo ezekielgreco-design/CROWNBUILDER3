@@ -2,6 +2,70 @@
 import { TILE, MAX_HEIGHT } from './data.js';
 import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
 
+// Flat fills only, so it works on the WebGL canvas: scorch, shockwave, fireball, debris, smoke
+function drawExplosion(ctx, ef, p, pt, ez) {
+  const ART = window.ART, ELEV_PX = ART.ELEV_PX || 7;
+  const tx = ef.x / TILE, ty = ef.y / TILE, k = ef.r * 0.707;
+  const rx = Math.abs(isoPos(tx + k, ty - k, 0).x - isoPos(tx, ty, 0).x);
+  const rand = i => { const v = Math.sin(ef.seed + i * 12.9898) * 43758.5453; return v - Math.floor(v); };
+  const ry = Math.abs(isoPos(tx + k, ty + k, 0).y - isoPos(tx, ty, 0).y);
+  const hex = (x, y, w, h) => {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) ctx[i ? 'lineTo' : 'moveTo'](x + Math.cos(i * Math.PI / 3) * w, y + Math.sin(i * Math.PI / 3) * h);
+    ctx.closePath();
+  };
+  const out = q => 1 - (1 - Math.min(1, q)) ** 3; // fast start, slow finish
+  const dot = (x, y, r, color, alpha) => {
+    if (r <= 0 || alpha <= 0) return;
+    ctx.globalAlpha = Math.min(1, alpha); ctx.fillStyle = color;
+    hex(x, y, r, r); ctx.fill();
+  };
+
+  // ground scorch and shockwave
+  ctx.save(); if (ez) ctx.translate(0, -ez * ELEV_PX);
+  ctx.globalAlpha = 0.35 * (1 - p);
+  const g = isoPos(tx, ty, 0);
+  ctx.fillStyle = '#1c1410'; hex(g.x, g.y, rx * 0.8, ry * 0.8); ctx.fill();
+  if (p < 0.55) {
+    ctx.globalAlpha = 1 - p / 0.55; ctx.lineWidth = 3;
+    const s = 0.2 + 0.9 * out(p / 0.55);
+    ctx.strokeStyle = ef.color; hex(g.x, g.y, rx * s, ry * s); ctx.stroke();
+  }
+  ctx.restore();
+
+  // smoke
+  if (p > 0.2) for (let i = 0; i < 9; i++) {
+    const a = rand(i) * Math.PI * 2, d = rand(i + 20) * rx * 0.6, q = (p - 0.2) / 0.8;
+    dot(pt.x + Math.cos(a) * d, pt.y + Math.sin(a) * d * 0.5 - q * (25 + rand(i + 40) * 30),
+      rx * (0.12 + 0.14 * q), '#3f3f46', 0.6 * (1 - q) * Math.min(1, q * 4));
+  }
+
+  // fireball: coloured outer, yellow middle, white core
+  if (p < 0.5) {
+    const q = p / 0.5, grow = out(q * 1.8), fade = 1 - q * q;
+    for (let i = 0; i < 11; i++) {
+      const a = rand(i + 60) * Math.PI * 2, d = rand(i + 80) * rx * 0.55 * grow;
+      const x = pt.x + Math.cos(a) * d, y = pt.y + Math.sin(a) * d * 0.5 - 8 - q * 18, r = rx * (0.18 + 0.16 * rand(i + 100)) * grow;
+      dot(x, y, r, ef.color, 0.85 * fade);
+      dot(x, y - r * 0.15, r * 0.55 * (1 - q), '#fde047', fade);
+    }
+    dot(pt.x, pt.y - 10, rx * 0.4 * grow * (1 - q), '#ffffff', fade);
+  }
+
+  // debris thrown up and out, falling back under gravity
+  for (let i = 0; i < 18; i++) {
+    const a = rand(i + 120) * Math.PI * 2, reach = rx * (0.5 + rand(i + 140) * 0.7);
+    const q = Math.min(1, p / (0.6 + rand(i + 160) * 0.4));
+    if (q >= 1) continue;
+    const lift = Math.sin(q * Math.PI) * (18 + rand(i + 180) * 42), size = 2 + rand(i + 200) * 3;
+    ctx.globalAlpha = 1 - q * q; ctx.fillStyle = i % 3 ? ef.color : '#fde047';
+    hex(pt.x + Math.cos(a) * reach * out(q), pt.y + Math.sin(a) * reach * 0.5 * out(q) - lift, size * 0.75, size * 0.75); ctx.fill();
+  }
+
+  // opening flash
+  if (p < 0.12) dot(pt.x, pt.y - 8, rx * 0.75, '#ffffff', 0.8 * (1 - p / 0.12));
+}
+
 export function isoToGridH(state, ix, iy) {
   const elevPx = (window.ART && window.ART.ELEV_PX) || 7;
   if (state?.heights) {
@@ -178,6 +242,14 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
 
   ctx.save();
   ctx.scale(cam.zoom, cam.zoom); ctx.translate(-cam.x, -cam.y);
+  // screen shake from the strongest live explosion
+  let shake = 0;
+  for (const ef of state.effects) {
+    if (ef.type !== 'boom' || ef.owner !== state.myId || ef.t >= 0.25) continue;
+    const c = isoPos(ef.x / TILE, ef.y / TILE, 0);
+    if (Math.abs(c.x - cam.x - vw / 2) < vw && Math.abs(c.y - cam.y - vh / 2) < vh) shake = Math.max(shake, (1 - ef.t / 0.25) * ef.shake ?? Math.min(7, ef.r));
+  }
+  if (shake) ctx.translate(Math.sin(performance.now() * 0.09) * shake, Math.cos(performance.now() * 0.117) * shake);
   ART.drawTerrain(ctx, cam.x, cam.y, vw, vh);
 
   const x0 = cam.x - 110, x1 = cam.x + vw + 110, y0 = cam.y - 90, y1 = cam.y + vh + 140;
@@ -403,13 +475,15 @@ export function draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH,
     }
     const ez = ef.x !== undefined ? getHeight(state, Math.floor(ef.x / TILE), Math.floor(ef.y / TILE)) : 0;
     const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
-    const pad = ef.type === 'ring' ? (ef.r || 2) * 32 : 90;
+    const pad = ef.type === 'ring' ? (ef.r || 2) * 32 : ef.type === 'boom' ? ef.r * 48 + 90 : 90;
     if (pt.x < x0 - pad || pt.x > x1 + pad || pt.y < y0 - pad || pt.y > y1 + pad) continue;
 
     // Econ popups stay solid for 80% of their life, then fade over the last 20%
     const isEcon = ef.type === 'rtxt' || (ef.type === 'text' && ECON_RE.test(ef.text));
     ctx.save(); ctx.globalAlpha = isEcon ? Math.max(0, Math.min(1, (1 - p) / 0.2)) : ef.type === 'dmg' ? Math.min(1, (1 - p) * 1.6) : (1 - p);
-    if (ef.type === 'ring') {
+    if (ef.type === 'boom') {
+      drawExplosion(ctx, ef, p, pt, ez);
+    } else if (ef.type === 'ring') {
       if (ez) ctx.translate(0, -ez * ELEV_PX);
       if (ef.fill) {
         ctx.save(); ctx.globalAlpha = (1 - p) * (1 - p) * 0.55;
