@@ -174,7 +174,7 @@ export function handleHostAction(data, state, ui, msg) {
   } else if (msg.type === 'ORDER') {
     const set = new Set(msg.ids); let idx = 0, total = set.size || 1;
     for (const u of state.units) if (u.owner === 2 && set.has(u.id)) {
-   if (msg.patrolId) { u.order = { type:'patrol', bldgId:msg.patrolId, angle:(idx++ / total) * Math.PI * 2 }; if (!data.UNITS[u.unitId]?.worker && !u.patrolOh) { u.patrolOh = true; u.oh = (u.oh || 0) + 25; } }
+   if (msg.patrolId) { u.order = { type:'patrol', bldgId:msg.patrolId, angle:(idx++ / total) * Math.PI * 2 }; }
       else if (msg.propId) u.order = { type:'attackProp', id:msg.propId };
       else u.order = msg.tgtId ? { type:'attack', id:msg.tgtId } : { type:'move', x:msg.x + (Math.random() - 0.5) * 16, y:msg.y + (Math.random() - 0.5) * 16 };
     }

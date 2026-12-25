@@ -153,17 +153,18 @@ export function createGLContext(cvs) {
       solid(pts[0][0], pts[0][1], pts[1][0], pts[1][1], pts[2][0], pts[2][1], col);
       return;
     }
-    if (len === 4) {
-      const a = pts[0], b = pts[1], c = pts[2], d = pts[3];
-      const c1 = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
-      const c2 = (c[0] - b[0]) * (d[1] - c[1]) - (c[1] - b[1]) * (d[0] - c[0]);
-      const c3 = (d[0] - c[0]) * (a[1] - d[1]) - (d[1] - c[1]) * (a[0] - d[0]);
-      const c4 = (a[0] - d[0]) * (b[1] - a[1]) - (a[1] - d[1]) * (b[0] - a[0]);
-      if ((c1 >= 0 && c2 >= 0 && c3 >= 0 && c4 >= 0) || (c1 <= 0 && c2 <= 0 && c3 <= 0 && c4 <= 0)) {
-        solid(a[0], a[1], b[0], b[1], c[0], c[1], col);
-        solid(a[0], a[1], c[0], c[1], d[0], d[1], col);
-        return;
-      }
+    // convex shapes (quads, hexagons) are a simple fan; ear clipping is only needed for concave ones
+    const first = pts[0], last = pts[len - 1];
+    const count = Math.abs(first[0] - last[0]) < 0.01 && Math.abs(first[1] - last[1]) < 0.01 ? len - 1 : len;
+    let pos = false, neg = false;
+    for (let i = 0; i < count; i++) {
+      const a = pts[i], b = pts[(i + 1) % count], c = pts[(i + 2) % count];
+      const turn = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      if (turn > 0) pos = true; else if (turn < 0) neg = true;
+    }
+    if (!(pos && neg)) {
+      for (let i = 1; i < count - 1; i++) solid(first[0], first[1], pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], col);
+      return;
     }
     const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     const p = pts.slice(), area = p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0);
@@ -241,7 +242,7 @@ export function createGLContext(cvs) {
     ellipse(x, y, rx, ry, rot, a0, a1, ccw) {
       let d = a1 - a0;
       if (Math.abs(d) < Math.PI * 2) { if (!ccw && d < 0) d += Math.PI * 2; if (ccw && d > 0) d -= Math.PI * 2; }
-      const steps = Math.max(8, Math.min(48, Math.ceil(Math.max(rx, ry) * Math.abs(st.m[0]) / 2))), cr = Math.cos(rot), sr = Math.sin(rot);
+      const steps = Math.max(2, Math.ceil(Math.abs(d) / (Math.PI / 3) - 0.001)), cr = Math.cos(rot), sr = Math.sin(rot);
       for (let i = 0; i <= steps; i++) {
         const a = a0 + d * i / steps, px = Math.cos(a) * rx, py = Math.sin(a) * ry;
         api.lineTo(x + px * cr - py * sr, y + px * sr + py * cr);

@@ -619,6 +619,8 @@ function findNearestEnemyUnit(state, x, y, maxR, myOwner, skipWild = true) {
 
 // Units re-pick a target every SCAN_INT seconds, or at once when the old one is dead or out of range
 const SCAN_INT = 0.77;
+// Overlapping units are pushed apart once every this many simulation steps (1 = every step)
+const PUSH_EVERY = 8;
 function scanTarget(state, u, uById, x, y, r, dt) {
   let e = u.scanId ? uById.get(u.scanId) : null;
   const lost = u.scanId && (!e || e.hp <= 0 || e.owner === u.owner || Math.hypot(e.x - x, e.y - y) > r);
@@ -1899,6 +1901,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         if (!pb) u.order = null;
         else {
           const pRad = (Math.max(pb.w, pb.h) * 0.5 + 2.4) * TILE;
+          // the patrol overhealth is given once, when the unit first reaches its patrol area
+          if (!def.worker && !u.patrolOh && Math.hypot(u.x - pb.x, u.y - pb.y) <= pRad + 2 * TILE) { u.patrolOh = true; u.oh = (u.oh || 0) + 25; }
           if (u.unitId !== 'blacksmith') {
             const cand = scanTarget(state, u, uById, pb.x, pb.y, 260, dt);
             if (cand) { tgt = cand; isB = false; }
@@ -2057,21 +2061,25 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
   buildSpatialGrid(state);
   const sh = state.sh;
+  const push = (state.pushTick = ((state.pushTick || 0) + 1) % PUSH_EVERY) === 0;
+  // radius and flying are worked out once per unit, not once per neighbor pair
+  const radii = state.units.map(u => unitRadius(data, u));
+  const flies = state.units.map(u => !!data.UNITS[u.unitId]?.flying);
+  let maxRad = 0; for (const r of radii) if (r > maxRad) maxRad = r;
   for (let i = 0; i < state.units.length; i++) {
     const a = state.units[i], defA = data.UNITS[a.unitId] || { r:9 }, rA = unitRadius(data, a);
     const maxStepA = (defA.titan || a.isBoss) ? 3 : 1;
-    const cx0 = Math.max(0, ((a.x - 56) / SH_CELL) | 0), cx1 = Math.min(sh.cols - 1, ((a.x + 56) / SH_CELL) | 0);
-    const cy0 = Math.max(0, ((a.y - 56) / SH_CELL) | 0), cy1 = Math.min(sh.rows - 1, ((a.y + 56) / SH_CELL) | 0);
-    for (let cy = cy0; cy <= cy1; cy++) {
+    const cx0 = Math.max(0, ((a.x - rA - maxRad - 9) / SH_CELL) | 0), cx1 = Math.min(sh.cols - 1, ((a.x + rA + maxRad + 9) / SH_CELL) | 0);
+    const cy0 = Math.max(0, ((a.y - rA - maxRad - 9) / SH_CELL) | 0), cy1 = Math.min(sh.rows - 1, ((a.y + rA + maxRad + 9) / SH_CELL) | 0);
+    if (push) for (let cy = cy0; cy <= cy1; cy++) {
       const rowOff = cy * sh.cols;
       for (let cx = cx0; cx <= cx1; cx++) {
         const bkt = sh.buckets[rowOff + cx];
         for (let k = 0; k < bkt.length; k++) {
           const j = bkt[k]; if (j <= i) continue;
-          const b = state.units[j], defB = data.UNITS[b.unitId] || { r:9 };
-          if (!!defA.flying !== !!defB.flying) continue;
-          const rB = unitRadius(data, b);
-          const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy, m = rA + rB + 1;
+          const b = state.units[j], rB = radii[j], m = rA + rB + 1;
+          if (flies[i] !== flies[j] || Math.abs(b.x - a.x) >= m || Math.abs(b.y - a.y) >= m) continue;
+          const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
           if (d2 > 0 && d2 < m * m) { const d = Math.sqrt(d2), p = (m - d) * 0.35, nx = dx / d, ny = dy / d; a.x -= nx * p; a.y -= ny * p; b.x += nx * p; b.y += ny * p; }
         }
       }

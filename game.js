@@ -779,7 +779,7 @@ window.addEventListener('mouseup', e => {
         } else {
           let idx = 0, total = state.selectedUnits.size || 1;
           for (const u of state.units) if (state.selectedUnits.has(u.id)) {
-            if (patrol) { u.order = { type:'patrol', bldgId:patrol.id, angle:(idx++ / total) * Math.PI * 2 }; if (!data.UNITS[u.unitId]?.worker && !u.patrolOh) { u.patrolOh = true; u.oh = (u.oh || 0) + 25; } }
+            if (patrol) { u.order = { type:'patrol', bldgId:patrol.id, angle:(idx++ / total) * Math.PI * 2 }; }
             else if (ep) u.order = { type:'attackProp', id:ep.id };
             else u.order = tgt ? { type:'attack', id:tgt.id } : { type:'move', x:mouse.wx + (Math.random() - 0.5) * 16, y:mouse.wy + (Math.random() - 0.5) * 16 };
           }
