@@ -107,7 +107,7 @@ function openChestModal(choices) {
     div.innerHTML = `<div class="ctop"><span class="cname">${c.name}</span></div>`;
     const art = makeArt(c);
     const tag = document.createElement('div'); tag.className = 'ctag';
-    tag.innerHTML = `<span>${c.kind === 'building' ? `${c.w}×${c.h} Bldg` : c.kind}</span>${rarityTag(c)}`;
+    tag.innerHTML = `<span>${c.kind === 'building' ? 'structure' : c.kind}</span>${rarityTag(c)}`;
     const desc = document.createElement('div'); desc.className = 'cdesc'; desc.textContent = c.desc;
     div.append(art, tag, desc);
     div.onclick = () => {
@@ -229,10 +229,11 @@ document.addEventListener('pointermove', e => {
 function buildCardEl(c, isShop = false) {
   const div = document.createElement('div');
   div.className = `card ${cardColor(c)}${foilClass(c)}`;
+  div.dataset.cid = c.id;
   div.innerHTML = `<div class="ctop"><span class="cname">${c.name}</span>${isShop ? `<span class="ccost">${c.cost}g</span>` : ''}</div>`;
   const art = makeArt(c);
   const tag = document.createElement('div'); tag.className = 'ctag';
-  const baseTag = c.kind === 'building' ? `${c.w}×${c.h} Bldg` : c.kind;
+  const baseTag = c.kind === 'building' ? 'structure' : c.kind;
   tag.innerHTML = `<span>${baseTag}</span>${rarityTag(c)}`;
   const desc = document.createElement('div'); desc.className = 'cdesc';
   const cb = (state && c.kind === 'spell') ? getCardBuffs(data, state, state.myId, c.id) : { dmg:0, rad:0 };
@@ -522,8 +523,39 @@ function hitProp(pr) {
   return Math.abs(mouse.ix - pr.ix) <= 24 && mouse.iy >= py - 44 && mouse.iy <= py + 8;
 }
 
+// Short stat table for a unit or structure card; base values from the data files, before any bonuses
+function cardStatsHtml(c) {
+  const sd = c.kind === 'building' ? getStructDef(data, c.structure || c.id) : null;
+  const ud = c.kind === 'unit' ? data.UNITS[c.unit] : null;
+  if (!sd && !ud) return '';
+  const rows = [];
+  const add = (label, value) => rows.push(`<tr><td style="color:var(--mut);padding-right:10px">${label}</td><td><b>${value}</b></td></tr>`);
+  if (ud) {
+    add('HP', ud.hp); add('DMG', ud.dmg); add('Armor', ud.armor); add('Spd', ud.spd);
+  } else {
+    add('HP', sd.hp); add('Size', `${sd.w}×${sd.h}`);
+    for (const [label, key] of [['Gold', 'income'], ['Wheat', 'wheatIncome'], ['Stone', 'stoneIncome'], ['Lumber', 'lumberIncome'], ['Apples', 'foodIncome'], ['Gems', 'gemIncome'], ['Faith', 'faithIncome'], ['Steel', 'steelIncome']])
+      if (sd[key] > 0) add(label, `+${sd[key]}/s`);
+  }
+  return `<b>${c.name}</b><table style="border-collapse:collapse;margin-top:3px">${rows.join('')}</table>`;
+}
+
 function showTooltip(e) {
   const tip = document.getElementById('tip');
+  const cardEl = e.target?.closest?.('#hand-row .card, #shop-row .card');
+  const card = cardEl && data.CARDS[cardEl.dataset.cid];
+  const html = card && !dragCard ? cardStatsHtml(card) : '';
+  if (html) {
+    tip.innerHTML = html;
+    tip.style.display = 'block';
+    const r = cardEl.getBoundingClientRect();
+    // above the card if there is room, otherwise below it, and always on screen
+    const above = r.top - tip.offsetHeight - 14;
+    const top = above >= 8 ? above : Math.min(r.bottom + 8, window.innerHeight - tip.offsetHeight - 8);
+    tip.style.left = Math.max(8, Math.min(window.innerWidth - tip.offsetWidth - 8, r.left + r.width / 2 - tip.offsetWidth / 2)) + 'px';
+    tip.style.top = Math.max(8, top) + 'px';
+    return;
+  }
   const pill = e.target?.closest?.('#topbar [data-tip]');
   if (pill && !dragCard && !shopOpen && !chestOpen) {
     tip.style.display = 'block';
@@ -623,6 +655,9 @@ function showTooltip(e) {
 
   tip.style.display = 'none';
 }
+
+// a click may remove or drag the hovered card, so drop its stat table
+window.addEventListener('pointerdown', () => { document.getElementById('tip').style.display = 'none'; }, true);
 
 cvs.addEventListener('wheel', e => {
   if (!state) return;
