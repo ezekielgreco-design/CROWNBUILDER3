@@ -15,7 +15,7 @@ const cvs = document.getElementById('game'), ctx = createGLContext(cvs) || cvs.g
 if (ctx?.dropTexture && window.ART?.setTextureDropper) window.ART.setTextureDropper(ctx.dropTexture);
 const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
 
-let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'chill';
+let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'skirmish';
 let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:2.1 }, speedMult = 1, paused = false;
 let snapTimer = 0, chestAutoTimer = 0, toastTimer = null, rematch = { me:false, op:false }, pingT = 0;
 let keys = {}, dragCard = null, rightDrag = null, shopOpen = false, chestOpen = false;
@@ -180,12 +180,11 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
 
   ['b-pause','b-1x','b-2x'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !!mode; });
   document.getElementById('b-chill').classList.toggle('selected', isChill);
-  document.getElementById('b-share').style.display = (isChill || curGameMode === 'defense') ? '' : 'none';
+  document.getElementById('b-share').style.display = mode ? 'none' : '';
   document.getElementById('share-modal').style.display = 'none';
-  // Exactly one mode button is lit. The Endless button reads "Skirmish" while a regular AI match is running.
-  const endlessBtn = document.getElementById('b-defense');
-  endlessBtn.textContent = !mode && curGameMode === 'skirmish' ? '⚔ Skirmish' : '🛡 Endless';
-  endlessBtn.classList.toggle('selected', !mode && curGameMode !== 'chill');
+  // Exactly one mode button is lit (PvP runs on skirmish rules but lights only its own)
+  document.getElementById('b-skirmish').classList.toggle('selected', !mode && curGameMode === 'skirmish');
+  document.getElementById('b-defense').classList.toggle('selected', curGameMode === 'defense');
   document.getElementById('b-pvp').classList.toggle('selected', !!mode);
   document.getElementById('pill-wave').style.display = curGameMode === 'defense' ? '' : 'none';
   document.getElementById('b-pause').classList.remove('active');
@@ -1028,9 +1027,13 @@ function rerollShop() {
   else rerollShopCards(data, state, ui, state.myId);
 }
 
+document.getElementById('b-skirmish').onclick = () => {
+  if (state?.pvpMode) window.NET.close();
+  initGame(null, null, 'skirmish');
+};
 document.getElementById('b-defense').onclick = () => {
   if (state?.pvpMode) window.NET.close();
-  initGame(null, null, curGameMode === 'defense' ? 'skirmish' : 'defense');
+  initGame(null, null, 'defense');
 };
 document.getElementById('b-chill').onclick = () => {
   if (state?.pvpMode) window.NET.close();
@@ -1115,7 +1118,7 @@ document.getElementById('b-pause').onclick = () => { if (state && !state.pvpMode
 document.getElementById('b-1x').onclick = () => { if (state && !state.pvpMode) { speedMult = 1; document.getElementById('b-1x').classList.add('active'); document.getElementById('b-2x').classList.remove('active'); } };
 document.getElementById('b-2x').onclick = () => { if (state && !state.pvpMode) { speedMult = 2; document.getElementById('b-2x').classList.add('active'); document.getElementById('b-1x').classList.remove('active'); } };
 document.getElementById('b-guide').onclick = () => { const g = document.getElementById('guide'); g.style.display = g.style.display === 'block' ? 'none' : 'block'; };
-// ---- Save World codes (Peaceful and Endless) ----
+// ---- Save World codes (every single-player mode) ----
 const shareEl = id => document.getElementById(id);
 const shareSay = text => { shareEl('share-status').textContent = text; };
 // keep typing and pasting in the code boxes from firing game hotkeys
@@ -1124,7 +1127,7 @@ for (const id of ['share-in', 'share-out']) for (const type of ['keydown', 'keyu
 shareEl('b-share').onclick = async () => {
   shareEl('share-modal').style.display = 'flex';
   shareEl('share-out').value = ''; shareEl('share-in').value = ''; shareSay('');
-  if (curGameMode !== 'chill' && curGameMode !== 'defense') { shareEl('share-modal').style.display = 'none'; return; }
+  if (state?.pvpMode) { shareEl('share-modal').style.display = 'none'; return; }
   try { shareEl('share-out').value = await encodeWorld(state); }
   catch { shareSay('Could not create a save code in this browser.'); }
 };
@@ -1358,7 +1361,7 @@ setInterval(() => {
 }, 50);
 
 loadGameData()
-  .then((loaded) => { data = loaded; initGame(null, null, 'chill'); last = performance.now(); requestAnimationFrame(loop); })
+  .then((loaded) => { data = loaded; initGame(null, null, 'skirmish'); last = performance.now(); requestAnimationFrame(loop); })
   .catch((err) => {
     console.error(err);
     document.getElementById('otitle').textContent = 'STARTUP ERROR';
