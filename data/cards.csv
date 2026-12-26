@@ -62,8 +62,9 @@ midas,Midas Vault,building,econ,200,,,,,,,,,,0,0,0,0,1,0,0.2,1,midas,Wealth beyo
 drop_militia,Militia Squad,unit,unit,20,militia,3,,,,,,,,0,0,0,0,0,1,0,0,militia,Deploy 3 Militia anywhere.,,,Common,,,,,,,,
 drop_crossbow,Crossbowmen,unit,unit,25,crossbow,2,,,,,,,,0,0,0,0,0,1,0,0,crossbow,Deploy 2 Crossbowmen. ,,,Common,,,,,,,,
 yourhouse,Your House,building,econ,55,,,,,,,,,,0,0,1,0,0,1,0,0,yourhouse,A nice place to live. Exhaust.,,,Common,,,,,,,,
-sun_paladins,Sunbound Paladins,unit,titan,200,paladin,3,,,,,,,,0,0,0,1,1,1,0,1,paladin,A squadron of elite Paladin.,,,Rare,,,,,,,,
+sun_paladins,Sunbound Paladins,unit,titan,200,paladin,3,,,,,,,,0,0,0,1,1,0,0,1,paladin,A squadron of elite Paladin.,,,Rare,,,,,,,,
 firegem,Fire Gem,spell,spell,37,,,30,95,,,,,damage,0,0,0,0,0,0,0,0,firegem,120 AoE damage anywhere.,1,20,Rare,1,0.7,#FF8066,2,,,,
 icegem,Ice Gem,spell,spell,55,,,10,135,,,5.5,,damage,0,0,0,0,1,0,0,0,icegem,Freeze foes in an area. Draw 1 card.,,,Ultra Rare,1,0.7,#A6FFF4,2,,,,
 lightninggem,Lightning Gem,spell,spell,55,,,12,252,,,,,damage+lightning,0,0,0,0,1,0,0,0,lightninggem,,,,,1,0.2,#FEFFC4,4,,,,3
 masspoly,Mass Polymorph,spell,spell,110,,,,150,,,,,transform,0,0,0,0,0,0,2,1,masspoly,Transforms units into random units.,,,Ultra Rare,,,,,random,,,
+knightcaptain,Knight Captain,unit,titan,200,knightcaptain,1,,,,,,,,0,0,0,0,0,1,0,0,knightcaptain,Lead your army into battle.,,,Ultra Rare,,,,,,,,
