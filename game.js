@@ -1,9 +1,9 @@
 // game.js — Entry Point, Defense Mode Default, Card Buff UI, Topbar Tooltips, Input & Main Loop
 import { createGLContext } from './glcanvas.js';
-import { TILE, SOFT_HAND, DRAW_INT, CLS_TAG, PROP_DEFS, loadGameData } from './data.js';
+import { TILE, SOFT_HAND, DRAW_INT, RES_INFO, PROP_DEFS, loadGameData } from './data.js';
 import {
   FAITH_DMG_PER, getStructDef, getCardBuffs, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein,
-  findOpenSpot, canPlace, initMatch, giveCardToHand, playHandCard, reorderHandCard, removeFromHand,
+  findOpenSpot, canPlace, demolishBuilding, initMatch, giveCardToHand, playHandCard, reorderHandCard, removeFromHand,
   burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, addRing, sfxAt, stepSimulation
 } from './sim.js';
 import { encodeWorld, decodeWorld } from './share.js';
@@ -21,6 +21,8 @@ let keys = {}, dragCard = null, rightDrag = null, shopOpen = false, chestOpen = 
 let mouse = { sx:0, sy:0, ix:0, iy:0, wx:0, wy:0, gx:-1, gy:-1, down:false, dragStart:null, dragging:false };
 let lastErr = '';
 let rightPress = null; // card the right button went down on
+let rotateHintCount = 0, unitHoverHintCount = 0, hoveredFriendly = false, showUnitHoverHint = false;
+let selectedBldgId = null;
 
 // Resource labels in the top bar become assets/<name>.png when that file exists
 for (const el of document.querySelectorAll('#topbar [data-icon], #b-shop [data-icon]')) {
@@ -61,20 +63,27 @@ function clampCam() {
   cam.y = Math.max(-120, Math.min(Math.max(0, worldSz.h - vh + 120), cam.y));
 }
 
-function showToast(text, borderColor = '#38bdf8', textColor = '#e0f2fe') {
+function showToast(text, borderColor = '#38bdf8', textColor = '#e0f2fe', subText = '', dur = 3200) {
   const el = document.getElementById('tier-toast');
   if (!el) return;
   el.style.borderColor = borderColor;
   el.style.color = textColor;
   el.textContent = text;
+  if (subText) {
+    const sub = document.createElement('span');
+    sub.className = 'toast-sub';
+    sub.textContent = subText;
+    el.appendChild(sub);
+  }
   el.style.display = 'block';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3200);
+  toastTimer = setTimeout(() => { el.style.display = 'none'; }, dur);
 }
 
 function showTierToast(tier, dropped = false, crystalsLeft = 0) {
   if (dropped) {
-    showToast(`CRYSTAL SHATTERED! (${crystalsLeft} LEFT)`, '#38bdf8', '#a5f3fc');
+    const rem = crystalsLeft === 1 ? '1 Remaining Crystal' : `${crystalsLeft} Remaining Crystals`;
+    showToast(`Crystal Destroyed. ${rem}`, '#38bdf8', '#a5f3fc', 'A chest appears to help you…', 4600);
     sfxUI('lose');
   }
 }
@@ -122,12 +131,19 @@ function openChestModal(choices) {
 
 const ui = {
   onHudDirty: () => renderHUD(),
+  onDeckDirty: () => {
+    if (!state) return;
+    const ps = state.p[state.myId];
+    document.getElementById('u-deck').textContent = state.pvpMode === 'guest' ? (ps.drawCount ?? 15) : ps.drawPile.length;
+    document.getElementById('u-disc').textContent = state.pvpMode === 'guest' ? (ps.discCount ?? 0) : ps.discardPile.length;
+  },
   onDrawAnim: (cid) => flyDrawAnim(cid),
   onSfxUI: (k) => sfxUI(k),
   onTierUp: (tier, dropped, leftC) => showTierToast(tier, dropped, leftC),
   onChestOpen: (choices) => openChestModal(choices),
   onReseedGuest: (seed) => initGame('guest', seed, 'skirmish'),
   onGameOver: (won) => {
+    closeBldgPanel();
     shopOpen = false; chestOpen = false;
     document.getElementById('shop-modal').style.display = 'none';
     document.getElementById('chest-modal').style.display = 'none';
@@ -151,9 +167,12 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   const isChill = curGameMode === 'chill';
   const diff = isChill ? 'chill' : 'normal';
   dragCard = null; shopOpen = false; chestOpen = false; paused = false; speedMult = 1;
+  hoveredFriendly = false; showUnitHoverHint = false;
+  closeBldgPanel();
   rematch = { me:false, op:false };
   clearTimeout(toastTimer);
   const toastEl = document.getElementById('tier-toast'); if (toastEl) toastEl.style.display = 'none';
+  const unitHintEl = document.getElementById('unit-hint'); if (unitHintEl) unitHintEl.style.display = 'none';
   const againBtn = document.getElementById('b-again');
   againBtn.disabled = false;
   againBtn.textContent = mode ? 'Play Again (Rematch)' : 'Play Again';
@@ -190,6 +209,7 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   cam.x = p0.x - (viewW / cam.zoom) * (state.myId === 1 ? 0.35 : 0.65);
   cam.y = p0.y - (viewH / cam.zoom) * 0.5;
   clampCam();
+  state.view = { x: cam.x, y: cam.y, w: viewW / cam.zoom, h: viewH / cam.zoom };
   renderHUD();
   if (curGameMode === 'defense' && !mode) showToast('DEFEND THE CRYSTALS.', '#38bdf8', '#e0f2fe');
 }
@@ -230,7 +250,7 @@ function buildCardEl(c, isShop = false) {
   const div = document.createElement('div');
   div.className = `card ${cardColor(c)}${foilClass(c)}`;
   div.dataset.cid = c.id;
-  div.innerHTML = `<div class="ctop"><span class="cname">${c.name}</span>${isShop ? `<span class="ccost">${c.cost}g</span>` : ''}</div>`;
+  div.innerHTML = `<div class="ctop"><span class="cname">${c.name}</span></div>`;
   const art = makeArt(c);
   const tag = document.createElement('div'); tag.className = 'ctag';
   const baseTag = c.kind === 'building' ? 'structure' : c.kind;
@@ -396,7 +416,10 @@ function renderHUD() {
       if (state.pvpMode === 'guest') window.NET.send({ type:'BUY', idx });
       else buyShopCard(data, state, ui, state.myId, idx);
     };
-    sr.appendChild(div);
+    const slot = document.createElement('div'); slot.className = 'shop-slot';
+    const price = document.createElement('span'); price.className = `ccost${ok ? '' : ' dim'}`; price.textContent = `${c.cost}g`;
+    slot.append(div, price);
+    sr.appendChild(slot);
   });
 }
 
@@ -523,10 +546,96 @@ function hitProp(pr) {
   return Math.abs(mouse.ix - pr.ix) <= 24 && mouse.iy >= py - 44 && mouse.iy <= py + 8;
 }
 
+function bldgInfoHtml(b) {
+  const sDef = data.STRUCTURES[b.cardId], cDef = data.CARDS[b.cardId], sd = sDef || cDef;
+  const name = sDef?.name || cDef?.name || b.cardId, desc = cDef?.desc || '';
+  const own = b.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : '<span style="color:var(--red)">Enemy</span>';
+  const ohStr = b.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(b.oh)} OH)</span>` : '';
+  let extra = '';
+  if (b.cardId === 'crystal') extra += '<br><span style="color:var(--cyn)">Keep at least 1 Crystal alive!</span>';
+  if (sd?.veinHalf || b.cardId === 'mine') extra += mineOnVein(state, b) ? '<br><span style="color:var(--gold)">On Vein (100% yield)</span>' : '<br><span style="color:var(--mut)">Off Vein (50% yield)</span>';
+  if (sd?.cardBurner && b.owner === state.myId) extra += '<br><span style="color:#fb923c">Drop a card here to remove it from your deck.</span>';
+ if (sd?.buffCard) {
+    const raw = String(sd.buffCard).trim();
+    const targetName = raw === '*'
+      ? 'All Spells'
+      : raw.split(/[+|]/).map(s => s.trim()).filter(Boolean).map(id => data.CARDS[id]?.name || id).join(', ');
+    const parts = [];
+    if (sd.buffCardDmg > 0) parts.push(`+${sd.buffCardDmg} DMG`);
+    if (sd.buffCardRad > 0) parts.push(`+${sd.buffCardRad} AoE`);
+    if (parts.length) extra += `<br><span style="color:var(--grn)">Buffs ${targetName}: ${parts.join(', ')}</span>`;
+  }
+  if (sd?.spawnCard && sd.cardInterval > 0) {
+    const rem = Math.max(0, sd.cardInterval - (b.cardTimer || 0)).toFixed(1);
+    const spName = data.CARDS[sd.spawnCard]?.name || sd.spawnCard;
+    extra += `<br><span style="color:var(--cyn)">Spawns ${sd.cardCount > 1 ? `${sd.cardCount}× ` : ''}${spName} every ${sd.cardInterval}s (${rem}s)</span>`;
+  }
+  return `<b>${name}</b> — ${own}<br>HP: ${Math.ceil(b.hp)}/${b.maxHp}${ohStr}` + (desc ? `<br><span style="color:#d0e0da">${desc}</span>` : '') + extra;
+}
+
+function closeBldgPanel() {
+  selectedBldgId = null;
+  const panel = document.getElementById('bldg-panel');
+  if (panel) panel.style.display = 'none';
+}
+
+function positionBldgPanel(b) {
+  const panel = document.getElementById('bldg-panel');
+  if (!panel || panel.style.display === 'none') return;
+  const r = cvs.getBoundingClientRect();
+  const pt = isoPos(b.gx + b.w / 2, b.gy + b.h / 2, getHeight(state, b.gx, b.gy));
+  const sx = r.left + (pt.x - cam.x) * cam.zoom;
+  const sy = r.top + (pt.y - cam.y) * cam.zoom;
+  const pw = panel.offsetWidth || 220, ph = panel.offsetHeight || 110;
+  panel.style.left = Math.max(8, Math.min(window.innerWidth - pw - 8, Math.round(sx + 24))) + 'px';
+  panel.style.top = Math.max(8, Math.min(window.innerHeight - ph - 8, Math.round(sy - ph * 0.5))) + 'px';
+}
+
+function openBldgPanel(bldgId) {
+  if (!state) return;
+  const b = state.buildings.find(x => x.id === bldgId);
+  if (!b) { closeBldgPanel(); return; }
+  selectedBldgId = b.id;
+  const panel = document.getElementById('bldg-panel');
+  panel.innerHTML = `<div id="bldg-panel-body"></div>` +
+    ((b.owner === state.myId && b.cardId !== 'crystal') ? `<button class="btn" id="b-demolish">Demolish</button>` : '');
+  document.getElementById('bldg-panel-body').innerHTML = bldgInfoHtml(b);
+  const demBtn = document.getElementById('b-demolish');
+  if (demBtn) {
+    demBtn.onclick = () => {
+      const targetId = selectedBldgId;
+      closeBldgPanel();
+      if (!state || !targetId) return;
+      if (state.pvpMode === 'guest') {
+        window.NET.send({ type:'DEMOLISH', id: targetId });
+        sfxUI('order');
+      } else {
+        demolishBuilding(data, state, ui, state.myId, targetId);
+      }
+    };
+  }
+  panel.style.display = 'block';
+  document.getElementById('tip').style.display = 'none';
+  positionBldgPanel(b);
+}
+
+function refreshBldgPanel() {
+  if (selectedBldgId === null || !state) return;
+  const b = state.buildings.find(x => x.id === selectedBldgId);
+  if (!b) { closeBldgPanel(); return; }
+  const body = document.getElementById('bldg-panel-body');
+  if (body) body.innerHTML = bldgInfoHtml(b);
+  positionBldgPanel(b);
+}
+
 // Short stat table for a unit or structure card; base values from the data files, before any bonuses
 function cardStatsHtml(c) {
   const sd = c.kind === 'building' ? getStructDef(data, c.structure || c.id) : null;
   const ud = c.kind === 'unit' ? data.UNITS[c.unit] : null;
+  if (c.kind === 'spell') {
+    const gains = Object.entries(c.gain || {}).map(([k, v]) => `<span style="color:${RES_INFO[k][1]}">${v > 0 ? '+' : ''}${v} ${RES_INFO[k][0]}</span>`).join(', ');
+    return `<b>${c.name}</b>${gains ? `<div>Gives ${gains}</div>` : ''}`;
+  }
   if (!sd && !ud) return '';
   const rows = [];
   const add = (label, value) => rows.push(`<tr><td style="color:var(--mut);padding-right:10px">${label}</td><td><b>${value}</b></td></tr>`);
@@ -547,6 +656,7 @@ function showTooltip(e) {
   const card = cardEl && data.CARDS[cardEl.dataset.cid];
   const html = card && !dragCard ? cardStatsHtml(card) : '';
   if (html) {
+    hoveredFriendly = false; showUnitHoverHint = false;
     tip.innerHTML = html;
     tip.style.display = 'block';
     const r = cardEl.getBoundingClientRect();
@@ -559,13 +669,18 @@ function showTooltip(e) {
   }
   const pill = e.target?.closest?.('#topbar [data-tip]');
   if (pill && !dragCard && !shopOpen && !chestOpen) {
+    hoveredFriendly = false; showUnitHoverHint = false;
     tip.style.display = 'block';
     tip.style.left = Math.min(window.innerWidth - 280, Math.max(8, e.clientX + 10)) + 'px';
     tip.style.top = (e.clientY + 18) + 'px';
     tip.textContent = pill.dataset.tip;
     return;
   }
-  if (!state || e.target !== cvs || dragCard || mouse.dragging || rightDrag?.moved || shopOpen || chestOpen) { tip.style.display = 'none'; return; }
+  if (!state || e.target !== cvs || dragCard || mouse.dragging || rightDrag?.moved || shopOpen || chestOpen) {
+    hoveredFriendly = false; showUnitHoverHint = false;
+    tip.style.display = 'none';
+    return;
+  }
 
   const placeTip = (html) => {
     tip.style.display = 'block';
@@ -585,6 +700,15 @@ function showTooltip(e) {
     if (d <= Math.max(14, r + 6) && d < bestUD) { bestUD = d; hovU = u; }
   }
   if (hovU) {
+    if (hovU.owner === state.myId) {
+      if (!hoveredFriendly) {
+        hoveredFriendly = true;
+        showUnitHoverHint = unitHoverHintCount < 5;
+        if (showUnitHoverHint) unitHoverHintCount++;
+      }
+    } else {
+      hoveredFriendly = false; showUnitHoverHint = false;
+    }
     const def = data.UNITS[hovU.unitId], bns = state.bonuses[hovU.owner] || { dmg:1, move:1 };
     const own = hovU.isWave ? '<span style="color:var(--red)">Wave Mob</span>' : (hovU.owner === 3 ? '<span style="color:var(--gold)">Neutral</span>' : (hovU.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : '<span style="color:var(--red)">Enemy</span>'));
     const faithMult = (hovU.owner === 1 || hovU.owner === 2) ? (1 + Math.max(0, state.faith?.[hovU.owner] || 0) * FAITH_DMG_PER) : 1;
@@ -607,8 +731,21 @@ function showTooltip(e) {
     if (hovU.inWater) tags.push('<span style="color:var(--cyn)">Water -50% Spd</span>');
     else if (hovU.onRoad) tags.push('<span style="color:#d6b37c">Road +12% Spd</span>');
     const ohStr = hovU.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(hovU.oh)} OH)</span>` : '';
+    const controlHint = (hovU.owner === state.myId && showUnitHoverHint)
+      ? `<div style="margin-top:6px;padding-top:5px;border-top:1px solid var(--bd);color:var(--cyn);font-size:11px">Select units and click to direct them. Click and drag over an area to select multiple.</div>`
+      : '';
 
-    placeTip(`<b>${hovU.isBoss ? '★ ' : ''}${data.UNIT_NAMES[hovU.unitId] || hovU.unitId}</b> — ${own}<br><span style="color:var(--mut);font-size:11px">${CLS_TAG[def.cls] || def.cls}</span><br>HP: <b>${Math.ceil(hovU.hp)}/${hovU.maxHp}</b>${ohStr} • DMG: <b>${dmg}</b>${atkEvery ? ` / <b>${atkEvery}s</b>` : ''}<br>Armor: <b>${arm}</b> • Spd: <b>${spd}</b>` + (tags.length ? `<br><span style="font-size:11px">${tags.join(' • ')}</span>` : ''));
+    placeTip(`<b>${hovU.isBoss ? '★ ' : ''}${data.UNIT_NAMES[hovU.unitId] || hovU.unitId}</b> — ${own}<br>HP: <b>${Math.ceil(hovU.hp)}/${hovU.maxHp}</b>${ohStr} • DMG: <b>${dmg}</b>${atkEvery ? ` / <b>${atkEvery}s</b>` : ''}<br>Armor: <b>${arm}</b> • Spd: <b>${spd}</b>` + (tags.length ? `<br><span style="font-size:11px">${tags.join(' • ')}</span>` : '') + controlHint);
+    return;
+  }
+  hoveredFriendly = false; showUnitHoverHint = false;
+
+  const hovChest = state.chests.find(ch => {
+    const pt = isoPos(ch.x / TILE, ch.y / TILE, getHeight(state, Math.floor(ch.x / TILE), Math.floor(ch.y / TILE)));
+    return Math.abs(mouse.ix - pt.x) <= 20 && mouse.iy >= pt.y - 34 && mouse.iy <= pt.y + 12;
+  });
+  if (hovChest) {
+    placeTip(`<b>Treasure Chest</b><br><span style="color:var(--gold)">Have a unit touch to claim.</span>`);
     return;
   }
 
@@ -616,33 +753,14 @@ function showTooltip(e) {
   if (mt) {
     const me = state.myId === 1 ? mt.p1 : mt.p2, op = state.myId === 1 ? mt.p2 : mt.p1;
     const st = (me && op) ? '<span style="color:var(--pur)">Both Active</span>' : (me ? '<span style="color:var(--blue)">You Active</span>' : (op ? '<span style="color:var(--red)">Enemy Active</span>' : '<span style="color:var(--gold)">Neutral</span>'));
-    placeTip(`<b>${mt.name}</b> (${st})<br><span style="color:var(--cyn)">${mt.desc}</span><br><span style="color:var(--mut);font-size:11px">Neutral monument—both sides can share its 4-tile ring.</span>`);
+    placeTip(`<b>${mt.name}</b> (${st})<br><span style="color:var(--cyn)">${mt.desc}</span><br><span style="color:var(--mut);font-size:11px">Place a structure in a monument's zone of influence to gain a buff.</span>`);
     return;
   }
 
   const b = getBldgAt(state, mouse.gx, mouse.gy);
   if (b) {
-    const sDef = data.STRUCTURES[b.cardId], cDef = data.CARDS[b.cardId], sd = sDef || cDef;
-    const name = sDef?.name || cDef?.name || b.cardId, desc = cDef?.desc || '';
-    const own = b.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : '<span style="color:var(--red)">Enemy</span>';
-    const ohStr = b.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(b.oh)} OH)</span>` : '';
-    let extra = '';
-    if (b.cardId === 'crystal') extra += '<br><span style="color:var(--cyn)">Keep at least 1 Crystal alive!</span>';
-    if (sd?.veinHalf || b.cardId === 'mine') extra += mineOnVein(state, b) ? '<br><span style="color:var(--gold)">On Vein (100% yield)</span>' : '<br><span style="color:var(--mut)">Off Vein (50% yield)</span>';
-    if (sd?.cardBurner && b.owner === state.myId) extra += '<br><span style="color:#fb923c">Drop a card here to remove it from your deck.</span>';
-    if (sd?.buffCard) {
-      const targetName = data.CARDS[sd.buffCard]?.name || sd.buffCard;
-      const parts = [];
-      if (sd.buffCardDmg > 0) parts.push(`+${sd.buffCardDmg} DMG`);
-      if (sd.buffCardRad > 0) parts.push(`+${sd.buffCardRad} AoE`);
-      if (parts.length) extra += `<br><span style="color:var(--grn)">Buffs ${targetName}: ${parts.join(', ')}</span>`;
-    }
-    if (sd?.spawnCard && sd.cardInterval > 0) {
-      const rem = Math.max(0, sd.cardInterval - (b.cardTimer || 0)).toFixed(1);
-      const spName = data.CARDS[sd.spawnCard]?.name || sd.spawnCard;
-      extra += `<br><span style="color:var(--cyn)">Spawns ${sd.cardCount > 1 ? `${sd.cardCount}× ` : ''}${spName} every ${sd.cardInterval}s (${rem}s)</span>`;
-    }
-    placeTip(`<b>${name}</b> — ${own}<br>HP: ${Math.ceil(b.hp)}/${b.maxHp}${ohStr}` + (desc ? `<br><span style="color:#d0e0da">${desc}</span>` : '') + extra);
+    if (b.id === selectedBldgId) { tip.style.display = 'none'; return; }
+    placeTip(bldgInfoHtml(b));
     return;
   }
 
@@ -658,7 +776,11 @@ function showTooltip(e) {
 }
 
 // a click may remove or drag the hovered card, so drop its stat table
-window.addEventListener('pointerdown', () => { document.getElementById('tip').style.display = 'none'; }, true);
+window.addEventListener('pointerdown', e => {
+  hoveredFriendly = false; showUnitHoverHint = false;
+  document.getElementById('tip').style.display = 'none';
+  if (!e.target.closest?.('#bldg-panel')) closeBldgPanel();
+}, true);
 
 cvs.addEventListener('wheel', e => {
   if (!state) return;
@@ -711,6 +833,13 @@ window.addEventListener('mousemove', e => {
         }
       } else {
         dragCard.mode = 'play';
+        if (c?.kind === 'building' && !dragCard._rotHinted) {
+          dragCard._rotHinted = true;
+          if (rotateHintCount < 25) {
+            rotateHintCount++;
+            dragCard.showRotateHint = true;
+          }
+        }
         if (c) tetherCard(c, e.clientX);
         if (!dragCard.el.classList.contains('out')) { dragCard.el.classList.add('out'); layoutHand(); }
         refreshPlayGhost();
@@ -733,7 +862,11 @@ cvs.addEventListener('mousedown', e => {
 window.addEventListener('mouseup', e => {
   if (!state) return;
   if (e.button === 2) rightPress = null; // the card's own handler has already run
-  if (e.button === 2 && rightDrag) { if (!rightDrag.moved && !dragCard) state.selectedUnits.clear(); rightDrag = null; return; }
+  if (e.button === 2 && rightDrag) { if (!rightDrag.moved && !dragCard) {
+      state.selectedUnits.clear();
+      if (e.target === cvs) { updateCoords(e); const b = getBldgAt(state, mouse.gx, mouse.gy); if (b) openBldgPanel(b.id); }
+    }
+    rightDrag = null; return; }
   if (dragCard && e.button === 0) {
     syncDrag();
     const g = document.getElementById('ghost'); g.style.display = 'none'; g.style.borderColor = '';
@@ -948,6 +1081,7 @@ window.addEventListener('keydown', e => {
   if ((e.code === 'AltLeft' || e.code === 'AltRight') && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     if (!e.repeat && state) {
+      closeBldgPanel();
       state.selectedUnits.clear();
       for (const u of state.units) if (u.owner === state.myId && !data.UNITS[u.unitId]?.worker) state.selectedUnits.add(u.id);
       sfxUI('order');
@@ -956,7 +1090,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyP' && !e.repeat && state) { state.peaceful[state.myId] = !state.peaceful[state.myId]; if (state.pvpMode === 'guest') window.NET.send({ type:'PEACE', val: state.peaceful[state.myId] }); sfxUI('order'); }
   if ((e.code === 'Tab' && !e.altKey) || e.code === 'KeyB') { e.preventDefault(); if (!chestOpen && !e.repeat) { if (!shopOpen) sfxUI('shopOpen'); toggleShop(); } }
   if (e.code === 'KeyM') toggleMute();
-  if (e.code === 'Escape') { if (shopOpen) toggleShop(false); else if (state) state.selectedUnits.clear(); }
+  if (e.code === 'Escape') { if (shopOpen) toggleShop(false); else { closeBldgPanel(); if (state) state.selectedUnits.clear(); } }
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'AltLeft' || e.code === 'AltRight') e.preventDefault(); });
 window.addEventListener('blur', () => { keys = {}; });
@@ -1018,6 +1152,7 @@ function stepCam(rawDt) {
 function tickFrame(dt) {
   try {
     stepCam(dt);
+    if (state) state.view = { x: cam.x, y: cam.y, w: viewW / cam.zoom, h: viewH / cam.zoom };
     if (state.pvpMode === 'host' && state.over && (pingT += dt) >= 3.0) { pingT = 0; window.NET.send({ type:'PING' }); }
     if (chestOpen && state.pvpMode && (chestAutoTimer -= dt) <= 0) { chestOpen = false; document.getElementById('chest-modal').style.display = 'none'; }
     if (paused || (!state.pvpMode && chestOpen) || state.over) return;
@@ -1098,10 +1233,13 @@ function loop(now) {
       if (lbiEl) lbiEl.textContent = `(+${lbi.toFixed(1)}/s)`;
     }
     document.getElementById('u-pop').textContent = state.units.filter(u => u.owner === myId).length;
+    document.getElementById('u-deck').textContent = state.pvpMode === 'guest' ? (ps.drawCount ?? 15) : ps.drawPile.length;
+    document.getElementById('u-disc').textContent = state.pvpMode === 'guest' ? (ps.discCount ?? 0) : ps.discardPile.length;
     if (state.gameMode === 'defense' && state.td) {
       const td = state.td, waveEl = document.getElementById('u-wave');
       if (td.phase === 'active') waveEl.textContent = `Wave ${td.wave} • ${Math.ceil(td.phaseTimer)}s`;
       else if (td.phase === 'cleanup') waveEl.textContent = `Wave ${td.wave} • Clear (${state.units.filter(u => u.isWave).length})`;
+      else if (td.phase === 'retreat') waveEl.textContent = `Wave ${td.wave} • Retreat ${Math.ceil(td.phaseTimer)}s`;
       else waveEl.textContent = `Wave ${td.wave} Clear • Rest ${Math.ceil(td.phaseTimer)}s`;
     }
     document.getElementById('u-tw').textContent = `${state.towerBonus[myId]}/${state.mapTowers.length}${state.peaceful[myId] ? ' 🕊' : ''}`;
@@ -1111,8 +1249,9 @@ function loop(now) {
     document.getElementById('draw-bar').style.width = ps.hand.length >= SOFT_HAND ? '100%' : `${Math.min(100, (ps.drawTimer / DRAW_INT) * 100)}%`;
     if (shopOpen) {
       const sc = document.getElementById('shop-row').children;
-      ps.shop.forEach((id, i) => { if (sc[i] && data.CARDS[id]) sc[i].classList.toggle('dim', state.gold[myId] < data.CARDS[id].cost); });
+      ps.shop.forEach((id, i) => { if (!sc[i] || !data.CARDS[id]) return; const poor = state.gold[myId] < data.CARDS[id].cost; for (const el of sc[i].children) el.classList.toggle('dim', poor); });
     }
+    refreshBldgPanel();
     updateTopInset();
   }
 }

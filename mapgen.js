@@ -16,7 +16,7 @@ export function shuffle(arr, rng = Math.random) {
   return a;
 }
 
-export function generateProceduralMap(seed, COLS = 326, ROWS = 216, gameMode = 'skirmish') {
+export function generateProceduralMap(seed, COLS = 262, ROWS = 216, gameMode = 'skirmish') {
   const rng = mulberry32(seed | 0);
   const MC = 4, OX = 4, OY = 2;
   const MW = Math.max(40, Math.floor((COLS - 10) / MC));
@@ -226,11 +226,23 @@ export function generateProceduralMap(seed, COLS = 326, ROWS = 216, gameMode = '
     }
   }
 
-  const maxTowers = Math.max(6, Math.round(10 * area) & ~1);
+ const maxTowers = Math.max(6, Math.round(10 * area) & ~1);
   const towers = [];
-  const towerOk = (gx, gy) => {
+  const p1Boxes = gameMode === 'defense'
+    ? [[p1Start.gx + 8, p1Start.gy - 2, 3, 3], [p1Start.gx + 10, p1Start.gy - 10, 3, 3], [p1Start.gx + 14, p1Start.gy + 4, 2, 2]]
+    : [[p1Start.gx, p1Start.gy, 3, 3], [p1Start.gx - 5, p1Start.gy - 8, 3, 3], [p1Start.gx + 8, p1Start.gy + 1, 2, 2]];
+  const p2Boxes = gameMode === 'defense'
+    ? []
+    : [[p2Start.gx, p2Start.gy, 3, 3], [p2Start.gx + 5, p2Start.gy - 8, 3, 3], [p2Start.gx - 6, p2Start.gy + 1, 2, 2]];
+  const starterBoxes = [...p1Boxes, ...p2Boxes];
+  const nearStarterBldg = (gx, gy, pad = 5) => starterBoxes.some(([bx, by, bw, bh]) =>
+    gx <= bx + bw - 1 + pad && gx + 3 >= bx - pad && gy <= by + bh - 1 + pad && gy + 3 >= by - pad
+  );
+
+  const towerOk = (gx, gy, minBaseDist = 26) => {
     if (gx < 10 || gx >= COLS - 14 || gy < 10 || gy >= ROWS - 14) return false;
-    if (Math.hypot(gx - p1Start.gx, gy - p1Start.gy) < 26 || Math.hypot(gx - p2Start.gx, gy - p2Start.gy) < 26) return false;
+    if (Math.hypot(gx - p1Start.gx, gy - p1Start.gy) < minBaseDist || Math.hypot(gx - p2Start.gx, gy - p2Start.gy) < minBaseDist) return false;
+    if (nearStarterBldg(gx, gy, 5)) return false;
     if (nearCrystalTile(gx, gy, 8)) return false;
     if (towers.some(t => Math.hypot(t.gx - gx, t.gy - gy) < 28)) return false;
     const baseH = heights[gy][gx];
@@ -250,6 +262,39 @@ export function generateProceduralMap(seed, COLS = 326, ROWS = 216, gameMode = '
     towers.push({ gx, gy, w:4, h:4 }, { gx:mx, gy:my, w:4, h:4 });
     return true;
   };
+
+  // Ensure a monument spawns near (but outside) the player's starting base
+  const addStarterTowerPair = () => {
+    const cands = [];
+    for (let dy = -16; dy <= 14; dy++) for (let dx = -6; dx <= 18; dx++) {
+      const dist = Math.hypot(dx, dy);
+      if (dist < 10 || dist > 19) continue;
+      if (Math.abs(dx - dy - 4) > 16 || Math.abs(dx + dy) > 14) continue;
+      const gx = p1Start.gx + dx - 2, gy = p1Start.gy + dy - 2;
+      cands.push({ gx, gy, score: Math.abs(dist - 14) + rng() * 1.5 });
+    }
+    cands.sort((a, b) => a.score - b.score);
+    for (const c of cands) {
+      const mx = COLS - 4 - c.gx, my = ROWS - 4 - c.gy;
+      if (towerOk(c.gx, c.gy, 9) && towerOk(mx, my, 9) && Math.hypot(c.gx - mx, c.gy - my) >= 26) {
+        towers.push({ gx: c.gx, gy: c.gy, w:4, h:4 }, { gx: mx, gy: my, w:4, h:4 });
+        return;
+      }
+    }
+    const fx = Math.max(12, Math.min(COLS - 16, p1Start.gx + (gameMode === 'defense' ? 4 : 6)));
+    const fy = Math.max(12, Math.min(ROWS - 16, p1Start.gy + (gameMode === 'defense' ? 10 : -12)));
+    for (const [tx, ty] of [[fx, fy], [COLS - 4 - fx, ROWS - 4 - fy]]) {
+      for (let y = ty - 4; y < ty + 8; y++) for (let x = tx - 4; x < tx + 8; x++) {
+        if (y >= 2 && y < ROWS - 2 && x >= 2 && x < COLS - 2) {
+          land[y][x] = true; water[y][x] = false; heights[y][x] = 2; depths[y][x] = 2;
+          if (x >= tx && x < tx + 4 && y >= ty && y < ty + 4) roads[y][x] = false;
+        }
+      }
+      towers.push({ gx: tx, gy: ty, w:4, h:4 });
+    }
+  };
+  addStarterTowerPair();
+
   for (const isl of islands.slice(0, 1)) addTowerPair(OX + isl.mx * MC - 2, OY + isl.my * MC - 2);
   for (let tries = 0; tries < 280 && towers.length < maxTowers; tries++) addTowerPair(14 + Math.floor(rng() * (COLS / 2 - 14)), 14 + Math.floor(rng() * (ROWS - 28)));
 

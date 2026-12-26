@@ -2,16 +2,23 @@
 export const TILE = 20;
 export const SOFT_HAND = 9;
 export const MAX_HAND = 15;
-export const DRAW_INT = 5.0;
+export const DRAW_INT = 7.0;
 export const MAX_HEIGHT = 8;
-export const REROLL_BASE = 10;
+export const REROLL_BASE = 1;
 
-export const CLS_TAG = {
-  swarm: 'Swarm (1.35× vs Ranged/Siege)',
-  ranged: 'Ranged AP (1.35× vs Armored)',
-  armored: 'Armored (1.35× vs Swarm)',
-  siege: 'Siege (1.65× vs Buildings)'
-};
+export const RES_INFO = { gold:['Gold','#f5c451'], wheat:['Wheat','#fde047'], stone:['Stone','#cbd5e1'], lumber:['Lumber','#a3e635'], food:['Apples','#f87171'], gem:['Gems','#e879f9'], faith:['Faith','#fef08a'], steel:['Steel','#94a3b8'] };
+const RES_ALIAS = { wood:'lumber', apple:'food', apples:'food', gems:'gem' };
+// "gold:50|wood:10" -> { gold:50, lumber:10 }
+function parseGain(v) {
+  const out = {};
+  for (const part of String(v || '').toLowerCase().split(/[+|;,]/)) {
+    const [name, amt] = part.split(':').map(s => s.trim());
+    const key = RES_ALIAS[name] || name, n = Number(amt);
+    if (RES_INFO[key] && amt && Number.isFinite(n) && n) out[key] = (out[key] || 0) + n;
+    else if (part.trim()) console.warn('Ignored gain entry:', part);
+  }
+  return out;
+}
 
 export const TOWER_DEFS = {
   dmg:      { name:'War Obelisk',     desc:'+15% Damage for all troops.' },
@@ -29,9 +36,9 @@ export const TOWER_DEFS = {
 };
 
 export const AI_PROFILES = {
-  chill:  { startGold:50, baseInc:0.45, econMult:0.75, drawInt:6.4, playInt:2.6, shopInt:7.0, startTower:false, minXFrac:0.58 },
-  normal: { startGold:75, baseInc:0.60, econMult:0.95, drawInt:4.8, playInt:1.8, shopInt:5.0, startTower:false, minXFrac:0.46 },
-  hard:   { startGold:95, baseInc:0.75, econMult:1.15, drawInt:3.8, playInt:1.3, shopInt:3.5, startTower:true,  minXFrac:0.32 }
+  chill:  { startGold:50, baseInc:0.45, econMult:0.75, drawInt:6.7, playInt:2.6, shopInt:7.0, startTower:false, minXFrac:0.58 },
+  normal: { startGold:75, baseInc:0.60, econMult:0.95, drawInt:6.7, playInt:1.8, shopInt:5.0, startTower:false, minXFrac:0.46 },
+  hard:   { startGold:95, baseInc:0.75, econMult:1.15, drawInt:5.8, playInt:1.3, shopInt:3.5, startTower:true,  minXFrac:0.32 }
 };
 
 export const PROP_DEFS = {
@@ -77,7 +84,7 @@ export function parseSpellEffects(card) {
     card.id === 'repair' ? 'repair' :
     card.id === 'chronomancer' ? 'chrono' :
     card.id === 'banner' ? 'buff' :
-    (card.raiseVal > 0 || card.craterVal > 0 || card.drawCount > 0 || card.transform) ? '' : 'damage'
+    (card.raiseVal > 0 || card.craterVal > 0 || card.drawCount > 0 || card.transform || card.gain) ? '' : 'damage'
   );
   const effs = new Map();
   for (const part of String(raw).toLowerCase().split(/[+|]/)) {
@@ -90,6 +97,7 @@ export function parseSpellEffects(card) {
   if (card.raiseVal > 0 && !effs.has('raise')) effs.set('raise', card.raiseVal);
   if (card.transform && !effs.has('transform')) effs.set('transform', null);
   if (card.drawCount > 0 && !effs.has('draw')) effs.set('draw', card.drawCount);
+  if (card.gain && !effs.has('gain')) effs.set('gain', null);
   return effs;
 }
 
@@ -111,7 +119,7 @@ export async function loadGameData() {
     UNITS[r.id] = {
       cls: r.cls || 'swarm', hp: numVal(r.hp, 60), dmg: numVal(r.dmg, 10), armor: numVal(r.armor, 0),
       ap: boolVal(r.ap), spd: numVal(r.spd, 55), range: numVal(r.range, 24), cd: Math.max(0.1, numVal(r.cd, 1.0)),
-      splash: numVal(r.splash, 0), r: numVal(r.r, 9), sz: numVal(r.sz, 22), flying: boolVal(r.flying),
+      splash: numVal(r.splash, 0), splashDmg: r.splashDmg ? numVal(r.splashDmg, null) : null, r: numVal(r.r, 9), sz: numVal(r.sz, 22), flying: boolVal(r.flying),
       titan: boolVal(r.titan), worker: boolVal(r.worker), vehicle: hasVal(r.vehicle) ? boolVal(r.vehicle) : (r.id === 'airship' || r.id === 'catapult'), wild: boolVal(r.wild), sprite: r.sprite || r.id,
       projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
       transform: String(r.transform || '').trim(),
@@ -121,7 +129,7 @@ export async function loadGameData() {
       burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0), freeze: numVal(r.freeze, 0),
       chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75),
       mobTier: numVal(r.mobTier, 0), mobWeight: numVal(r.mobWeight, 10), mobBoss: boolVal(r.mobBoss),
-  faithIncome: numVal(colVal(r, 'Faith', 'faith', 'faithIncome'), 0)
+      faithIncome: numVal(colVal(r, 'Faith', 'faith', 'faithIncome'), 0)
     };
     UNIT_NAMES[r.id] = r.name || r.id;
   }
@@ -145,7 +153,7 @@ export async function loadGameData() {
       spawnCard: spCard, cardCount: Math.max(1, Math.floor(numVal(r.cardCount, 1))), cardInterval: cIv,
       cardBurner: boolVal(r.cardBurner),
       buffCard: r.buffCard || '', buffCardDmg: numVal(r.buffCardDmg, 0), buffCardRad: numVal(r.buffCardRad, 0),
-      range: numVal(r.range, 0), dmg: numVal(r.dmg, 0), cd: Math.max(0.1, numVal(r.cd, 1.0)), splash: numVal(r.splash, 0),
+      range: numVal(r.range, 0), dmg: numVal(r.dmg, 0), cd: Math.max(0.1, numVal(r.cd, 1.0)), splash: numVal(r.splash, 0), splashDmg: r.splashDmg ? numVal(r.splashDmg, null) : null,
       healPerSec: numVal(r.healPerSec, 0), healRadius: numVal(r.healRadius, 120),
       adjGold: numVal(r.adjGold, 0), adjDmg: numVal(r.adjDmg, 0), adjArmor: numVal(r.adjArmor, 0), adjSpawn: numVal(r.adjSpawn, 0),
       tauntRadius: numVal(r.tauntRadius, 0), veinHalf: boolVal(r.veinHalf),
@@ -186,6 +194,8 @@ export async function loadGameData() {
     if (hasVal(r.heal)) card.heal = numVal(r.heal, 0);
     if (hasVal(r.freeze)) card.freeze = numVal(r.freeze, 0);
     if (hasVal(r.drawCount)) card.drawCount = Math.max(1, Math.floor(numVal(r.drawCount, 2)));
+    const gain = parseGain(r.gain);
+    if (Object.keys(gain).length) card.gain = gain;
     if (hasVal(r.spellEffect)) card.spellEffect = r.spellEffect;
     if (hasVal(r.transform)) card.transform = String(r.transform).trim();
     if (hasVal(r.burnDps)) card.burnDps = numVal(r.burnDps, 0);
@@ -270,6 +280,8 @@ export async function loadGameData() {
       burnDps:0, burnDur:0, chain:0, chainRange:130, chainMult:0.75
     };
   }
+
+  for (const r of cRows) if (CARDS[r.id]) { CARDS[r.id].ripples = Math.floor(numVal(r.ripples, 0)); CARDS[r.id].arrows = boolVal(r.arrows); }
 
   const UNIT_LIST = Object.keys(UNITS), UNIT_IDX = Object.fromEntries(UNIT_LIST.map((k, i) => [k, i]));
   const BLDG_LIST = Object.keys(STRUCTURES), BLDG_IDX = Object.fromEntries(BLDG_LIST.map((k, i) => [k, i]));

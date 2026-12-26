@@ -1,8 +1,8 @@
 // pvp.js — Binary Unit Packing & Host/Guest PvP Synchronization
 import { TILE, TOWER_DEFS } from './data.js';
 import {
-  addBolt, addDmgNum, addExplosion, addHealNum, addResText, addRing, addText, applyCrater, applyRaise,
-  burnCardAtBldg, buyShopCard, flattenFootprint, giveCardToHand, killPropById,
+  addArrows, addBolt, addDmgNum, addExplosion, addHealNum, addResText, addRing, addText, applyCrater, applyRaise,
+  burnCardAtBldg, buyShopCard, demolishBuilding, flattenFootprint, giveCardToHand, killPropById,
   playHandCard, removeFromHand, reorderHandCard, rerollShopCards, sfxAt, spawnDust
 } from './sim.js';
 
@@ -64,8 +64,9 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   });
 
   for (const v of state.veins) {
-    if (!v.covered && state.buildings.some(b => b.gx <= v.gx + v.w - 1 && b.gx + b.w - 1 >= v.gx && b.gy <= v.gy + v.h - 1 && b.gy + b.h - 1 >= v.gy)) {
-      v.covered = true;
+    const nowCovered = state.buildings.some(b => b.gx <= v.gx + v.w - 1 && b.gx + b.w - 1 >= v.gx && b.gy <= v.gy + v.h - 1 && b.gy + b.h - 1 >= v.gy);
+    if (!!v.covered !== nowCovered) {
+      v.covered = nowCovered;
       window.ART?.invalidateArea?.(v.gx, v.gy, v.gx + v.w, v.gy + v.h);
     }
   }
@@ -125,6 +126,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     else if (ev.t === 'heal') addHealNum(state, { x:ev.x, y:ev.y }, ev.v, ev.isB, false);
     else if (ev.t === 'ring') addRing(state, ev.x, ev.y, ev.r, ev.col, false, ev.f || null, ev.d || 0.45);
     else if (ev.t === 'boom') addExplosion(state, ev.x, ev.y, ev.r, ev.col, ev.sh, ev.own, false);
+    else if (ev.t === 'arrows') addArrows(state, ev.x, ev.y, ev.r, false);
     else if (ev.t === 'bolt') addBolt(state, ev.x1, ev.y1, ev.x2, ev.y2, ev.col, false);
     else if (ev.t === 'crater') applyCrater(data, state, ev.x, ev.y, ev.r, ev.lv || 1, false);
     else if (ev.t === 'raise') applyRaise(state, ev.x, ev.y, ev.r, ev.lv || 1, false);
@@ -153,6 +155,9 @@ export function handleHostAction(data, state, ui, msg) {
       }
     }
     sendHostSnapshot(data, state, true);
+  } else if (msg.type === 'DEMOLISH') {
+    demolishBuilding(data, state, ui, 2, msg.id);
+    sendHostSnapshot(data, state, true);
   } else if (msg.type === 'BURN_CARD') {
     const idx = p2.hand[msg.idx] === msg.id ? msg.idx : p2.hand.indexOf(msg.id);
     if (idx !== -1) burnCardAtBldg(data, state, ui, 2, idx, msg.bldgId);
@@ -174,7 +179,7 @@ export function handleHostAction(data, state, ui, msg) {
   } else if (msg.type === 'ORDER') {
     const set = new Set(msg.ids); let idx = 0, total = set.size || 1;
     for (const u of state.units) if (u.owner === 2 && set.has(u.id)) {
-   if (msg.patrolId) { u.order = { type:'patrol', bldgId:msg.patrolId, angle:(idx++ / total) * Math.PI * 2 }; }
+      if (msg.patrolId) { u.order = { type:'patrol', bldgId:msg.patrolId, angle:(idx++ / total) * Math.PI * 2 }; }
       else if (msg.propId) u.order = { type:'attackProp', id:msg.propId };
       else u.order = msg.tgtId ? { type:'attack', id:msg.tgtId } : { type:'move', x:msg.x + (Math.random() - 0.5) * 16, y:msg.y + (Math.random() - 0.5) * 16 };
     }

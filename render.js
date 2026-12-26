@@ -78,8 +78,6 @@ export function isoToGridH(state, ix, iy) {
   return window.ART.isoToGrid(ix, iy);
 }
 
-
-
 // Econ popups ("+3 Gold", "-2 Wheat", "+45g!") swap the word for assets/<name>.png when it has loaded
 const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Gems|Faith|Steel)|(g)!)$/;
 function econIcon(text) {
@@ -239,6 +237,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = '#091116'; ctx.fillRect(0, 0, viewW, viewH);
 
+  let rotHintPos = null;
   ctx.save();
   ctx.scale(cam.zoom, cam.zoom); ctx.translate(-cam.x, -cam.y);
   // screen shake from the strongest live explosion
@@ -335,8 +334,32 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       if (ART.drawPortal) ART.drawPortal(ctx, it.obj, state.time, effZoom);
       ctx.restore();
     } else if (it.kind === 'ch') {
+      const ch = it.obj;
       ctx.save(); if (it.cz0) ctx.translate(0, -it.cz0 * ELEV_PX);
-      ART.drawChest(ctx, it.obj, state.time, TILE, effZoom); ctx.restore();
+      if (ch.beaconT > 0) {
+        const p = isoPos(ch.x / TILE, ch.y / TILE, 0);
+        const pulse = (state.time * 2.2) % 1;
+        const fade = Math.min(1, ch.beaconT / 2);
+        ctx.save();
+        ctx.globalAlpha = (1 - pulse) * 0.75 * fade;
+        ART.drawIsoEllipse(ctx, ch.x / TILE, ch.y / TILE, 1.2 + pulse * 2.8, null, '#fde047');
+        ctx.globalAlpha = 0.20 * fade;
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(Math.round(p.x - 10), Math.round(p.y - 110), 20, 108);
+        ctx.globalAlpha = 0.35 * fade;
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(Math.round(p.x - 4), Math.round(p.y - 110), 8, 108);
+        const ay = p.y - 44 + Math.sin(state.time * 6) * 4;
+        ctx.globalAlpha = 0.95 * fade;
+        ctx.fillStyle = '#f5c451';
+        ctx.beginPath();
+        ctx.moveTo(p.x, ay + 8); ctx.lineTo(p.x + 6, ay); ctx.lineTo(p.x, ay - 6); ctx.lineTo(p.x - 6, ay);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.2; ctx.stroke();
+        ctx.restore();
+      }
+      ART.drawChest(ctx, ch, state.time, TILE, effZoom);
+      ctx.restore();
     } else if (it.kind === 'b') {
       const b = it.obj, c = getStructDef(data, b.cardId), dropping = b.dropT !== undefined && b.dropT < b.dropDur;
       ctx.save(); if (it.bz) ctx.translate(0, -it.bz * ELEV_PX);
@@ -415,6 +438,10 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       const chk = canPlace(data, state, state.myId, sId, gx, gy, rot);
       const offVeinMine = chk.ok && (sc.veinHalf || sId === 'mine') && !mineOnVein(state, { gx, gy, w, h });
       const gz = chk.ok ? chk.targetH : (state.land[gy]?.[gx] ? getHeight(state, gx, gy) : getHeight(state, mouse.gx, mouse.gy));
+      if (dragCard.showRotateHint) {
+        const cPt = isoPos(gx + w / 2, gy + h / 2, gz), sPt = isoPos(gx + w, gy + h, gz);
+        rotHintPos = { x: (cPt.x - cam.x) * cam.zoom, y: (sPt.y - cam.y) * cam.zoom + 12 };
+      }
       ctx.save(); if (gz) ctx.translate(0, -gz * ELEV_PX);
       ctx.save();
       ctx.globalAlpha = chk.ok ? 0.58 : 0.28;
@@ -436,7 +463,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     }
   }
 
- for (const p of state.projectiles) {
+  for (const p of state.projectiles) {
     const pt = isoPos(p.x / TILE, p.y / TILE, getHeight(state, Math.floor(p.x / TILE), Math.floor(p.y / TILE)));
     const rx = Math.min(24, p.pw || (p.splash ? 7 : 5)) * 0.55;
     const ry = Math.min(24, p.ph || (p.splash ? 7 : 3)) * 0.55;
@@ -472,9 +499,27 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       ctx.restore();
       continue;
     }
+    if (ef.type === 'arrows') {
+      ctx.save(); ctx.lineCap = 'round';
+      for (let i = 0; i < 28; i++) {
+        // scattered evenly over the circle, each starting at a slightly different moment
+        const a = i * 2.4 + ef.seed, d = Math.sqrt((i + 0.5) / 28) * ef.rad, f = (p - (i % 7) * 0.05) / 0.65;
+        if (f < 0) continue;
+        const wx = ef.x + Math.cos(a) * d, wy = ef.y + Math.sin(a) * d;
+        const g = isoPos(wx / TILE, wy / TILE, getHeight(state, Math.floor(wx / TILE), Math.floor(wy / TILE)));
+        const drop = 1 - Math.min(1, f), tx = g.x - drop * 30, ty = g.y - drop * 90;
+        ctx.globalAlpha = f < 1 ? 1 : Math.max(0, 1 - (f - 1) * 2);
+        ctx.beginPath(); ctx.moveTo(tx - 1.3, ty - 4); ctx.lineTo(tx, ty);
+        ctx.strokeStyle = '#3b2a1a'; ctx.lineWidth = 0.7; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(tx - 1.3, ty - 4); ctx.lineTo(tx - 0.85, ty - 2.6);
+        ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 1.2; ctx.stroke();
+      }
+      ctx.restore();
+      continue;
+    }
     const ez = ef.x !== undefined ? getHeight(state, Math.floor(ef.x / TILE), Math.floor(ef.y / TILE)) : 0;
     const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
-    const pad = ef.type === 'ring' ? (ef.r || 2) * 32 : ef.type === 'boom' ? ef.r * 48 + 90 : 90;
+    const pad = ef.type === 'ring' ? (ef.r || 2) * 32 : ef.type === 'beacon' ? 220 : ef.type === 'boom' ? ef.r * 48 + 90 : 90;
     if (pt.x < x0 - pad || pt.x > x1 + pad || pt.y < y0 - pad || pt.y > y1 + pad) continue;
 
     // Econ popups stay solid for 80% of their life, then fade over the last 20%
@@ -482,6 +527,11 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     ctx.save(); ctx.globalAlpha = isEcon ? Math.max(0, Math.min(1, (1 - p) / 0.2)) : ef.type === 'dmg' ? Math.min(1, (1 - p) * 1.6) : (1 - p);
     if (ef.type === 'boom') {
       drawExplosion(ctx, ef, p, pt, ez);
+    } else if (ef.type === 'beacon') {
+      if (ez) ctx.translate(0, -ez * ELEV_PX);
+      const wave = (p * 3) % 1;
+      ctx.globalAlpha = (1 - wave) * (1 - p * 0.45) * 0.9;
+      ART.drawIsoEllipse(ctx, ef.x / TILE, ef.y / TILE, 1.0 + wave * 5.4, null, '#fde047');
     } else if (ef.type === 'ring') {
       if (ez) ctx.translate(0, -ez * ELEV_PX);
       if (ef.fill) {
@@ -517,6 +567,64 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     ctx.strokeRect(x, y, Math.abs(mouse.ix - mouse.dragStart.ix), Math.abs(mouse.iy - mouse.dragStart.iy));
   }
   ctx.restore();
+
+  if (rotHintPos) {
+    const txt = 'Press SPACE to rotate';
+    ctx.font = 'bold 12px "Quantico", monospace';
+    const boxW = Math.ceil(ctx.measureText(txt).width) + 20, boxH = 24;
+    const bx = Math.max(8, Math.min(viewW - boxW - 8, Math.round(rotHintPos.x - boxW / 2)));
+    const by = Math.max(8, Math.min(viewH - boxH - 8, Math.round(rotHintPos.y)));
+    ctx.fillStyle = 'rgba(14, 23, 29, 0.94)'; ctx.fillRect(bx, by, boxW, boxH);
+    ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 2; ctx.strokeRect(bx, by, boxW, boxH);
+    ctx.fillStyle = '#e0f2fe'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(txt, bx + boxW / 2, by + 16);
+  }
+
+if (state.time < 10 && !state.towerBonus?.[state.myId] && state.mapTowers?.length) {
+    const anchor = state.myId === 1 ? state.p1Start : state.p2Start;
+    if (anchor) {
+      let bestMt = null, bestD = Infinity;
+      for (const mt of state.mapTowers) {
+        const d = Math.hypot((mt.gx + mt.w / 2) - anchor.gx, (mt.gy + mt.h / 2) - anchor.gy);
+        if (d < bestD) { bestD = d; bestMt = mt; }
+      }
+      if (bestMt) {
+        const mz = getHeight(state, bestMt.gx, bestMt.gy);
+        const mPt = isoPos(bestMt.gx + bestMt.w / 2, bestMt.gy + bestMt.h / 2, mz);
+        const sx = (mPt.x - cam.x) * cam.zoom;
+        const sy = (mPt.y - 68 - cam.y) * cam.zoom + Math.sin(state.time * 3.2) * 3.5;
+        const msg = "Place a structure in a monument's zone of influence to gain a buff.";
+        ctx.font = 'bold 11.5px "Quantico", monospace';
+        const lines = [];
+        let line = '';
+        for (const w of msg.split(' ')) {
+          const test = line ? `${line} ${w}` : w;
+          if (ctx.measureText(test).width > 236 && line) { lines.push(line); line = w; }
+          else line = test;
+        }
+        if (line) lines.push(line);
+        const lineH = 15;
+        const boxW = Math.ceil(Math.max(...lines.map(l => ctx.measureText(l).width))) + 20;
+        const boxH = lines.length * lineH + 12;
+        const bx = Math.max(8, Math.min(viewW - boxW - 8, Math.round(sx - boxW / 2)));
+        const by = Math.max((window.TOP_INSET || 0) + 10, Math.min(viewH - boxH - 16, Math.round(sy - boxH)));
+        const alpha = state.time > 9 ? Math.max(0, 10 - state.time) : 1;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = 'rgba(14, 23, 29, 0.94)'; ctx.fillRect(bx, by, boxW, boxH);
+        ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 2; ctx.strokeRect(bx, by, boxW, boxH);
+        if ((mPt.y - cam.y) * cam.zoom > by + boxH + 4) {
+          const px = Math.max(bx + 10, Math.min(bx + boxW - 10, Math.round(sx)));
+          ctx.fillStyle = '#67e8f9';
+          ctx.beginPath(); ctx.moveTo(px - 6, by + boxH); ctx.lineTo(px + 6, by + boxH); ctx.lineTo(px, by + boxH + 7); ctx.closePath(); ctx.fill();
+        }
+        ctx.fillStyle = '#e0f2fe'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+        lines.forEach((l, i) => ctx.fillText(l, bx + boxW / 2, by + 17 + i * lineH));
+        ctx.restore();
+      }
+    }
+  }
 
   if (paused) {
     ctx.fillStyle = 'rgba(10,17,22,0.82)'; const py = 18 + (window.TOP_INSET || 0);
