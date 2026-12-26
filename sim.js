@@ -1,5 +1,5 @@
 // sim.js — Core Simulation, Defense Wave Director, Shop Reroll Economy, Card Buffs, Terrain Modifiers & AI
-import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, REROLL_BASE, TOWER_DEFS, AI_PROFILES, parseSpellEffects, RES_INFO } from './data.js';
+import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, REROLL_BASE, TOWER_DEFS, AI_PROFILES, parseSpellEffects, RES_INFO, SHARDS } from './data.js';
 import { mulberry32, shuffle, generateProceduralMap, ensurePortalTerrain } from './mapgen.js';
 
 export const FAITH_DMG_PER = 0.01; // +1% unit damage per Faith
@@ -218,6 +218,8 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
     gem: { 1: 0, 2: 0 }, gemInc: { 1: 0, 2: 0 },
     faith: { 1: 0, 2: 0 }, faithInc: { 1: 0, 2: 0 },
     steel: { 1: 0, 2: 0 }, steelInc: { 1: 0, 2: 0 },
+    ...Object.fromEntries(SHARDS.flatMap(t => [[`${t}shard`, { 1: 0, 2: 0 }], [`${t}shardInc`, { 1: 0, 2: 0 }]])),
+    gems: { 1: [], 2: [] },
     lumber: { 1: 0, 2: 0 }, lumberInc: { 1: 0, 2: 0 },
     towerBonus: { 1: 0, 2: 0 }, peaceful: { 1: false, 2: false }, drawMult: { 1: 1, 2: 1 },
     bonuses: {
@@ -1349,6 +1351,58 @@ function stepRipples(data, state, dt) {
   if (state.ripples) state.ripples = state.ripples.filter(r => r.left > 0);
 }
 
+// per-second output before the owner's gold bonus; shared by the economy tick and the hover tooltip
+export function bldgRates(data, state, b, c = getStructDef(data, b.cardId)) {
+  const eco = c.bType === 'econ' ? 1 : 0; // other building types only produce apples/gems/faith/steel/lumber/shards
+  const wm = adjBldgs(state, b, o => (getStructDef(data, o.cardId)?.adjGold || 0) > 0);
+  const m = 1 + wm.reduce((sum, w) => sum + getStructDef(data, w.cardId).adjGold, 0);
+  const veinMult = ((c.veinHalf || b.cardId === 'mine') && !mineOnVein(state, b)) ? 0.5 : 1.0;
+  const k = m * (!state.pvpMode && b.owner === 2 ? AI_PROFILES[state.diff].econMult : 1);
+  return {
+    gBase: eco * (c.income || 0) * veinMult * k, wBase: eco * (c.wheatIncome || 0) * k, sBase: eco * (c.stoneIncome || 0) * k,
+    fBase: (c.foodIncome || 0) * k, mBase: (c.gemIncome || 0) * k, faBase: (c.faithIncome || 0) * k,
+    slBase: (c.steelIncome || 0) * k, lbBase: (c.lumberIncome || 0) * k,
+    shRate: Object.fromEntries(SHARDS.map(t => [t, (c[`${t}shardIncome`] || 0) * k]))
+  };
+}
+
+export const SHARD_COST = 10, GEM_STACK = 1, GEM_STACKS = 7;
+function addGem(state, owner, type) {
+  const stacks = state.gems[owner];
+  const open = stacks.find(s => s.t === type && s.n < GEM_STACK);
+  if (open) open.n++;
+  else if (stacks.length < GEM_STACKS) stacks.push({ t: type, n: 1 });
+  else return false;
+  return true;
+}
+// 10 shards become a gem; with no room they are kept until there is
+function stepShards(state, inc, dt) {
+  state.gems ||= { 1: [], 2: [] }; // worlds saved before gems existed
+  for (const t of SHARDS) {
+    const key = `${t}shard`, have = (state[key] ||= { 1: 0, 2: 0 });
+    state[`${key}Inc`] = inc[t];
+    for (const ow of [1, 2]) {
+      have[ow] += inc[t][ow] * dt;
+      while (have[ow] >= SHARD_COST && addGem(state, ow, t)) have[ow] -= SHARD_COST;
+    }
+  }
+}
+export function moveGem(state, owner, from, to) {
+  const list = state.gems?.[owner] || [];
+  if (from === to || !list[from] || to < 0 || to >= list.length) return false;
+  list.splice(to, 0, ...list.splice(from, 1));
+  return true;
+}
+export function castGem(data, state, ui, owner, type, wx, wy, idx = -1) {
+  const stacks = state.gems?.[owner] || [], cardId = data.GEM_CARDS[type];
+  // spend the gem that was picked up; otherwise the last of its type
+  let i = stacks[idx]?.t === type ? idx : stacks.length - 1;
+  while (i >= 0 && stacks[i].t !== type) i--;
+  if (i < 0 || !cardId || !deployCard(data, state, ui, owner, cardId, wx, wy)) return false;
+  if (--stacks[i].n <= 0) stacks.splice(i, 1);
+  return true;
+}
+
 export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = null, exactGy = null, rot = 0, graveOwner = 0) {
   const c = data.CARDS[cardId]; if (!c) return false;
   if (c.kind === 'building') {
@@ -1726,6 +1780,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
   const prof = AI_PROFILES[state.diff], inc = { 1:0.6, 2: (state.pvpMode || state.gameMode === 'defense') ? 0.6 : prof.baseInc };
   const whInc = { 1:0, 2:0 }, stInc = { 1:0, 2:0 }, drawMult = { 1:1, 2:1 };
+  const shInc = Object.fromEntries(SHARDS.map(t => [t, { 1: 0, 2: 0 }]));
   const fdInc = { 1: 0, 2: 0 }, gmInc = { 1: 0, 2: 0 }, faInc = { 1: 0, 2: 0 }, slInc = { 1: 0, 2: 0 }, lbInc = { 1: 0, 2: 0 };
   const econTrack = [];
   for (const b of state.buildings) {
@@ -1742,19 +1797,12 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     const c = getStructDef(data, b.cardId); if (!c) continue;
     if (c.drawSpd) bns[b.owner].drawSpd += c.drawSpd;
     if (c.opDrawSlow) drawMult[b.owner === 1 ? 2 : 1] *= Math.max(0.1, 1 - c.opDrawSlow);
-    if (c.bType === 'econ' || c.foodIncome || c.gemIncome || c.faithIncome || c.steelIncome || c.lumberIncome) {
+    if (c.bType === 'econ' || c.foodIncome || c.gemIncome || c.faithIncome || c.steelIncome || c.lumberIncome || SHARDS.some(t => c[`${t}shardIncome`])) {
       const eco = c.bType === 'econ' ? 1 : 0; // other building types only produce apples/gems/faith/steel/lumber
-      const wm = adjBldgs(state, b, o => (getStructDef(data, o.cardId)?.adjGold || 0) > 0);
-      const m = 1 + wm.reduce((s, w) => s + getStructDef(data, w.cardId).adjGold, 0);
-      const veinMult = ((c.veinHalf || b.cardId === 'mine') && !mineOnVein(state, b)) ? 0.5 : 1.0;
-      const aiMult = !state.pvpMode && b.owner === 2 ? prof.econMult : 1;
-      const gBase = eco * (c.income || 0) * veinMult * m * aiMult;
-      const wBase = eco * (c.wheatIncome || 0) * m * aiMult;
-      const sBase = eco * (c.stoneIncome || 0) * m * aiMult;
-      const fBase = (c.foodIncome || 0) * m * aiMult, mBase = (c.gemIncome || 0) * m * aiMult;
-      const faBase = (c.faithIncome || 0) * m * aiMult, slBase = (c.steelIncome || 0) * m * aiMult;
-      const lbBase = (c.lumberIncome || 0) * m * aiMult;
+      const { gBase, wBase, sBase, fBase, mBase, faBase, slBase, lbBase, shRate } = bldgRates(data, state, b, c);
       fdInc[b.owner] += fBase; gmInc[b.owner] += mBase;
+      b._shRate = shRate;
+      for (const t of SHARDS) shInc[t][b.owner] += b._shRate[t];
       faInc[b.owner] += faBase; slInc[b.owner] += slBase; lbInc[b.owner] += lbBase;
       inc[b.owner] += gBase;
       whInc[b.owner] += wBase;
@@ -1872,6 +1920,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   state.foodInc = fdInc; state.food[1] += fdInc[1] * dt; state.food[2] += fdInc[2] * dt;
   state.gemInc = gmInc; state.gem[1] += gmInc[1] * dt; state.gem[2] += gmInc[2] * dt;
   state.faithInc = faInc; state.faith[1] = Math.max(0, state.faith[1] + faInc[1] * dt); state.faith[2] = Math.max(0, state.faith[2] + faInc[2] * dt);
+  stepShards(state, shInc, dt);
   state.steelInc = slInc; state.steel[1] += slInc[1] * dt; state.steel[2] += slInc[2] * dt;
   stepRipples(data, state, dt);
   state.lumberInc = lbInc; state.lumber[1] += lbInc[1] * dt; state.lumber[2] += lbInc[2] * dt;
@@ -1887,6 +1936,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     b._gAcc = (b._gAcc || 0) + gRate * dt;
     b._wAcc = (b._wAcc || 0) + wBase * dt;
     b._sAcc = (b._sAcc || 0) + sBase * dt;
+    const shAcc = (b._shAcc ||= {});
+    for (const t of SHARDS) shAcc[t] = (shAcc[t] || 0) + (b._shRate?.[t] || 0) * dt;
     if ((b._prodT = (b._prodT || 0) + dt) >= 1.2) {
       b._prodT -= 3.0;
       let oy = 0;
@@ -1897,6 +1948,10 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       if (b._mAcc >= 1) { const v = Math.floor(b._mAcc); b._mAcc -= v; addResText(state, b.x, b.y, `+${v} Gems`, '#e879f9', b.owner, oy); oy += 14; }
       if (b._faAcc >= 1) { const v = Math.floor(b._faAcc); b._faAcc -= v; addResText(state, b.x, b.y, `+${v} Faith`, '#fef08a', b.owner, oy); oy += 14; }
       if (b._lbAcc >= 1) { const v = Math.floor(b._lbAcc); b._lbAcc -= v; addResText(state, b.x, b.y, `+${v} Lumber`, '#a3e635', b.owner, oy); oy += 14; }
+      for (const t of SHARDS) if (shAcc[t] >= 1) {
+        const v = Math.floor(shAcc[t]), [label, color] = RES_INFO[`${t}shard`]; shAcc[t] -= v;
+        addResText(state, b.x, b.y, `+${v} ${label}`, color, b.owner, oy); oy += 14;
+      }
       if (b._slAcc >= 1) {
         let v = Math.floor(b._slAcc);
         b._slAcc -= v;
@@ -2004,6 +2059,23 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       if ((u._prodT = (u._prodT || 0) + dt) >= 1.2) {
         u._prodT -= 3.0;
         if (u._faAcc >= 1) { const v = Math.floor(u._faAcc); u._faAcc -= v; addResText(state, u.x, u.y, `+${v} Faith`, '#fef08a', u.owner, 0); }
+      }
+    }
+
+    if ((u.owner === 1 || u.owner === 2) && def.shards?.length) {
+      const acc = (u._shAcc ||= {});
+      for (const [t, rate] of def.shards) {
+        shInc[t][u.owner] += rate; // state.<type>shardInc holds this same object, so the HUD rate includes units
+        state[`${t}shard`][u.owner] += rate * dt;
+        acc[t] = (acc[t] || 0) + rate * dt;
+      }
+      if ((u._shT = (u._shT || 0) + dt) >= 3) {
+        u._shT -= 3;
+        let oy = 14; // below a Faith popup
+        for (const [t] of def.shards) if (acc[t] >= 1) {
+          const v = Math.floor(acc[t]), [label, color] = RES_INFO[`${t}shard`]; acc[t] -= v;
+          addResText(state, u.x, u.y, `+${v} ${label}`, color, u.owner, oy); oy += 14;
+        }
       }
     }
 

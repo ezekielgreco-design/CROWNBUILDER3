@@ -8,6 +8,7 @@ import {
 } from './sim.js';
 import { encodeWorld, decodeWorld } from './share.js';
 import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
+import { castGem, moveGem, bldgRates } from './sim.js';
 import { isoToGridH, draw } from './render.js';
 
 const cvs = document.getElementById('game'), ctx = createGLContext(cvs) || cvs.getContext('2d');
@@ -641,13 +642,26 @@ function cardStatsHtml(c) {
   const add = (label, value) => rows.push(`<tr><td style="color:var(--mut);padding-right:10px">${label}</td><td><b>${value}</b></td></tr>`);
   if (ud) {
     add('HP', ud.hp); add('DMG', `${ud.dmg}/${ud.cd}s`); add('Armor', ud.armor); add('Spd', ud.spd);
+    for (const [t, v] of ud.shards || []) add(RES_INFO[`${t}shard`][0], `+${v}/s`);
   } else {
     add('HP', sd.hp); add('Size', `${sd.w}×${sd.h}`);
     if (sd.range > 0) add('DMG', `${sd.dmg || 15}/${sd.cd || 1}s`); // 15 is the sim's default tower damage
-    for (const [label, key] of [['Gold', 'income'], ['Wheat', 'wheatIncome'], ['Stone', 'stoneIncome'], ['Lumber', 'lumberIncome'], ['Apples', 'foodIncome'], ['Gems', 'gemIncome'], ['Faith', 'faithIncome'], ['Steel', 'steelIncome']])
+    for (const [label, key] of [['Gold', 'income'], ['Wheat', 'wheatIncome'], ['Stone', 'stoneIncome'], ['Lumber', 'lumberIncome'], ['Apples', 'foodIncome'], ['Gems', 'gemIncome'], ['Faith', 'faithIncome'], ['Steel', 'steelIncome'], ['Fire Shards', 'fireshardIncome'], ['Ice Shards', 'iceshardIncome'], ['Lightning Shards', 'lightningshardIncome']])
       if (sd[key] > 0) add(label, `+${sd[key]}/s`);
   }
   return `<b>${c.name}</b><table style="border-collapse:collapse;margin-top:3px">${rows.join('')}</table>`;
+}
+
+// what a placed building is producing right now, vein and neighbour bonuses included
+function bldgRatesHtml(b) {
+  const c = getStructDef(data, b.cardId); if (!c) return '';
+  const r = bldgRates(data, state, b, c);
+  const rows = [
+    ['gold', r.gBase * (state.bonuses[b.owner]?.gold || 1)], ['wheat', r.wBase], ['stone', r.sBase], ['lumber', r.lbBase],
+    ['food', r.fBase], ['gem', r.mBase], ['faith', r.faBase], ['steel', r.slBase],
+    ...Object.entries(r.shRate).map(([t, v]) => [`${t}shard`, v])
+  ].filter(([, v]) => v > 0).map(([k, v]) => `<tr><td style="color:${RES_INFO[k][1]};padding-right:10px">${RES_INFO[k][0]}</td><td><b>+${+v.toFixed(2)}/s</b></td></tr>`);
+  return rows.length ? `<table style="border-collapse:collapse;margin-top:3px">${rows.join('')}</table>` : '';
 }
 
 function showTooltip(e) {
@@ -720,6 +734,7 @@ function showTooltip(e) {
     const tags = [];
     if (faithMult > 1) tags.push(`<span style="color:var(--gold)">Faith +${Math.round((faithMult - 1) * 100)}% DMG</span>`);
     if (hovU.isBoss) tags.push('<span style="color:var(--gold)">★ 3× Boss</span>');
+    for (const [t, v] of def.shards || []) tags.push(`<span style="color:${RES_INFO[`${t}shard`][1]}">+${v} ${RES_INFO[`${t}shard`][0]}/s</span>`);
     if (def.ap) tags.push('AP'); if (def.splash > 0) tags.push('Splash');
     if (def.flying) tags.push('<span style="color:var(--cyn)">Flying</span>');
     if (hovU.unitId === 'blacksmith' || String(hovU.unitId).replace(/[_\s-]/g, '').toLowerCase() === 'dwarfknight') tags.push('<span style="color:var(--gold)">Repairs & +50 OH</span>');
@@ -760,7 +775,7 @@ function showTooltip(e) {
   const b = getBldgAt(state, mouse.gx, mouse.gy);
   if (b) {
     if (b.id === selectedBldgId) { tip.style.display = 'none'; return; }
-    placeTip(bldgInfoHtml(b));
+    placeTip(bldgInfoHtml(b) + bldgRatesHtml(b));
     return;
   }
 
@@ -1181,6 +1196,8 @@ function swayHand(dt) {
   hr.style.setProperty('--lean', `${spring(sway.lean, vx * 0.014, 10)}deg`);
   hr.style.setProperty('--drag-x', `${spring(sway.dx, -vx * 0.022, 16)}px`);
   hr.style.setProperty('--drag-y', `${spring(sway.dy, -vy * 0.018, 10)}px`);
+  const gr = document.getElementById('gem-row');
+  for (const v of ['--lean', '--drag-x', '--drag-y']) gr.style.setProperty(v, hr.style.getPropertyValue(v));
 }
 
 function drawFrame() {
@@ -1196,6 +1213,81 @@ function drawFrame() {
     ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left';
     ctx.fillText('DRAW ERR: ' + lastErr, 24, 35); ctx.flush?.();
   }
+}
+
+// Elemental gems: held beside the hand box, dragged onto the map to cast
+let gemSig = '', gemHeld = null;
+function gemIcon(type) {
+  const img = new Image();
+  img.draggable = false; img.alt = `${type} gem`;
+  img.onerror = () => {
+    const dot = document.createElement('span');
+    dot.className = 'gem-fallback'; dot.style.background = RES_INFO[`${type}shard`][1];
+    img.replaceWith(dot);
+  };
+  img.src = `assets/${type}gem.png`;
+  return img;
+}
+function renderGems() {
+  const stacks = state.gems?.[state.myId] || [];
+  const sig = JSON.stringify([stacks, gemHeld]);
+  if (sig === gemSig) return;
+  gemSig = sig;
+  document.getElementById('gem-row').replaceChildren(...stacks.map(({ t, n }, idx) => {
+    const el = document.createElement('div');
+    el.className = idx === gemHeld ? 'gem-stack held' : 'gem-stack';
+    el.title = `${data.CARDS[data.GEM_CARDS[t]]?.name || t + ' gem'}: drag onto the map`;
+    for (let i = 0; i < n; i++) {
+      const icon = gemIcon(t), wrap = document.createElement('i');
+      wrap.appendChild(icon); el.appendChild(wrap);
+    }
+    el.onpointerdown = e => dragGem(e, t, idx);
+    return el;
+  }));
+}
+// the gems between the two slots slide over, like cards in the hand
+function glideGems(from, to) {
+  const els = document.getElementById('gem-row').children;
+  const step = from < to ? 1 : -1;
+  for (let i = from; i !== to; i += step) els[i]?.animate(
+    [{ transform:`translateX(${step * 56}px)` }, { transform:'translateX(0px)' }],
+    { duration:GLIDE_MS, easing:'cubic-bezier(0.33, 1, 0.68, 1)', composite:'add' });
+}
+function dragGem(e, type, start) {
+  if (e.button !== 0 || state.over) return;
+  e.preventDefault();
+  const ghost = document.createElement('div');
+  ghost.className = 'gem-ghost'; ghost.appendChild(gemIcon(type));
+  document.body.appendChild(ghost);
+  const move = ev => {
+    ghost.style.left = `${ev.clientX}px`; ghost.style.top = `${ev.clientY}px`;
+    if (gemHeld === null) return;
+    const row = document.getElementById('gem-row'), r = row.getBoundingClientRect();
+    if (ev.clientX < r.left - 40 || ev.clientX > r.right + 60 || ev.clientY < r.top - 40 || ev.clientY > r.bottom + 40) return;
+    const from = gemHeld, to = Math.max(0, Math.min(row.children.length - 1, Math.floor((ev.clientX - r.left + 4) / 56)));
+    if (!moveGem(state, state.myId, from, to)) return;
+    gemHeld = to; renderGems(); glideGems(from, to);
+  };
+  const end = ev => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    ghost.remove();
+    const at = gemHeld;
+    gemHeld = null; state.gemDrag = false; gemSig = ''; renderGems();
+    if (state.pvpMode === 'guest' && at !== start) window.NET.send({ type:'GEM_ORDER', from:start, to:at });
+    // dropping on the HUD or a menu cancels
+    if (ev.type === 'pointercancel' || state.over || document.elementFromPoint(ev.clientX, ev.clientY) !== cvs) return;
+    updateCoords(ev);
+    if (state.pvpMode === 'guest') window.NET.send({ type:'GEM', gem:type, idx:at, wx:Math.round(mouse.wx), wy:Math.round(mouse.wy) });
+    else castGem(data, state, ui, state.myId, type, mouse.wx, mouse.wy, at);
+    renderGems();
+  };
+  move(e);
+  gemHeld = start; state.gemDrag = true; renderGems();
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
 }
 
 let last = performance.now(), uiT = 0;
@@ -1217,7 +1309,8 @@ function loop(now) {
       ['food', state.food?.[myId] || 0, state.foodInc?.[myId] || 0],
       ['gem', state.gem?.[myId] || 0, state.gemInc?.[myId] || 0],
       ['faith', state.faith?.[myId] || 0, state.faithInc?.[myId] || 0],
-      ['steel', state.steel?.[myId] || 0, state.steelInc?.[myId] || 0]
+      ['steel', state.steel?.[myId] || 0, state.steelInc?.[myId] || 0],
+      ...['fireshard', 'iceshard', 'lightningshard'].map(k => [k, state[k]?.[myId] || 0, state[`${k}Inc`]?.[myId] || 0])
     ]) {
       const el = document.getElementById(`pill-${key}`); if (!el) continue;
       el.style.display = (have > 0 || rate > 0) ? '' : 'none';
@@ -1225,6 +1318,7 @@ function loop(now) {
       document.getElementById(`u-${key}-inc`).textContent = `(+${rate.toFixed(1)}/s)`;
     }
     gemPopup(ps);
+    renderGems();
     const lb = state.lumber[myId], lbi = state.lumberInc?.[myId] || 0, plEl = document.getElementById('pill-lumber');
     if (plEl) {
       plEl.style.display = (lb > 0 || lbi > 0) ? '' : 'none';

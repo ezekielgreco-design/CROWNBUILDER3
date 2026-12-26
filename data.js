@@ -6,8 +6,10 @@ export const DRAW_INT = 7.0;
 export const MAX_HEIGHT = 8;
 export const REROLL_BASE = 1;
 
-export const RES_INFO = { gold:['Gold','#f5c451'], wheat:['Wheat','#fde047'], stone:['Stone','#cbd5e1'], lumber:['Lumber','#a3e635'], food:['Apples','#f87171'], gem:['Gems','#e879f9'], faith:['Faith','#fef08a'], steel:['Steel','#94a3b8'] };
-const RES_ALIAS = { wood:'lumber', apple:'food', apples:'food', gems:'gem' };
+export const RES_INFO = { gold:['Gold','#f5c451'], wheat:['Wheat','#fde047'], stone:['Stone','#cbd5e1'], lumber:['Lumber','#a3e635'], food:['Apples','#f87171'], gem:['Gems','#e879f9'], faith:['Faith','#fef08a'], steel:['Steel','#94a3b8'], fireshard:['Fire Shards','#fb923c'], iceshard:['Ice Shards','#67e8f9'], lightningshard:['Lightning Shards','#facc15'] };
+export const SHARDS = ['fire', 'ice', 'lightning'];
+const shardIncome = r => Object.fromEntries(SHARDS.map(t => [`${t}shardIncome`, numVal(colVal(r, `${t}shard`, `${t}Shard`, `${t[0].toUpperCase()}${t.slice(1)}Shard`, `${t}shardIncome`), 0)]));
+const RES_ALIAS = { wood:'lumber', apple:'food', apples:'food', gems:'gem', fireshards:'fireshard', iceshards:'iceshard', lightningshards:'lightningshard' };
 // "gold:50|wood:10" -> { gold:50, lumber:10 }
 function parseGain(v) {
   const out = {};
@@ -128,6 +130,7 @@ export async function loadGameData() {
       onDeathRad: numVal(r.onDeathRad, r.id === 'dryad' ? 130 : 85),
       burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0), freeze: numVal(r.freeze, 0),
       chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75),
+      shards: SHARDS.map(t => [t, shardIncome(r)[`${t}shardIncome`]]).filter(([, v]) => v > 0), // [type, per second]
       mobTier: numVal(r.mobTier, 0), mobWeight: numVal(r.mobWeight, 10), mobBoss: boolVal(r.mobBoss),
       faithIncome: numVal(colVal(r, 'Faith', 'faith', 'faithIncome'), 0)
     };
@@ -140,7 +143,7 @@ export async function loadGameData() {
     const cIv = hasVal(r.cardInterval) ? Math.max(0.5, numVal(r.cardInterval, 10))
       : (spCard ? (hasVal(r.interval) && !r.unit ? Math.max(0.5, numVal(r.interval, 10)) : 12) : 0);
     STRUCTURES[r.id] = {
-      id: r.id, name: r.name || r.id, bType: r.bType || 'support', w: numVal(r.w, 2), h: numVal(r.h, 2), hp: numVal(r.hp, 200),
+      ...shardIncome(r), id: r.id, name: r.name || r.id, bType: r.bType || 'support', w: numVal(r.w, 2), h: numVal(r.h, 2), hp: numVal(r.hp, 200),
       income: numVal(r.income, 0), wheatIncome: numVal(r.wheatIncome, 0), stoneIncome: numVal(r.stoneIncome, 0),
       foodIncome: numVal(colVal(r, 'food', 'Food', 'foodIncome'), 0),
       gemIncome: numVal(colVal(r, 'gem', 'Gem', 'gemIncome'), 0),
@@ -230,7 +233,7 @@ export async function loadGameData() {
       const sc = card.spawnCard || '';
       const scIv = card.cardInterval || (sc ? (card.interval && !card.unit ? card.interval : 12) : 0);
       STRUCTURES[structId] = {
-        id: structId, name: card.name, bType: card.bType, w: card.w || 2, h: card.h || 2, hp: card.hp || 200,
+        ...shardIncome(r), id: structId, name: card.name, bType: card.bType, w: card.w || 2, h: card.h || 2, hp: card.hp || 200,
         income: card.income || 0, wheatIncome: numVal(r.wheatIncome, structId === 'farm' ? 0.8 : (structId === 'estate' ? 2.0 : 0)),
         stoneIncome: numVal(r.stoneIncome, structId === 'quarry' ? 1.6 : 0),
         foodIncome: numVal(colVal(r, 'food', 'Food', 'foodIncome'), 0),
@@ -289,5 +292,13 @@ export async function loadGameData() {
     window.ART.registerSprites([...Object.values(UNITS).map(u => u.sprite), ...Object.values(STRUCTURES).map(s => s.sprite), ...Object.values(CARDS).map(c => c.sprite)]);
   }
 
-  return { UNITS, UNIT_NAMES, STRUCTURES, CARDS, STARTER_DECK, SHOP_WEIGHTS, CHEST_POOL, UNIT_LIST, UNIT_IDX, BLDG_LIST, BLDG_IDX };
+  // gem type -> spell card in cards.csv, matched on id or name ("Fire Gem", firegem, fire_gem...)
+  const norm = v => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+  const GEM_CARDS = Object.fromEntries(SHARDS.map(t => {
+    const card = Object.values(CARDS).find(c => norm(c.id) === `${t}gem` || norm(c.name) === `${t}gem`);
+    if (!card) console.warn(`No ${t}gem card in cards.csv; that gem cannot be cast.`);
+    return [t, card?.id || null];
+  }));
+
+  return { GEM_CARDS, UNITS, UNIT_NAMES, STRUCTURES, CARDS, STARTER_DECK, SHOP_WEIGHTS, CHEST_POOL, UNIT_LIST, UNIT_IDX, BLDG_LIST, BLDG_IDX };
 }

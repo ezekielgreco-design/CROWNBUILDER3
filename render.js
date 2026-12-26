@@ -79,10 +79,10 @@ export function isoToGridH(state, ix, iy) {
 }
 
 // Econ popups ("+3 Gold", "-2 Wheat", "+45g!") swap the word for assets/<name>.png when it has loaded
-const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Gems|Faith|Steel)|(g)!)$/;
+const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Gems|Faith|Steel|Fire Shards|Ice Shards|Lightning Shards)|(g)!)$/;
 function econIcon(text) {
   const m = ECON_RE.exec(text);
-  const img = m && window.ART.getIcon?.(m[3] ? 'gold' : m[2].toLowerCase().replace(/s$/, ''));
+  const img = m && window.ART.getIcon?.(m[3] ? 'gold' : m[2].toLowerCase().replace(/ /g, '').replace(/s$/, ''));
   return img ? { num: m[1].replace('+', ''), img } : null;
 }
 

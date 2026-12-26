@@ -5,6 +5,7 @@ import {
   burnCardAtBldg, buyShopCard, demolishBuilding, flattenFootprint, giveCardToHand, killPropById,
   playHandCard, removeFromHand, reorderHandCard, rerollShopCards, sfxAt, spawnDust
 } from './sim.js';
+import { castGem, moveGem } from './sim.js';
 
 function packUnitsB64(data, units) {
   const buf = new Uint8Array(units.length * 14), dv = new DataView(buf.buffer);
@@ -42,6 +43,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
     g: state.gold[2], inc: state.income[2], wh: state.wheat[2], whi: state.wheatInc[2],
     st: state.stone[2], sti: state.stoneInc[2], lb: state.lumber[2], lbi: state.lumberInc[2], fd: state.food[2], fdi: state.foodInc[2], gm: state.gem[2], gmi: state.gemInc[2], fa: state.faith[2], fai: state.faithInc[2], sl: state.steel[2], sli: state.steelInc[2], gu: p2.gemsUsed || 0, tb: state.towerBonus[2],
     p2: { h:p2.hand, hl:p2.hl || 0, la:p2.la || 0, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop, rt:p2.rerollTier || 0 },
+    shd: ['fire', 'ice', 'lightning'].map(t => [state[`${t}shard`]?.[2] || 0, state[`${t}shardInc`]?.[2] || 0]), gst: state.gems?.[2] || [],
     ev: state.netEvents, over: state.over ? (state.buildings.some(b => b.owner === 1) ? 1 : 2) : 0
   }, !hasCrit);
   state.netEvents = [];
@@ -113,6 +115,12 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   state.food[2] = m.fd || 0; state.foodInc[2] = m.fdi || 0; state.gem[2] = m.gm || 0; state.gemInc[2] = m.gmi || 0; state.p[2].gemsUsed = m.gu || 0;
   state.faith[2] = Math.max(0, m.fa || 0); state.faithInc[2] = m.fai || 0; state.steel[2] = m.sl || 0; state.steelInc[2] = m.sli || 0;
 
+  m.shd?.forEach(([have, rate], i) => {
+    const key = `${['fire', 'ice', 'lightning'][i]}shard`;
+    (state[key] ||= { 1: 0, 2: 0 })[2] = have; (state[`${key}Inc`] ||= { 1: 0, 2: 0 })[2] = rate;
+  });
+  if (m.gst && !state.gemDrag) (state.gems ||= { 1: [], 2: [] })[2] = m.gst;
+
   const p2 = state.p[2];
   const nextRt = m.p2.rt || 0;
   const handChanged = JSON.stringify(p2.hand) !== JSON.stringify(m.p2.h) || JSON.stringify(p2.shop) !== JSON.stringify(m.p2.sh) || (p2.rerollTier || 0) !== nextRt;
@@ -169,6 +177,12 @@ export function handleHostAction(data, state, ui, msg) {
   } else if (msg.type === 'CYCLE') {
     const idx = (msg.id && p2.hand[msg.idx] !== msg.id) ? p2.hand.indexOf(msg.id) : msg.idx;
     if (idx >= 0 && idx < p2.hand.length) p2.discardPile.push(removeFromHand(p2, idx));
+    sendHostSnapshot(data, state, true);
+  } else if (msg.type === 'GEM_ORDER') {
+    moveGem(state, 2, msg.from, msg.to);
+    sendHostSnapshot(data, state, true);
+  } else if (msg.type === 'GEM') {
+    if (!castGem(data, state, ui, 2, msg.gem, msg.wx, msg.wy, msg.idx)) addText(state, msg.wx, msg.wy, 'Blocked!', '#fb7185');
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'BUY') {
     buyShopCard(data, state, ui, 2, msg.idx);

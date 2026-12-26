@@ -16,7 +16,7 @@ window.ART = (() => {
     'farm','mine','quarry','windmill','wall','barracks','range','stable','siegeworks','airship_yard',
     'forge','clockwork','watchtower','shrine','estate','spire','maptower','sanctum','monolith','midas','chest',
     'crystal','portal','wizardhome','hauntedtree','barrage','banner','repair','frost_nova','chronomancer','pot_of_greed','change',
-    'gold','wheat','stone','lumber','charge','apple','gem' // econ popup icons
+    'gold','wheat','stone','lumber','charge','apple','gem','faith','steel','fireshard','iceshard','lightningshard' // econ popup icons
   ];
 
   const IMG = {}, MASK_CACHE = {}, OUTLINE_CACHE = {}, MIP_CACHE = {};
