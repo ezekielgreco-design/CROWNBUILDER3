@@ -18,7 +18,7 @@ sawmill,Sawmill,building,econ,35,,,,,,,,,,0,0,0,0,0,0,5,0,sawmill,Generates lumb
 airship_yard,Airship Yard,building,barracks,400,,,,,,,,,,0,0,0,0,0,0,5,0,airship_yard,Builds flying Siege Airships.,,,Ultra Rare,,,,,,,,
 dig,Dig,spell,spell,10,,,1,40,,,,,damage+crater,1,0,0,0,0,1,5,0,dig,Dig a hole. ,,,Common,1,0.3,#96777D,1,,,,
 risenearth,Earthworks,spell,spell,10,,,1,95,,,,,damage+raise,0,2,0,0,0,1,5,0,risenearth,Raise the ground in an area. ,,,Common,1,1.4,#87FFE5,1,,,,
-firearrows,Flaming Arrows,spell,spell,25,,,19,110,,,,,damage,0,0,0,0,0,1,5,0,firearrows,Fire a volley of arrows.,1,20,Common,1,0.2,#96777D,,,,1,8
+firearrows,Flaming Arrows,spell,spell,25,,,19,110,,,,,damage,0,0,0,0,0,1,5,0,firearrows,Fire a volley of arrows.,1,20,Common,1,0.2,#96777D,,,fireshard:1,1,8
 market,Market,building,econ,30,,,,,,,,,,0,0,0,0,0,1,5,0,market,Wares from all over the kingdom. 4 Villagers work here.,,,Rare,,,,,,,,
 mine,Gold Mine,building,econ,37,,,,,,,,,,0,0,0,0,0,1,5,0,mine,Place on a gold vein. ,,,Common,,,,,,,,
 farm,Farm,building,econ,55,,,,,,,,,,0,0,0,0,0,2,5,0,farm,"Produces wheat, food, and gold.",,,Common,,,,,,,,
@@ -55,7 +55,7 @@ angel,Baneslayer Angel,unit,titan,200,angel,1,,,,,,,,0,0,0,1,0,0,1,1,angel,Flyin
 pharaoh,Dark Pharaoh,unit,titan,200,pharaoh,1,,,,,,,,0,0,0,1,0,0,1,1,pharaoh,Cast volleys of dark magic.,,,Ultra Rare,,,,,,,,
 samuraihome,Temple of the Ion Blade,building,barracks,300,,,,,,,,,,0,0,0,0,0,0,1,1,samuraihome,Summons Neon Samurai.,,,Ultra Rare,,,,,,,,
 lotuspalace,Grand Lotus Plaza,building,barracks,325,,,,,,,,,,0,0,0,0,0,0,1,1,lotuspalace,Summons Lotus Dancers.,,,Ultra Rare,,,,,,,,
-hammerofdawn,Hammer of Dawn,spell,spell,777,,,777,150,,,,,damage+crater,3,0,0,0,0,0,0.2,1,hammerofdawn,Call down God's wrath.,1,100,Ultra Rare,1,2,#FF667D,5,,,,
+hammerofdawn,Hammer of Dawn,spell,spell,777,,,777,150,,,,,damage+crater,3,0,0,0,0,0,0.2,1,hammerofdawn,Call down God's wrath.,1,100,Ultra Rare,1,2,#FF667D,5,,fireshard:7,,
 astral_rangers,Astral Rangers,unit,unit,200,ranger,4,,,,,,,,0,0,0,1,1,0,0.2,1,ranger,4 rapid-fire long-range AP Rangers!,,,Ultra Rare,,,,,,,,
 eclipse_titan,Eclipse Colossus,unit,titan,200,eclipse,1,,,,,,,,0,0,0,1,1,0,0.2,1,eclipse,AP cleave juggernaut!,,,Ultra Rare,,,,,,,,
 midas,Midas Vault,building,econ,200,,,,,,,,,,0,0,0,0,1,0,0.2,1,midas,Wealth beyond your wildest imaginings.,,,Ultra Rare,,,,,,,,
