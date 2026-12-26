@@ -8,20 +8,21 @@ import {
 import { castGem, moveGem } from './sim.js';
 
 function packUnitsB64(data, units) {
-  const buf = new Uint8Array(units.length * 14), dv = new DataView(buf.buffer);
-  for (let i = 0, o = 0; i < units.length; i++, o += 14) {
+  const buf = new Uint8Array(units.length * 15), dv = new DataView(buf.buffer);
+  for (let i = 0, o = 0; i < units.length; i++, o += 15) {
     const u = units[i];
     dv.setUint32(o, u.id >>> 0, true);
     dv.setUint16(o + 4, Math.max(0, Math.min(65535, Math.round(u.x))), true);
     dv.setUint16(o + 6, Math.max(0, Math.min(65535, Math.round(u.y))), true);
     dv.setUint16(o + 8, Math.max(0, Math.min(65535, Math.round(u.hp))), true);
     buf[o + 10] = data.UNIT_IDX[u.unitId] || 0;
-    buf[o + 11] = Math.max(0, Math.min(255, Math.round(u.oh || 0)));
+    buf[o + 11] = Math.min(65535, Math.max(0, Math.round(u.oh || 0))) & 255;
+    buf[o + 14] = Math.min(65535, Math.max(0, Math.round(u.oh || 0))) >> 8;
     buf[o + 12] = (u.owner & 3) | (u.facing > 0 ? 4 : 0) | (u.inWater ? 8 : 0) |
       (u.order?.type === 'patrol' ? 16 : 0) | (u.bannerTimer > 0 ? 32 : 0) |
       (u.slowTimer > 0 ? 64 : 0) | (u.burnTimer > 0 ? 128 : 0);
     const dropping = u.dropT !== undefined && u.dropT < u.dropDur;
-    buf[o + 13] = (u.charmTimer > 0 ? 1 : 0) | (u.onRoad ? 2 : 0) | (dropping ? 4 : 0);
+    buf[o + 13] = (u.charmTimer > 0 ? 1 : 0) | (u.onRoad ? 2 : 0) | (dropping ? 4 : 0) | (u.rallyTimer > 0 ? 8 : 0);
   }
   let bin = '';
   for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
@@ -81,10 +82,10 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   if (m.ub) {
     const bin = atob(m.ub), buf = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-    const dv = new DataView(buf.buffer), count = (buf.length / 14) | 0, nextU = new Array(count);
-    for (let i = 0, o = 0; i < count; i++, o += 14) {
+    const dv = new DataView(buf.buffer), count = (buf.length / 15) | 0, nextU = new Array(count);
+    for (let i = 0, o = 0; i < count; i++, o += 15) {
       const id = dv.getUint32(o, true), x = dv.getUint16(o + 4, true), y = dv.getUint16(o + 6, true), hp = dv.getUint16(o + 8, true);
-      const unitId = data.UNIT_LIST[buf[o + 10]] || 'militia', oh = buf[o + 11], f1 = buf[o + 12], f2 = buf[o + 13];
+      const unitId = data.UNIT_LIST[buf[o + 10]] || 'militia', oh = buf[o + 11] | (buf[o + 14] << 8), f1 = buf[o + 12], f2 = buf[o + 13];
       const owner = f1 & 3, def = data.UNITS[unitId] || { hp:60, dmg:10, armor:0 };
       const maxHp = Math.max(hp, Math.round(def.hp * (def.worker ? 1 : (state.bonuses[owner]?.hpMult || 1)))), prev = oldMap.get(id);
       const hostDropping = !!(f2 & 4);
@@ -93,7 +94,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
       nextU[i] = {
         id, owner, unitId, x: prev ? prev.x + (x - prev.x) * 0.45 : x, y: prev ? prev.y + (y - prev.y) * 0.45 : y, tx: x, ty: y,
         hp, maxHp, oh, facing: (f1 & 4) ? 1 : -1, inWater: !!(f1 & 8), dmg: def.dmg, armor: def.armor + (def.worker ? 0 : (state.bonuses[owner]?.armor || 0)),
-        bannerTimer: (f1 & 32) ? 1 : 0, slowTimer: (f1 & 64) ? 1 : 0, burnTimer: (f1 & 128) ? 1 : 0, charmTimer: (f2 & 1) ? 1 : 0, onRoad: !!(f2 & 2),
+        bannerTimer: (f1 & 32) ? 1 : 0, slowTimer: (f1 & 64) ? 1 : 0, burnTimer: (f1 & 128) ? 1 : 0, charmTimer: (f2 & 1) ? 1 : 0, onRoad: !!(f2 & 2), rallyTimer: (f2 & 8) ? 1 : 0,
         order: (f1 & 16) ? { type:'patrol' } : null, walkPhase: prev ? prev.walkPhase : Math.random() * 6,
         dropT, dropDur: 0.28, landed, isWave: false, isBoss: false
       };

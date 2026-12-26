@@ -125,6 +125,7 @@ export async function loadGameData() {
       titan: boolVal(r.titan), worker: boolVal(r.worker), vehicle: hasVal(r.vehicle) ? boolVal(r.vehicle) : (r.id === 'airship' || r.id === 'catapult'), wild: boolVal(r.wild), sprite: r.sprite || r.id,
       projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
       transform: String(r.transform || '').trim(),
+      rally: numVal(r.rally, 0), rallyDur: numVal(r.rallyDur, 8), // Rally radius (0 = none) and speed seconds
       onDeath: r.onDeath || (r.id === 'dryad' ? 'heal_killer' : ''),
       onDeathVal: numVal(r.onDeathVal, r.id === 'dryad' ? 40 : 0),
       onDeathRad: numVal(r.onDeathRad, r.id === 'dryad' ? 130 : 85),

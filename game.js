@@ -641,6 +641,7 @@ function cardStatsHtml(c) {
   const add = (label, value) => rows.push(`<tr><td style="color:var(--mut);padding-right:10px">${label}</td><td><b>${value}</b></td></tr>`);
   if (ud) {
     add('HP', ud.hp); add('DMG', `${ud.dmg}/${ud.cd}s`); add('Armor', ud.armor); add('Spd', ud.spd);
+    if (ud.rally > 0) add('Rally', `+15 OH, +15% Spd (radius ${ud.rally})`);
     for (const [t, v] of ud.shards || []) add(RES_INFO[`${t}shard`][0], `+${v}/s`);
   } else {
     add('HP', sd.hp); add('Size', `${sd.w}×${sd.h}`);
@@ -727,7 +728,7 @@ function showTooltip(e) {
     const faithMult = (hovU.owner === 1 || hovU.owner === 2) ? (1 + Math.max(0, state.faith?.[hovU.owner] || 0) * FAITH_DMG_PER) : 1;
     const dmg = Math.round((hovU.dmg ?? def.dmg) * bns.dmg * faithMult * (hovU.bannerTimer > 0 ? 1.45 : 1));
     const arm = hovU.armor ?? def.armor;
-    const spd = hovU.slowTimer > 0 ? 0 : Math.round(def.spd * bns.move * (hovU.inWater ? 0.5 : (hovU.onRoad ? 1.12 : 1)) * (hovU.bannerTimer > 0 ? 1.5 : 1));
+    const spd = hovU.slowTimer > 0 ? 0 : Math.round(def.spd * bns.move * (hovU.inWater ? 0.5 : (hovU.onRoad ? 1.12 : 1)) * (hovU.bannerTimer > 0 ? 1.5 : 1) * (hovU.rallyTimer > 0 ? 1.15 : 1));
     // seconds between attacks, after Banner and attack speed bonuses
     const atkEvery = def.cd ? +(def.cd / ((hovU.bannerTimer > 0 ? 1.5 : 1) * (bns.atkSpd || 1))).toFixed(2) : null;
     const tags = [];
@@ -739,6 +740,7 @@ function showTooltip(e) {
     if (hovU.unitId === 'blacksmith' || String(hovU.unitId).replace(/[_\s-]/g, '').toLowerCase() === 'dwarfknight') tags.push('<span style="color:var(--gold)">Repairs & +50 OH</span>');
     if (hovU.order?.type === 'patrol') tags.push('<span style="color:var(--cyn)">Patrolling</span>');
     if (hovU.bannerTimer > 0) tags.push('<span style="color:var(--gold)">Banner!</span>');
+    if (hovU.rallyTimer > 0) tags.push('<span style="color:var(--gold)">Rallied +15% Spd</span>');
     if (hovU.charmTimer > 0) tags.push('<span style="color:var(--pur)">Charmed</span>');
     if (hovU.burnTimer > 0) tags.push('<span style="color:#fb923c">Burning</span>');
     if (hovU.slowTimer > 0) tags.push('<span style="color:var(--cyn)">Frozen Solid</span>');

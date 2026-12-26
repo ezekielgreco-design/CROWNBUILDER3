@@ -734,6 +734,8 @@ export function unitRadius(data, u) {
   return u.isBoss ? Math.min(26, Math.round(base * 1.6)) : base;
 }
 
+const RALLY_OH = 15, RALLY_SPD = 1.15;
+
 export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1, armor:0 }, homeBldg = null, fromCard = false) {
   const def = data.UNITS[unitId]; if (!def) return null;
   const bns = state.bonuses[owner] || { hpMult:1, armor:0, overheal:0 };
@@ -760,6 +762,7 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
     dropT: fromCard ? 0 : 1, dropDur: 0.28, landed: !fromCard,
     isWave: false, isBoss: false, retreating: false, combatIdleT: 0, targetPropId: null, minerStallT: 0, minerScanCd: 0
   };
+  if (def.rally > 0) u.rallyPending = true; // fires once the unit is on the ground
   state.units.push(u);
   insertUnitInGrid(state, state.units.length - 1);
   if (spentSteel) addResText(state, ux, uy, '-3 Steel', '#94a3b8', owner, 0);
@@ -2009,6 +2012,17 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       continue;
     }
 
+    if (u.rallyPending) {
+      delete u.rallyPending;
+      // Overhealth always adds; the speed buff refreshes but does not stack
+      forEachUnitInRadius(state, u.x, u.y, def.rally, a => {
+        if (a === u || a.owner !== u.owner || a.hp <= 0) return;
+        a.oh = (a.oh || 0) + RALLY_OH;
+        a.rallyTimer = Math.max(a.rallyTimer || 0, def.rallyDur);
+      });
+      addRing(state, u.x, u.y, def.rally / TILE, '#fde047', true, '#fde047', 0.35);
+    }
+
     const prevX = u.x, prevY = u.y;
     const myBns = bns[u.owner] || { move:1, atkSpd:1, range:1, regen:0 };
     if (myBns.regen > 0 && u.hp < u.maxHp) {
@@ -2018,6 +2032,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       if (u._regAcc >= 3) { addHealNum(state, u, u._regAcc, false); u._regAcc = 0; }
     }
     if (u.bannerTimer > 0) u.bannerTimer -= dt;
+    if (u.rallyTimer > 0) u.rallyTimer -= dt;
     const frozen = u.slowTimer > 0;
     if (frozen) { u.slowTimer -= dt; if (u.slowTimer < 0) u.slowTimer = 0; }
 
@@ -2080,7 +2095,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     }
 
     const haste = u.bannerTimer > 0 ? 1.5 : 1.0;
-    const moveSpd = def.spd * haste * myBns.move * (u.inWater ? 0.5 : (u.onRoad ? 1.12 : 1.0));
+    const moveSpd = def.spd * haste * (u.rallyTimer > 0 ? RALLY_SPD : 1) * myBns.move * (u.inWater ? 0.5 : (u.onRoad ? 1.12 : 1.0));
     u.atkCd -= dt * haste * myBns.atkSpd;
 
     if (u.owner === 1 || u.owner === 2) {
