@@ -75,6 +75,13 @@
     display:block; margin-top:4px;
     font-family:var(--px-body); font-size:12px; font-weight:700; letter-spacing:0.02em; color:#fde047;
   }
+  #center-banner {
+    display:none; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    pointer-events:none; z-index:30; text-align:center; width:max-content; max-width:90%;
+    background:rgba(14,23,29,0.92); border:3px solid #38bdf8; padding:14px 34px;
+    font-family:'Silkscreen', var(--px-head); font-size:clamp(20px, 4vw, 34px); letter-spacing:0.04em; color:#e0f2fe;
+    box-shadow:6px 6px 0 rgba(0,0,0,0.8);
+  }
   #unit-hint {
     display:none; text-align:center; max-width:540px;
     background:rgba(14,23,29,0.92); border:2px solid var(--cyn); padding:7px 14px;
@@ -351,14 +358,14 @@
     <div class="pill" data-tip="Neutral Map Monuments you are currently tapping.">Monuments: <span id="u-tw" style="color:var(--cyn)">0/12</span></div>
   </div>
   <div class="grp">
-    <button class="btn mode selected" id="b-chill">🕊 Peaceful</button>
+    <button class="btn mode" id="b-chill">🕊 Peaceful</button>
     <button class="btn mode" id="b-skirmish">⚔ Skirmish</button>
     <select class="btn" id="s-diff" aria-label="Skirmish AI difficulty" title="AI difficulty (changing it starts a new match)" style="display:none">
       <option value="easy">Easy AI</option>
       <option value="normal">Normal AI</option>
       <option value="hard">Hard AI</option>
     </select>
-    <button class="btn mode" id="b-defense">🛡 Endless</button>
+    <button class="btn mode selected" id="b-defense">🛡 Endless</button>
     <button class="btn mode" id="b-pvp">⚔ PvP</button>
     <div id="audio-menu">
       <button class="btn" id="b-audio">🔊 Audio ▾</button>
@@ -378,6 +385,7 @@
 
 <div id="wrap">
   <canvas id="game"></canvas>
+  <div id="center-banner">DEFEND THE CRYSTALS.</div>
   <div id="toast-stack">
     <div id="tier-toast"></div>
     <div id="unit-hint"></div>
@@ -386,7 +394,7 @@
     <b style="font-family:var(--px-head);font-weight:400;color:var(--gold);font-size:18px">Controls &amp; Rules</b><br>
     • <b>Camera:</b> Right-click &amp; drag to pan (or WASD / Arrows). Mouse wheel zooms.<br>
     • <b>Units:</b> Left-drag to box-select, <code>Alt</code> selects all combat units, Left-click ground/enemy/tree/rock to direct or a friendly building to Patrol (+25 OH). <code>P</code> toggles Peaceful stance.<br>
-    • <b>Deck &amp; Build:</b> Drag horizontally in hand to rearrange; drag up onto map to play (0 Gold). Press <code>Space</code> while holding a building to flip it. Draw 1 every 7s (max 15). Right-click a card to cycle it. <code>Exhaust</code> cards are removed after use.<br>
+    • <b>Deck &amp; Build:</b> Drag horizontally in hand to rearrange; drag up onto map to play (0 Gold). Press <code>Space</code> while holding a building to flip it. Draw 1 every 7s (max 15). <code>Exhaust</code> cards are removed after use.<br>
     • <b>Shop:</b> Click Shop (or <code>Tab</code> / <code>B</code>). Bought slots stay empty until you Reroll (<code>Space</code> in shop). The game pauses while the shop is open, except in PvP. Reroll starts at 10g and doubles each roll; each timed draw lowers it back 1 step.<br>
     • <b>Resources:</b> Farms make Wheat (speeds troop spawners). Quarries, Rocks &amp; Ruins yield Stone (auto-repairs buildings). Chop Trees for Lumber (speeds vehicle builders, stacking with Wheat).<br>
     • <b>Peaceful:</b> The default mode. Build at your own pace; the AI starts on the Peaceful stance.<br>
@@ -486,5 +494,15 @@
 <script>document.fonts?.load('8px "Silkscreen"');</script>
 <script type="module" src="game.js"></script>
 <script src="touch.js"></script>
+<div id="mobile-warn" role="alertdialog" aria-modal="true" aria-labelledby="mobile-warn-text" style="display:none; position:fixed; inset:0; z-index:9999; align-items:center; justify-content:center; padding:20px; background:rgba(5,10,14,0.85);">
+  <div style="max-width:320px; padding:20px; text-align:center; background:#16232d; color:#fff; border:2px solid #f5c451; border-radius:8px;">
+    <p id="mobile-warn-text" style="margin:0 0 16px">This game is not supported on mobile devices, please play from a PC instead.</p>
+    <button class="btn" type="button" onclick="document.getElementById('mobile-warn').style.display='none'">OK</button>
+  </div>
+</div>
+<script>
+  // phones and tablets: the main pointer is a finger. Touchscreen laptops don't match.
+  if (matchMedia('(hover: none) and (pointer: coarse)').matches) document.getElementById('mobile-warn').style.display = 'flex';
+</script>
 </body>
 </html>

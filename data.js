@@ -146,6 +146,8 @@ export async function loadGameData() {
     const cIv = hasVal(r.cardInterval) ? Math.max(0.5, numVal(r.cardInterval, 10))
       : (spCard ? (hasVal(r.interval) && !r.unit ? Math.max(0.5, numVal(r.interval, 10)) : 12) : 0);
     STRUCTURES[r.id] = {
+      // Endless wave structures, same columns as units.csv
+      mobTier: numVal(r.mobTier, 0), mobWeight: numVal(r.mobWeight, 10),
       ...shardIncome(r), id: r.id, name: r.name || r.id, bType: r.bType || 'support', w: numVal(r.w, 2), h: numVal(r.h, 2), hp: numVal(r.hp, 200),
       income: numVal(r.income, 0), wheatIncome: numVal(r.wheatIncome, 0), stoneIncome: numVal(r.stoneIncome, 0),
       foodIncome: numVal(colVal(r, 'food', 'Food', 'foodIncome'), 0),

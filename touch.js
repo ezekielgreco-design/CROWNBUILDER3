@@ -49,7 +49,7 @@
       if (Math.hypot(dx, dy) < SLOP) return;
       clearTimeout(g.timer);
       if (g.card) {
-        g.mode = Math.abs(dx) > Math.abs(dy) ? 'scroll' : dy > 0 ? 'discard' : 'card';
+        g.mode = Math.abs(dx) > Math.abs(dy) ? 'scroll' : 'card';
         if (g.mode === 'card') mouse('mousedown', g.x, g.y, 0, g.card);
       } else {
         g.button = g.mode === 'hold' ? 0 : 2; // hold then drag selects, plain drag pans
@@ -77,7 +77,6 @@
     if (e.type === 'touchend') {
       if (g.mode === 'wait' && !g.card) click(g.x, g.y, 0, cvs); // tap: select or order
       if (g.mode === 'hold') click(g.x, g.y, 2, cvs);            // hold: deselect or open a building
-      if (g.mode === 'discard' && g.ly - g.y > 40) click(g.x, g.y, 2, g.card);
     }
     finish();
   }

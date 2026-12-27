@@ -892,6 +892,7 @@ window.ART = (() => {
   return {
     ISO_W, ISO_H, ELEV_PX, hasFreezeCube: true, getIcon, setTextureDropper,
     setGrid, getWorldSize, setLocalOwner, setHeights, registerSprites,
+    spriteAspect: k => hasImg(k) ? IMG[k].naturalHeight / IMG[k].naturalWidth : null,
     gridToIso, isoToGrid, buildProps, drawProp, buildTerrain, drawTerrain, drawElevBlock,
     drawIsoPoly, drawIsoEllipse, drawMapTower, drawPortal, drawChest, drawBuilding, drawUnit, paintCardArt, invalidateArea
   };

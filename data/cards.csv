@@ -70,3 +70,7 @@ lightninggem,Lightning Gem,spell,spell,55,,,7,252,,,,,damage+lightning,0,0,0,0,1
 masspoly,Mass Polymorph,spell,spell,110,,,,150,,,,,transform,0,0,0,0,0,0,2,1,masspoly,Transforms units into random units.,,,Ultra Rare,,,,,random,,,
 manaweave,Mana Weave,spell,spell,55,manaweave,,,,,,,1,gain+draw,0,0,0,0,1,0,2,0,manaweave,Gain 1 of each shard. Draw 1 card.,,,Ultra Rare,,,,,,fireshard:1|iceshard:1|lightningshard:1,,
 copybuilding,Copy Building,spell,spell,450,copybuilding,,,40,,,,,copy,0,0,0,0,0,0,1,1,copybuilding,Copy a building you control.,,,,,,,,,,,
+goblincamp,Goblin Camp,building,barracks,200,,,,,,,,,,0,0,0,0,0,0,1,0,goblincamp,Summons Militia.,,,Common,,,,,,,,
+goblinwatch,Goblin Watchtower,building,support,35,,,,,,,,,,0,0,0,0,0,0,1,0,goblinwatch,Defensive turret.,,,Common,,,,,,,,
+goblinraider,Goblin Raider,unit,titan,200,goblinraider,1,,,,,,,,0,0,0,0,1,0,1,0,goblinraider,Lead your army into battle.,,,Ultra Rare,,,,,,,,
+mountedknight,Mounted Knight,unit,titan,200,mountedknight,1,,,,,,,,0,0,0,0,1,0,0,0,mountedknight,Lead your army into battle.,,,Ultra Rare,,,,,,,,

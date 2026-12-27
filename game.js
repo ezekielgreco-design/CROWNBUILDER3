@@ -15,13 +15,12 @@ const cvs = document.getElementById('game'), ctx = createGLContext(cvs) || cvs.g
 if (ctx?.dropTexture && window.ART?.setTextureDropper) window.ART.setTextureDropper(ctx.dropTexture);
 const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
 
-let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'chill';
+let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'defense';
 let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:2.1 }, speedMult = 1, paused = false;
-let snapTimer = 0, chestAutoTimer = 0, toastTimer = null, rematch = { me:false, op:false }, pingT = 0;
+let snapTimer = 0, chestAutoTimer = 0, toastTimer = null, bannerTimer = null, rematch = { me:false, op:false }, pingT = 0;
 let keys = {}, dragCard = null, rightDrag = null, shopOpen = false, chestOpen = false;
 let mouse = { sx:0, sy:0, ix:0, iy:0, wx:0, wy:0, gx:-1, gy:-1, down:false, dragStart:null, dragging:false };
 let lastErr = '';
-let rightPress = null; // card the right button went down on
 let rotateHintCount = 0, unitHoverHintCount = 0, hoveredFriendly = false, showUnitHoverHint = false;
 let selectedBldgId = null;
 
@@ -86,6 +85,13 @@ function showToast(text, borderColor = '#38bdf8', textColor = '#e0f2fe', subText
   el.style.display = 'block';
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.style.display = 'none'; }, dur);
+}
+
+function showCenterBanner(show, dur = 3200) {
+  const el = document.getElementById('center-banner');
+  el.style.display = show ? 'block' : 'none';
+  clearTimeout(bannerTimer);
+  if (show) bannerTimer = setTimeout(() => { el.style.display = 'none'; }, dur);
 }
 
 function showTierToast(tier, dropped = false, crystalsLeft = 0) {
@@ -231,7 +237,7 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   clampCam();
   state.view = { x: cam.x, y: cam.y, w: viewW / cam.zoom, h: viewH / cam.zoom };
   renderHUD();
-  if (curGameMode === 'defense' && !mode) showToast('DEFEND THE CRYSTALS.', '#38bdf8', '#e0f2fe');
+  showCenterBanner(curGameMode === 'defense' && !mode);
 }
 
 // starting-deck cards share one color; everything else is colored by kind
@@ -392,25 +398,14 @@ function renderHUD() {
   ps.hand.forEach((id, idx) => {
     const c = data.CARDS[id]; if (!c) return;
     const div = buildCardEl(c, false);
+    div.oncontextmenu = (e) => e.preventDefault();
     div.onmousedown = (e) => {
-      if (e.button === 2) rightPress = { state, id, idx, la: ps.la || 0 };
       if (e.button !== 0 || shopOpen || chestOpen) return;
       dragCard = {
         origIdx: idx, curIdx: idx, id, rot: 0,
         startX: e.clientX, startY: e.clientY, curX: e.clientX, curY: e.clientY,
         started: false, mode: 'reorder', el: div, la: ps.la || 0
       };
-    };
-    // The browser's contextmenu event can fire at the end of a pan, so cycle on our own press + release
-    div.oncontextmenu = (e) => e.preventDefault();
-    div.onmouseup = (e) => {
-      const p = rightPress;
-      if (e.button !== 2 || dragCard?.started || !p || p.state !== state || p.id !== id) return;
-      if (p.idx + (ps.la || 0) - p.la !== idx) return; // draws on the left shift the index
-      rightPress = null;
-      sfxUI('draw');
-      if (state.pvpMode === 'guest') window.NET.send({ type:'CYCLE', idx, id });
-      else { ps.discardPile.push(removeFromHand(ps, idx)); renderHUD(); }
     };
     hr.appendChild(div);
   });
@@ -561,10 +556,77 @@ function rotateHeldBuilding() {
   return true;
 }
 
-function hitProp(pr) {
-  if (getPropAt(state, mouse.gx, mouse.gy) === pr) return true;
-  const py = pr.sy - getHeight(state, pr.col, pr.r) * ((window.ART && window.ART.ELEV_PX) || 7);
-  return Math.abs(mouse.ix - pr.ix) <= 24 && mouse.iy >= py - 44 && mouse.iy <= py + 8;
+// ---- Click targeting ----
+// Every selectable gets a hit shape matching what is drawn (sprites stand well above their tiles).
+// A click on a shape picks the front-most one. A near miss picks the closest one within reach,
+// so roomy hit areas never overlap: each point on the map resolves to at most one target.
+const REACH = { side:30, up:44, down:18 }; // extra reach around a shape, in screen pixels
+const liftAt = (gx, gy) => isoPos(gx, gy, getHeight(state, Math.floor(gx), Math.floor(gy)));
+const spriteH = (key, w, fallback) => { const a = window.ART.spriteAspect?.(key); return a ? w * a : fallback; };
+
+// distance from the cursor to a box: 0 inside, up to 1 at the edge of its reach, Infinity beyond
+function reachTo(x1, x2, top, bottom, scale) {
+  const k = scale / cam.zoom;
+  const dx = Math.max(x1 - mouse.ix, 0, mouse.ix - x2) / (REACH.side * k);
+  const dy = mouse.iy < top ? (top - mouse.iy) / (REACH.up * k) : Math.max(0, mouse.iy - bottom) / (REACH.down * k);
+  const d = Math.hypot(dx, dy);
+  return d <= 1 ? d : Infinity;
+}
+
+// returns { type:'unit'|'chest'|'bldg'|'prop', obj, x, y, direct } or null
+function pickTarget({ unit, chest, bldg, prop } = {}) {
+  let best = null;
+  const offer = (type, obj, x, y, d, depth) => {
+    if (d === Infinity) return;
+    // direct hits beat near misses; small things (units, chests) beat the scenery behind them
+    const rank = d === 0 ? (type === 'unit' || type === 'chest' ? 0 : 1) : 2;
+    if (!best || rank < best.rank || (rank === best.rank && (rank === 2 ? d < best.d : depth > best.depth)))
+      best = { type, obj, x, y, d, depth, rank, direct: d === 0 };
+  };
+
+  if (unit) for (const u of state.units) {
+    const def = data.UNITS[u.unitId]; if (!def || !unit(u)) continue;
+    const pt = liftAt(u.x / TILE, u.y / TILE);
+    const sz = u.isBoss ? def.sz * 3 : def.sz, r = u.isBoss ? Math.min(26, def.r * 1.6) : def.r;
+    const air = u.unitId === 'airship';
+    const h = sz * (air ? 0.9 : (sz >= 35 ? 0.68 : 0.58));
+    const a = window.ART.spriteAspect?.(def.sprite || u.unitId);
+    const half = Math.max(r, a ? h / a / 2 : 0);
+    const lift = air ? 7 : 0;
+    offer('unit', u, u.x, u.y, reachTo(pt.x - half, pt.x + half, pt.y - Math.max(h, r * 1.5) - lift, pt.y + 4, 1), pt.y);
+  }
+
+  if (chest) for (const ch of state.chests) {
+    const pt = liftAt(ch.x / TILE, ch.y / TILE);
+    offer('chest', ch, ch.x, ch.y, reachTo(pt.x - 14, pt.x + 14, pt.y - 26, pt.y + 6, 1), pt.y);
+  }
+
+  if (bldg) {
+    const under = getBldgAt(state, mouse.gx, mouse.gy);
+    for (const b of state.buildings) {
+      if (!bldg(b)) continue;
+      const z = getHeight(state, b.gx, b.gy);
+      const mid = isoPos(b.gx + b.w / 2, b.gy + b.h / 2, z), front = isoPos(b.gx + b.w, b.gy + b.h, z);
+      const w = (b.w + b.h) * (window.ART.ISO_W / 2);
+      const h = spriteH(getStructDef(data, b.cardId)?.sprite || b.cardId, w * 1.04, front.y - mid.y + (b.w >= 4 ? 44 : 30));
+      // your own buildings get less reach, so ordering a move beside your base stays easy
+      const d = b === under ? 0 : reachTo(mid.x - w * 0.4, mid.x + w * 0.4, front.y + 2 - h, mid.y, b.owner === state.myId ? 0.4 : 1);
+      offer('bldg', b, b.x, b.y, d, front.y);
+    }
+  }
+
+  if (prop) {
+    const under = getPropAt(state, mouse.gx, mouse.gy);
+    for (const pr of state.props) {
+      const lift = getHeight(state, pr.col, pr.r) * (window.ART.ELEV_PX || 7);
+      const mid = pr.iy - lift, front = pr.sy - lift, w = window.ART.ISO_W * 2 * 1.12;
+      if (Math.abs(mouse.ix - pr.ix) > 100 || Math.abs(mouse.iy - mid) > 150) continue;
+      const h = spriteH(pr.pk, w, 44);
+      const d = pr === under ? 0 : reachTo(pr.ix - w * 0.35, pr.ix + w * 0.35, front + 3 - h, mid, 1);
+      offer('prop', pr, pr.x, pr.y, d, front);
+    }
+  }
+  return best;
 }
 
 function bldgInfoHtml(b) {
@@ -660,15 +722,19 @@ function cardStatsHtml(c) {
   if (!sd && !ud) return '';
   const rows = [];
   const add = (label, value) => rows.push(`<tr><td style="color:var(--mut);padding-right:10px">${label}</td><td><b>${value}</b></td></tr>`);
+  // same colours as the tooltip on a placed building
+  const addRes = (res, v) => rows.push(`<tr><td style="color:${RES_INFO[res][1]};padding-right:10px">${RES_INFO[res][0]}</td><td><b>+${v}/s</b></td></tr>`);
   if (ud) {
     add('HP', ud.hp); add('DMG', `${ud.dmg}/${ud.cd}s`); add('Armor', ud.armor); add('Spd', ud.spd);
     if (ud.rally > 0) add('Rally', `+15 OH, +15% Spd (radius ${ud.rally})`);
-    for (const [t, v] of ud.shards || []) add(RES_INFO[`${t}shard`][0], `+${v}/s`);
+    for (const [t, v] of ud.shards || []) addRes(`${t}shard`, v);
   } else {
     add('HP', sd.hp); add('Size', `${sd.w}×${sd.h}`);
     if (sd.range > 0) add('DMG', `${sd.dmg || 15}/${sd.cd || 1}s`); // 15 is the sim's default tower damage
-    for (const [label, key] of [['Gold', 'income'], ['Wheat', 'wheatIncome'], ['Stone', 'stoneIncome'], ['Lumber', 'lumberIncome'], ['Apples', 'foodIncome'], ['Gems', 'gemIncome'], ['Faith', 'faithIncome'], ['Steel', 'steelIncome'], ['Fire Shards', 'fireshardIncome'], ['Ice Shards', 'iceshardIncome'], ['Lightning Shards', 'lightningshardIncome']])
-      if (sd[key] > 0) add(label, `+${sd[key]}/s`);
+    for (const res of ['gold', 'wheat', 'stone', 'lumber', 'food', 'gem', 'faith', 'steel', 'fireshard', 'iceshard', 'lightningshard']) {
+      const v = sd[res === 'gold' ? 'income' : `${res}Income`];
+      if (v > 0) addRes(res, v);
+    }
   }
   return `<b>${c.name}</b><table style="border-collapse:collapse;margin-top:3px">${rows.join('')}</table>`;
 }
@@ -724,16 +790,8 @@ function showTooltip(e) {
     tip.innerHTML = html;
   };
 
-  let hovU = null, bestUD = 28;
-  for (const u of state.units) {
-    const def = data.UNITS[u.unitId]; if (!def) continue;
-    const pt = isoPos(u.x / TILE, u.y / TILE, getHeight(state, Math.floor(u.x / TILE), Math.floor(u.y / TILE)));
-    const sz = u.isBoss ? def.sz * 3 : def.sz;
-    const r = u.isBoss ? Math.min(26, def.r * 1.6) : def.r;
-    const cy = pt.y - (def.flying ? sz * 0.42 : sz * (u.isBoss ? 0.45 : 0.25));
-    const d = Math.hypot(pt.x - mouse.ix, cy - mouse.iy);
-    if (d <= Math.max(14, r + 6) && d < bestUD) { bestUD = d; hovU = u; }
-  }
+  const hit = pickTarget({ unit: () => true, chest: true, bldg: () => true, prop: true });
+  const hovU = hit?.type === 'unit' ? hit.obj : null;
   if (hovU) {
     if (hovU.owner === state.myId) {
       if (!hoveredFriendly) {
@@ -778,16 +836,13 @@ function showTooltip(e) {
   }
   hoveredFriendly = false; showUnitHoverHint = false;
 
-  const hovChest = state.chests.find(ch => {
-    const pt = isoPos(ch.x / TILE, ch.y / TILE, getHeight(state, Math.floor(ch.x / TILE), Math.floor(ch.y / TILE)));
-    return Math.abs(mouse.ix - pt.x) <= 20 && mouse.iy >= pt.y - 34 && mouse.iy <= pt.y + 12;
-  });
+  const hovChest = hit?.type === 'chest';
   if (hovChest) {
     placeTip(`<b>Treasure Chest</b><br><span style="color:var(--gold)">Have a unit touch to claim.</span>`);
     return;
   }
 
-  const mt = getTowerAt(state, mouse.gx, mouse.gy);
+  const mt = hit?.direct ? null : getTowerAt(state, mouse.gx, mouse.gy);
   if (mt) {
     const me = state.myId === 1 ? mt.p1 : mt.p2, op = state.myId === 1 ? mt.p2 : mt.p1;
     const st = (me && op) ? '<span style="color:var(--pur)">Both Active</span>' : (me ? '<span style="color:var(--blue)">You Active</span>' : (op ? '<span style="color:var(--red)">Enemy Active</span>' : '<span style="color:var(--gold)">Neutral</span>'));
@@ -795,14 +850,14 @@ function showTooltip(e) {
     return;
   }
 
-  const b = getBldgAt(state, mouse.gx, mouse.gy);
+  const b = hit?.type === 'bldg' ? hit.obj : null;
   if (b) {
     if (b.id === selectedBldgId) { tip.style.display = 'none'; return; }
     placeTip(bldgInfoHtml(b) + bldgRatesHtml(b));
     return;
   }
 
-  const pr = state.props.find(hitProp);
+  const pr = hit?.type === 'prop' ? hit.obj : null;
   if (pr) {
     const pd = PROP_DEFS[pr.pk] || { name:'Terrain Prop' };
     const yStr = pr.lumber > 0 ? `<span style="color:#a3e635">+${pr.lumber} Lumber</span>` : `<span style="color:#cbd5e1">+${pr.stone} Stone</span>`;
@@ -899,10 +954,9 @@ cvs.addEventListener('mousedown', e => {
 
 window.addEventListener('mouseup', e => {
   if (!state) return;
-  if (e.button === 2) rightPress = null; // the card's own handler has already run
   if (e.button === 2 && rightDrag) { if (!rightDrag.moved && !dragCard) {
       state.selectedUnits.clear();
-      if (e.target === cvs) { updateCoords(e); const b = getBldgAt(state, mouse.gx, mouse.gy); if (b) openBldgPanel(b.id); }
+      if (e.target === cvs) { updateCoords(e); const b = pickTarget({ bldg: () => true })?.obj; if (b) openBldgPanel(b.id); }
     }
     rightDrag = null; return; }
   if (dragCard && e.button === 0) {
@@ -959,12 +1013,8 @@ window.addEventListener('mouseup', e => {
   }
 
   if (e.button === 0 && mouse.down) {
-    const hitUnit = (u) => {
-      const pt = isoPos(u.x / TILE, u.y / TILE, getHeight(state, Math.floor(u.x / TILE), Math.floor(u.y / TILE))), def = data.UNITS[u.unitId] || { r:9, sz:22 };
-      const sz = u.isBoss ? def.sz * 3 : def.sz, r = u.isBoss ? Math.min(26, def.r * 1.6) : def.r;
-      const lift = def.flying ? sz * 0.42 : (u.isBoss ? sz * 0.35 : 4);
-      return Math.min(Math.hypot(pt.x - mouse.ix, pt.y - mouse.iy), Math.hypot(pt.x - mouse.ix, (pt.y - lift) - mouse.iy)) <= r + 12;
-    };
+    // a click that slid a few pixels is still a click, not a tiny selection box
+    if (mouse.dragging && mouse.dragStart && Math.hypot(mouse.ix - mouse.dragStart.ix, mouse.iy - mouse.dragStart.iy) * cam.zoom < 18) mouse.dragging = false;
     if (mouse.dragging && mouse.dragStart) {
       const x1 = Math.min(mouse.dragStart.ix, mouse.ix), x2 = Math.max(mouse.dragStart.ix, mouse.ix);
       const y1 = Math.min(mouse.dragStart.iy, mouse.iy), y2 = Math.max(mouse.dragStart.iy, mouse.iy);
@@ -976,27 +1026,31 @@ window.addEventListener('mouseup', e => {
       }
     } else if (e.target === cvs) {
       if (state.selectedUnits.size > 0) {
-        const eu = state.units.find(u => (u.owner === state.opId || u.owner === 3) && hitUnit(u));
-        const eb = !eu ? getBldgAt(state, mouse.gx, mouse.gy) : null;
-        const ep = (!eu && !eb) ? state.props.find(hitProp) : null;
-        const tgt = eu || (eb && eb.owner === state.opId ? eb : null);
-        const patrol = (!eu && eb && eb.owner === state.myId) ? eb : null;
+        const hostile = o => o.owner === state.opId || o.owner === 3;
+        const hit = pickTarget({ unit: hostile, chest: true, bldg: b => hostile(b) || b.owner === state.myId, prop: true });
+        const type = hit?.type, mine = type === 'bldg' && hit.obj.owner === state.myId;
+        const tgt = (type === 'unit' || (type === 'bldg' && !mine)) ? hit.obj : null;
+        const patrol = mine ? hit.obj : null;
+        const ep = type === 'prop' ? hit.obj : null;
+        // a chest is claimed by touching it, so send units right onto it
+        const dest = type === 'chest' ? hit : { x:mouse.wx, y:mouse.wy };
         if (state.pvpMode === 'guest') {
-          window.NET.send({ type:'ORDER', ids:[...state.selectedUnits], tgtId:tgt ? tgt.id : null, patrolId:patrol ? patrol.id : null, propId:ep ? ep.id : null, x:Math.round(mouse.wx), y:Math.round(mouse.wy) });
+          window.NET.send({ type:'ORDER', ids:[...state.selectedUnits], tgtId:tgt ? tgt.id : null, patrolId:patrol ? patrol.id : null, propId:ep ? ep.id : null, x:Math.round(dest.x), y:Math.round(dest.y) });
         } else {
           let idx = 0, total = state.selectedUnits.size || 1;
           for (const u of state.units) if (state.selectedUnits.has(u.id)) {
             if (patrol) { u.order = { type:'patrol', bldgId:patrol.id, angle:(idx++ / total) * Math.PI * 2 }; }
             else if (ep) u.order = { type:'attackProp', id:ep.id };
-            else u.order = tgt ? { type:'attack', id:tgt.id } : { type:'move', x:mouse.wx + (Math.random() - 0.5) * 16, y:mouse.wy + (Math.random() - 0.5) * 16 };
+            else u.order = tgt ? { type:'attack', id:tgt.id } : { type:'move', x:dest.x + (Math.random() - 0.5) * 16, y:dest.y + (Math.random() - 0.5) * 16 };
           }
         }
         if (patrol) addRing(state, patrol.x, patrol.y, Math.max(patrol.w, patrol.h) * 0.75, '#38bdf8', false);
         else if (ep) addRing(state, ep.x, ep.y, 1.3, '#f5c451', false);
-        else addRing(state, mouse.wx, mouse.wy, 0.8, tgt ? '#fb7185' : '#4ade80', false);
+        else addRing(state, tgt ? tgt.x : dest.x, tgt ? tgt.y : dest.y, 0.8, tgt ? '#fb7185' : '#4ade80', false);
         sfxUI('order');
       } else {
-        for (const u of state.units) if (u.owner === state.myId && hitUnit(u)) { state.selectedUnits.add(u.id); break; }
+        const own = pickTarget({ unit: u => u.owner === state.myId });
+        if (own) state.selectedUnits.add(own.obj.id);
       }
     }
     mouse.down = false; mouse.dragging = false; mouse.dragStart = null;
@@ -1365,7 +1419,7 @@ function loop(now) {
     if (state.gameMode === 'defense' && state.td) {
       const td = state.td, waveEl = document.getElementById('u-wave');
       if (td.phase === 'active') waveEl.textContent = `Wave ${td.wave} • ${Math.ceil(td.phaseTimer)}s`;
-      else if (td.phase === 'cleanup') waveEl.textContent = `Wave ${td.wave} • Clear (${state.units.filter(u => u.isWave).length})`;
+      else if (td.phase === 'cleanup') waveEl.textContent = `Wave ${td.wave} • Clear (${state.units.filter(u => u.isWave).length} mobs, ${state.buildings.filter(b => b.isWave).length} structures)`;
       else if (td.phase === 'retreat') waveEl.textContent = `Wave ${td.wave} • Retreat ${Math.ceil(td.phaseTimer)}s`;
       else waveEl.textContent = `Wave ${td.wave} Clear • Rest ${Math.ceil(td.phaseTimer)}s`;
     }
@@ -1391,7 +1445,7 @@ setInterval(() => {
 }, 50);
 
 loadGameData()
-  .then((loaded) => { data = loaded; initGame(null, null, 'chill'); last = performance.now(); requestAnimationFrame(loop); })
+  .then((loaded) => { data = loaded; initGame(null, null, 'defense'); last = performance.now(); requestAnimationFrame(loop); })
   .catch((err) => {
     console.error(err);
     document.getElementById('otitle').textContent = 'STARTUP ERROR';

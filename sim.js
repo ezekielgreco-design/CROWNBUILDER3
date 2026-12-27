@@ -477,7 +477,7 @@ function buildFlow(state, targetOwner, maxStep = 1, reuseDist = null) {
   let q = state.flow._q;
   if (!q || q.length !== total) q = state.flow._q = new Int32Array(total);
   let head = 0, tail = 0, seeded = 0;
-  for (const b of state.buildings) if (b.owner === targetOwner) {
+  for (const b of state.buildings) if (b.owner === targetOwner || (targetOwner === 2 && b.owner === 3)) {
     for (let y = b.gy; y < b.gy + b.h; y++) for (let x = b.gx; x < b.gx + b.w; x++) {
       const idx = y * COLS + x; if (dist[idx] === -1) { dist[idx] = 0; q[tail++] = idx; seeded++; }
     }
@@ -920,6 +920,7 @@ function startDefenseWave(data, state, ui, isInitial = false) {
   }
   if (removedAny) state.sh.dirty = true;
   state.projectiles = state.projectiles.filter(p => !p.attUnit?.isWave);
+  clearWaveStructures(state);
 
   const pCount = td.wave <= 2 ? 2 : 3;
   td.waveDur = Math.min(75, 45 + (td.wave - 1) * 5);
@@ -930,6 +931,8 @@ function startDefenseWave(data, state, ui, isInitial = false) {
   td.antiStuckDmg = 25;
   td.antiStuckTick = 0;
   td.spawnCd = 2.6;
+  td.structSpawned = 0;
+  td.structTarget = td.tier + 3; // 4 at tier 1, one more each tier
   td.portals = pickWavePortals(state, pCount);
   td.flowPortal = null;
   td.flowPortalTitan = null;
@@ -977,6 +980,74 @@ function spawnWaveMob(data, state, portal, asBoss = false) {
   return u;
 }
 
+// ---- Enemy structures that appear during Endless waves (structures.csv rows with a mobTier) ----
+function spawnWaveStructure(data, state, portal) {
+  const tier = state.td.tier;
+  const pool = Object.entries(data.STRUCTURES).filter(([, s]) => s.mobTier > 0 && s.mobTier <= tier);
+  if (!pool.length) return false;
+  let roll = Math.random() * pool.reduce((sum, [, s]) => sum + Math.max(0.1, s.mobWeight), 0);
+  const [id] = pool.find(([, s]) => (roll -= Math.max(0.1, s.mobWeight)) <= 0) || pool[0];
+  for (let t = 0; t < 120; t++) { // a free spot near the portal
+    const a = Math.random() * Math.PI * 2, r = 5 + Math.random() * 10;
+    const gx = Math.round(portal.gx + Math.cos(a) * r), gy = Math.round(portal.gy + Math.sin(a) * r);
+    // only where troops can walk from the portal, since the wave can't end until it's destroyed
+    if (!canPlace(data, state, 3, id, gx, gy).ok || findPath(state, portal.gx + 2, portal.gy + 2, gx, gy, 1).partial) continue;
+    if (!placeBuilding(data, state, 3, id, gx, gy)) continue;
+    const b = state.buildings[state.buildings.length - 1];
+    b.isWave = true;
+    b.hp = b.maxHp = Math.round(b.maxHp * getTierMult(tier));
+    addRing(state, b.x, b.y, 2.8, '#fb7185');
+    addText(state, b.x, b.y, `${data.STRUCTURES[id].name}!`, '#fb7185');
+    return true;
+  }
+  return false;
+}
+
+// towers shoot, healers mend wave mobs, and structures with a unit keep spawning until destroyed
+function stepWaveStructure(data, state, b, c, dt) {
+  const mult = getTierMult(state.td?.tier || 1);
+  if (c.unit && data.UNITS[c.unit] && (state.td?.phase === 'active' || state.td?.phase === 'cleanup') && (b.timer += dt) >= (c.interval || 9)) {
+    b.timer = 0;
+    for (let i = 0; i < c.count; i++) {
+      const u = spawnUnit(data, state, 3, c.unit, b.x, (b.gy + b.h) * TILE + 10, { dmgMult: mult, armor: 0 }, null, true);
+      if (!u) continue;
+      u.isWave = true; u.isBoss = false; u.retreating = false; u.combatIdleT = 0;
+      u.hp = u.maxHp = Math.round(data.UNITS[c.unit].hp * mult);
+      u.dmg = Math.round(data.UNITS[c.unit].dmg * mult);
+    }
+    sfxAt(state, 'spawn', b.x, b.y);
+  }
+  if (c.range && (b.atkCd -= dt) <= 0) {
+    const best = findNearestEnemyUnit(state, b.x, b.y, c.range, 3, true);
+    if (best) {
+      b.atkCd = c.cd || 1; sfxAt(state, 'bow', b.x, b.y);
+      const pSz = c.projSize || (c.splash ? 7 : 5);
+      state.projectiles.push({
+        owner:3, x:b.x, y:b.y, target:best, tx:best.x, ty:best.y, isB:false, isProp:false, spd:c.projSpd || 390, dmg:(c.dmg || 15) * mult, ap:true,
+        splash:c.splash || 0, sm:splashMult(c), color:c.projColor || '#fda4af', pw:pSz, ph:c.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)),
+        burnDps:c.burnDps || 0, burnDur:c.burnDur || 0, freeze:c.freeze || 0, chain:c.chain || 0, chainRange:c.chainRange || 130, chainMult:c.chainMult || 0.75
+      });
+    }
+  }
+  if (c.healPerSec > 0 && (b.healT = (b.healT || 0) + dt) >= 1) {
+    b.healT -= 1;
+    forEachUnitInRadius(state, b.x, b.y, c.healRadius || 120, u => {
+      if (u.owner === 3 && u.isWave && u.hp < u.maxHp) { const h = Math.min(c.healPerSec, u.maxHp - u.hp); u.hp += h; addHealNum(state, u, h); }
+    });
+  }
+}
+
+// removes them when a wave is reset (losing a crystal)
+function clearWaveStructures(state) {
+  for (let i = state.buildings.length - 1; i >= 0; i--) {
+    const b = state.buildings[i];
+    if (!b.isWave) continue;
+    addRing(state, b.x, b.y, 2.0, '#c084fc');
+    state.buildings.splice(i, 1); state.bldgVer = (state.bldgVer || 0) + 1; state.flow.timer = 0;
+    uncoverVeinsForBldg(state, b);
+  }
+}
+
 function warpBoss(state, u) {
   const crystals = state.buildings.filter(b => b.cardId === 'crystal');
   const targets = crystals.length ? crystals : state.buildings.filter(b => b.owner === 1);
@@ -1016,6 +1087,7 @@ function warpBoss(state, u) {
   }
 }
 
+const TRASH_RATE = 1.25; // how fast portals spawn regular mobs; 1 is the original pace
 function updateDefense(data, state, ui, dt) {
   const td = state.td;
   if (!td) return;
@@ -1033,11 +1105,16 @@ function updateDefense(data, state, ui, dt) {
     td.phaseTimer -= dt;
     const prog = Math.min(1, Math.max(0, 1 - td.phaseTimer / td.waveDur));
     const readyPortals = td.portals.filter(p => p.warn <= 0);
+    const anyPortal = () => readyPortals[Math.floor(Math.random() * readyPortals.length)];
+    // spread over the first 60% of the wave
+    if (readyPortals.length && (td.structSpawned || 0) < (td.structTarget || 0) && prog >= 0.6 * td.structSpawned / td.structTarget) {
+      if (spawnWaveStructure(data, state, anyPortal())) td.structSpawned++;
+    }
 
     if (readyPortals.length && (td.spawnCd -= dt) <= 0) {
       const baseInt = prog < 0.35 ? 2.3 : (prog < 0.75 ? 1.4 : 0.9);
       const rateScale = Math.max(0.45, 1 - (td.wave - 1) * 0.05);
-      td.spawnCd = baseInt * rateScale * (0.85 + Math.random() * 0.3);
+      td.spawnCd = baseInt * rateScale * (0.85 + Math.random() * 0.3) / TRASH_RATE;
       const pt = readyPortals[Math.floor(Math.random() * readyPortals.length)];
       const cnt = prog >= 0.75 ? 2 : 1;
       for (let i = 0; i < cnt; i++) spawnWaveMob(data, state, pt, false);
@@ -1060,12 +1137,13 @@ function updateDefense(data, state, ui, dt) {
     }
   } else if (td.phase === 'cleanup') {
     const waveMobs = state.units.filter(u => u.isWave);
-    if (waveMobs.length === 0) {
+    const standing = state.buildings.some(b => b.isWave);
+    if (waveMobs.length === 0 && !standing) {
       td.phase = 'rest';
       td.phaseTimer = 7.0;
       td.portals = [];
       state.flow.timer = 0;
-    } else if (waveMobs.length < 5) {
+    } else if (!standing && waveMobs.length < 5) {
       const nonBoss = waveMobs.filter(u => !u.isBoss);
       if (nonBoss.length > 0 && (td.antiStuckTick += dt) >= 1.2) {
         td.antiStuckTick -= 1.2;
@@ -1089,6 +1167,7 @@ function updateDefense(data, state, ui, dt) {
     }
     td.phaseTimer -= dt;
     if (!waveRemaining) {
+      clearWaveStructures(state);
       td.phase = 'rest';
       td.phaseTimer = Math.min(td.phaseTimer, 4.0);
       td.portals = [];
@@ -1588,7 +1667,8 @@ export function playHandCard(data, state, ui, owner, idx, wx, wy, exactGx = null
 
 function clampGroundUnit(state, u, def, prevX = u.x, prevY = u.y, radOverride = null, maxStep = 1) {
   if (def.flying) return;
-  const r = radOverride ?? def.r;
+  // against terrain no unit is wider than a one-tile gap, or big ones jam in corners
+  const r = Math.min(radOverride ?? def.r, TILE / 2 - 1);
   const pgx = Math.floor(prevX / TILE), pgy = Math.floor(prevY / TILE);
   const gx0 = Math.floor(u.x / TILE), gy0 = Math.floor(u.y / TILE);
   const cliff = (nx, ny) => isBlocked(state, nx, ny) || (!isBlocked(state, pgx, pgy) && Math.abs(getHeight(state, nx, ny) - getHeight(state, pgx, pgy)) > maxStep);
@@ -1738,6 +1818,138 @@ function updateAI(data, state, ui, dt) {
   }
 }
 
+// ---- Detours: units heading straight for something look for a way round cliffs ----
+const PATH_INTERVAL = 1, PATH_MAX_NODES = 20000; // at most one search per second of game time
+let nextSearch = 0, recent = [], recentFor = null; // recent routes, shared by units going the same way
+
+// a new route, a recent one from close by, or null if this unit has to wait for the next search
+function routeFor(state, ux, uy, gx, gy, maxStep) {
+  if (recentFor !== state) { recentFor = state; recent = []; nextSearch = 0; }
+  recent = recent.filter(r => state.time - r.at < 5);
+  const near = recent.find(r => r.maxStep === maxStep && Math.abs(r.gx - gx) + Math.abs(r.gy - gy) <= 3 &&
+    Math.abs(r.sx - ux) + Math.abs(r.sy - uy) <= 6 && r.pts.length && clearLine(state, ux, uy, ...r.pts[0], maxStep) && canCross(state, ux, uy, ...r.pts[0], 99));
+  if (near) return near;
+  if (state.time < nextSearch) return null;
+  nextSearch = state.time + PATH_INTERVAL;
+  const r = { ...findPath(state, ux, uy, gx, gy, maxStep), sx:ux, sy:uy, gx, gy, maxStep, at:state.time };
+  recent.push(r);
+  return r;
+}
+const canCross = (state, x0, y0, x1, y1, maxStep) =>
+  !!state.land[y1]?.[x1] && !state.rocks[y1][x1] && Math.abs(state.heights[y1][x1] - state.heights[y0][x0]) <= maxStep;
+
+// can a unit walk the straight line of tiles? The goal tile itself is not checked (it may be a building or rock)
+function clearLine(state, x, y, x1, y1, maxStep) {
+  const dx = Math.abs(x1 - x), dy = Math.abs(y1 - y), sx = Math.sign(x1 - x), sy = Math.sign(y1 - y);
+  for (let ix = 0, iy = 0; ix + iy < dx + dy - 1;) {
+    const px = x, py = y;
+    if ((0.5 + ix) / dx < (0.5 + iy) / dy) { x += sx; ix++; } else { y += sy; iy++; }
+    if (!canCross(state, px, py, x, y, maxStep)) return false;
+  }
+  return true;
+}
+
+// search buffers are reused between searches: allocating them each time is the slow part
+let seenAt = new Int32Array(0), cameFrom, stepsTo, searchId = 0;
+
+// like clearLine, but in pixels and as wide as the unit, so clipping a corner counts as blocked
+function wideClear(state, x0, y0, x1, y1, r, maxStep) {
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  if (len < 1) return true;
+  const ox = -(y1 - y0) / len * r, oy = (x1 - x0) / len * r, n = Math.ceil(len / (TILE / 4));
+  for (const side of [-1, 1]) {
+    let px = Math.floor((x0 + ox * side) / TILE), py = Math.floor((y0 + oy * side) / TILE);
+    if (!state.land[py]?.[px]) continue;
+    for (let i = 1; i <= n && len * (1 - i / n) > TILE; i++) {
+      const x = Math.floor((x0 + (x1 - x0) * i / n + ox * side) / TILE), y = Math.floor((y0 + (y1 - y0) * i / n + oy * side) / TILE);
+      if ((x !== px || y !== py) && !canCross(state, px, py, x, y, maxStep)) return false;
+      px = x; py = y;
+    }
+  }
+  return true;
+}
+
+// A* over tiles. If the goal can't be reached, the route ends at the closest tile to it
+function findPath(state, sx, sy, gx, gy, maxStep) {
+  const W = state.cols, h = (x, y) => Math.abs(gx - x) + Math.abs(gy - y);
+  if (seenAt.length !== W * state.rows) { seenAt = new Int32Array(W * state.rows); cameFrom = new Int32Array(seenAt.length); stepsTo = new Int32Array(seenAt.length); }
+  const start = sy * W + sx, buckets = [[start]], id = ++searchId;
+  seenAt[start] = id; stepsTo[start] = 0;
+  let best = start, bestH = h(sx, sy), seen = 0;
+  for (let f = 0; f < buckets.length && seen < PATH_MAX_NODES && bestH > 1; f++) {
+    const q = buckets[f];
+    while (q?.length && seen++ < PATH_MAX_NODES && bestH > 1) {
+      const i = q.pop(), x = i % W, y = (i / W) | 0;
+      for (let k = 0; k < 4; k++) {
+        const nx = k === 0 ? x + 1 : k === 1 ? x - 1 : x, ny = k === 2 ? y + 1 : k === 3 ? y - 1 : y, n = ny * W + nx;
+        if (nx < 0 || nx >= W || seenAt[n] === id || !canCross(state, x, y, nx, ny, maxStep)) continue;
+        const g = stepsTo[i] + 1;
+        seenAt[n] = id; cameFrom[n] = i; stepsTo[n] = g;
+        const nh = h(nx, ny), nf = g + nh - h(sx, sy);
+        (buckets[Math.max(f, nf)] ||= []).push(n);
+        if (nh < bestH) { bestH = nh; best = n; }
+      }
+    }
+  }
+  const tiles = [];
+  for (let i = best; i !== start; i = cameFrom[i]) tiles.push([i % W, (i / W) | 0]);
+  tiles.reverse();
+  // keep only the corners
+  const pts = [];
+  for (let i = 0, cx = sx, cy = sy; i < tiles.length;) {
+    let j = i;
+    while (j + 1 < tiles.length && j - i < 12 && wideClear(state, (cx + 0.5) * TILE, (cy + 0.5) * TILE, (tiles[j + 1][0] + 0.5) * TILE, (tiles[j + 1][1] + 0.5) * TILE, 9, maxStep) && canCross(state, ...(tiles[j]), ...tiles[j + 1], maxStep)) j++;
+    [cx, cy] = tiles[j]; pts.push(tiles[j]); i = j + 1;
+  }
+  return { pts, partial: bestH > 1 };
+}
+
+// where a unit should walk right now to get to (tx, ty)
+function detour(state, u, def, tx, ty, maxStep, dt, reach) {
+  const goal = { x:tx, y:ty };
+  if (def.flying) return goal;
+  const ux = Math.floor(u.x / TILE), uy = Math.floor(u.y / TILE), gx = Math.floor(tx / TILE), gy = Math.floor(ty / TILE);
+  if (!state.land[uy]?.[ux]) return goal;
+  let p = u.path;
+  if (p && (Math.abs(p.gx - gx) + Math.abs(p.gy - gy) > 3 || state.time > p.until)) p = u.path = null;
+  if (!p) {
+    if ((u.pathCd = (u.pathCd || 0) - dt) > 0) return goal;
+    u.pathCd = 0.5;
+    if (clearLine(state, ux, uy, gx, gy, maxStep) && wideClear(state, u.x, u.y, tx, ty, Math.min(9, def.r || 9), maxStep)) return goal;
+    const found = routeFor(state, ux, uy, gx, gy, maxStep);
+    if (!found) return goal;
+    // unreachable goals are retried less often
+    p = u.path = { gx, gy, pts:found.pts.slice(), partial:found.partial, until:state.time + (found.partial ? 5 : 12) };
+  }
+  while (p.pts.length && Math.hypot((p.pts[0][0] + 0.5) * TILE - u.x, (p.pts[0][1] + 0.5) * TILE - u.y) <= reach) p.pts.shift();
+  if (!p.pts.length) {
+    if (p.partial) return { x:u.x, y:u.y }; // as close as it gets: wait rather than push at the cliff
+    u.path = null; return goal;
+  }
+  return { x:(p.pts[0][0] + 0.5) * TILE, y:(p.pts[0][1] + 0.5) * TILE };
+}
+
+// one step towards (tx, ty), going round cliffs when needed
+function walkTo(state, u, def, tx, ty, speed, maxStep, dt) {
+  const wp = detour(state, u, def, tx, ty, maxStep, dt, Math.max(6, speed * dt));
+  const dx = wp.x - u.x, dy = wp.y - u.y, d = Math.hypot(dx, dy);
+  if (d > 1) { u.x += (dx / d) * speed * dt; u.y += (dy / d) * speed * dt; }
+}
+
+// units snagged on a corner walk to the centre of their tile, then carry on
+function unstick(u, prevX, prevY, speed, dt) {
+  const walking = u.walkPhase !== u._phase;
+  u._phase = u.walkPhase;
+  if (u.nudgeT > 0) {
+    u.nudgeT -= dt;
+    const dx = (Math.floor(prevX / TILE) + 0.5) * TILE - prevX, dy = (Math.floor(prevY / TILE) + 0.5) * TILE - prevY;
+    const d = Math.hypot(dx, dy), k = d > 0 ? Math.min(1, speed * dt / d) : 0;
+    u.x = prevX + dx * k; u.y = prevY + dy * k;
+  } else if (walking && Math.hypot(u.x - prevX, u.y - prevY) < speed * dt * 0.2) {
+    if ((u.stuckT = (u.stuckT || 0) + dt) > 0.5) { u.nudgeT = 0.4; u.stuckT = 0; }
+  } else u.stuckT = 0;
+}
+
 export function stepSimulation(data, state, ui, rawDt, speedMult) {
   if (state.pvpMode === 'guest') {
     for (const b of state.buildings) {
@@ -1772,7 +1984,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   };
   for (const mt of state.mapTowers) {
     mt.p1 = false; mt.p2 = false;
-    for (const b of state.buildings) if (rectsNear(mt, b, mt.rad)) { if (b.owner === 1) mt.p1 = true; else mt.p2 = true; }
+    for (const b of state.buildings) if (rectsNear(mt, b, mt.rad)) { if (b.owner === 1) mt.p1 = true; else if (b.owner === 2) mt.p2 = true; }
     for (const ow of [1, 2]) if ((ow === 1 && mt.p1) || (ow === 2 && mt.p2)) {
       tc[ow]++; const o = bns[ow];
       if (mt.bonus === 'dmg') o.dmg += 0.15; else if (mt.bonus === 'gold') o.gold += 0.20;
@@ -1822,6 +2034,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       b.dropT = Math.min(b.dropDur, b.dropT + dt);
       if (b.dropT >= b.dropDur && !b.landed) { b.landed = true; spawnDust(state, b.x, b.y); sfxAt(state, 'place', b.x, b.y); }
     }
+    if (b.owner === 3) { const sd = getStructDef(data, b.cardId); if (sd) stepWaveStructure(data, state, b, sd, dt); continue; }
     if (bns[b.owner].regen > 0 && b.hp < b.maxHp) {
       const gain = Math.min(b.maxHp - b.hp, bns[b.owner].regen * dt);
       b.hp += gain;
@@ -2284,12 +2497,12 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         const dx = u.order.x - u.x, dy = u.order.y - u.y, d = Math.hypot(dx, dy);
         if (d < 12) { u.order = null; u.stallT = 0; u.wanderX = u.x; u.wanderY = u.y; if (!u.homeId) { u.homeX = u.x; u.homeY = u.y; } }
         else {
-          u.x += (dx / d) * moveSpd * dt; u.y += (dy / d) * moveSpd * dt;
+          walkTo(state, u, def, u.order.x, u.order.y, moveSpd, maxStep, dt);
           if (Math.abs(dx - dy) > 1) u.facing = (dx - dy) >= 0 ? 1 : -1;
           u.walkPhase += dt * (u.inWater ? 6 : 11);
           clampGroundUnit(state, u, def, prevX, prevY, effR, maxStep);
           if (!def.flying && Math.hypot(u.x - prevX, u.y - prevY) < moveSpd * dt * 0.15) {
-            u.stallT = (u.stallT || 0) + dt; if (u.stallT > 0.35) { u.order = null; u.stallT = 0; }
+            u.stallT = (u.stallT || 0) + dt; if (u.stallT > 1.5) { u.order = null; u.stallT = 0; }
           } else u.stallT = 0;
           movedByOrder = true;
         }
@@ -2381,12 +2594,12 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
               }
             }
           } else {
-            u.x += (dx / dist) * moveSpd * dt; u.y += (dy / dist) * moveSpd * dt; u.walkPhase += dt * (u.inWater ? 6 : 11);
+            walkTo(state, u, def, tgt.x, tgt.y, moveSpd, maxStep, dt); u.walkPhase += dt * (u.inWater ? 6 : 11);
             if (isProp && u.targetPropId === tgt.id && !u.order) walkingToAutoProp = { tgt, nx: dx / dist, ny: dy / dist };
           }
         } else if (patrolGoal) {
           const dx = patrolGoal.x - u.x, dy = patrolGoal.y - u.y, d = Math.hypot(dx, dy);
-          if (d > 4) { u.x += (dx / d) * moveSpd * dt; u.y += (dy / d) * moveSpd * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * (u.inWater ? 6 : 11); }
+          if (d > 4) { walkTo(state, u, def, patrolGoal.x, patrolGoal.y, moveSpd, maxStep, dt); if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * (u.inWater ? 6 : 11); }
         } else if (isIdleWorker || state.peaceful[u.owner] || isResting || nothingToMarchOn(state, u, def, maxStep)
           // the AI roams like it does when peaceful once you have no buildings left
           || (u.owner === 2 && !state.pvpMode && !state.buildings.some(b => b.owner !== u.owner))) {
@@ -2428,6 +2641,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     }
 
     clampGroundUnit(state, u, def, prevX, prevY, effR, maxStep);
+    if (!def.flying) unstick(u, prevX, prevY, moveSpd, dt);
 
     if (walkingToAutoProp) {
       if (Math.hypot(u.x - prevX, u.y - prevY) < moveSpd * dt * 0.15) {
@@ -2653,9 +2867,11 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         if (state.td.portals?.length) {
           state.td.flowPortal = buildPortalFlow(state, 1);
           state.td.flowPortalTitan = buildPortalFlow(state, 3);
+          clearWaveStructures(state);
           state.td.phase = 'retreat';
           state.td.phaseTimer = 12.0;
         } else {
+          clearWaveStructures(state);
           state.td.phase = 'rest';
           state.td.phaseTimer = 7.0;
         }
