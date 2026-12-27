@@ -753,6 +753,7 @@ function showTooltip(e) {
     // seconds between attacks, after Banner and attack speed bonuses
     const atkEvery = def.cd ? +(def.cd / ((hovU.bannerTimer > 0 ? 1.5 : 1) * (bns.atkSpd || 1))).toFixed(2) : null;
     const tags = [];
+    if (def.lifelink > 0) tags.push(`<span style="color:var(--red)">Lifelink ${def.lifelink}%</span>`);
     if (faithMult > 1) tags.push(`<span style="color:var(--gold)">Faith +${Math.round((faithMult - 1) * 100)}% DMG</span>`);
     if (hovU.isBoss) tags.push('<span style="color:var(--gold)">★ 3× Boss</span>');
     for (const [t, v] of def.shards || []) tags.push(`<span style="color:${RES_INFO[`${t}shard`][1]}">+${v} ${RES_INFO[`${t}shard`][0]}/s</span>`);

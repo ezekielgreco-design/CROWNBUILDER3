@@ -829,6 +829,7 @@ window.ART = (() => {
     g.imageSmoothingEnabled = prevS;
   }
 
+  const BLDG_CARD_SCALE = 0.88; // size of structure art on cards
   function paintCardArt(cEl, c) {
     const g = cEl.getContext('2d'), W = cEl.width, H = cEl.height;
     g.imageSmoothingEnabled = true;
@@ -846,7 +847,7 @@ window.ART = (() => {
         drawImgResampled(g, im, (W - w) / 2, (H - h) / 2, w, h, key, 1);
         return;
       }
-      const im = IMG[key], s = Math.min((W - 14) / im.naturalWidth, (H - 8) / im.naturalHeight) * (c.kind === 'unit' && !(c.titan || c.bType === 'titan') ? 0.5 : 1);
+      const im = IMG[key], s = Math.min((W - 14) / im.naturalWidth, (H - 8) / im.naturalHeight) * (c.kind === 'building' ? BLDG_CARD_SCALE : (c.titan || c.bType === 'titan' ? 1 : 0.5));
       const w = im.naturalWidth * s, h = im.naturalHeight * s;
       if (c.kind === 'unit') {
         g.imageSmoothingEnabled = false;
@@ -859,6 +860,7 @@ window.ART = (() => {
 
     if (c.kind === 'building') {
       const tc = teamCols(LOCAL_OWNER), h = ['watchtower','spire','monolith','clockwork'].includes(c.id) || c.range ? 30 : 22;
+      g.save(); g.translate(W / 2, H - 14); g.scale(BLDG_CARD_SCALE, BLDG_CARD_SCALE); g.translate(-W / 2, 14 - H);
       if (c.id === 'airship_yard') {
         g.fillStyle = '#5e4028'; g.fillRect(W/2 - 20, H - 30, 40, 16);
         g.fillStyle = '#cbd5e1'; g.beginPath(); g.ellipse(W/2 + 2, 26, 18, 9, 0, 0, Math.PI*2); g.fill();
@@ -872,6 +874,7 @@ window.ART = (() => {
         g.fillStyle = '#5b7594'; g.fillRect(W/2 - 15, H - 16 - h, 30, 7);
         g.fillStyle = c.rare ? '#f5c451' : tc.glow; g.fillRect(W/2 - 5, H - 10 - h, 10, 8);
       }
+      g.restore();
     } else if (c.kind === 'unit') {
       const cnt = Math.min(3, c.count || 1);
       const k = c.titan || c.bType === 'titan' ? 1 : 0.5;

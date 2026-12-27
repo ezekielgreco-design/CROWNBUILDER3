@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <title>CROWNBUILD — Isometric RTS × Deckbuilder</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -190,6 +190,8 @@
 
   .ctop { display:flex; justify-content:space-between; align-items:center; gap:4px; }
   .cname { font-family:var(--px-head); font-weight:400; font-size:15px; line-height:1; letter-spacing:0.02em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* 1px black outline; the padding stops overflow:hidden clipping it */
+  .card .cname { padding:1px; margin:-1px; text-shadow:-1px -1px 0 #000, 0 -1px 0 #000, 1px -1px 0 #000, -1px 0 0 #000, 1px 0 0 #000, -1px 1px 0 #000, 0 1px 0 #000, 1px 1px 0 #000; }
   .ccost {
     font-family:var(--px-head); background:#2d2410; color:var(--gold);
     border:2px solid #a8822a; padding:4px 14px; font-weight:400; font-size:22px; line-height:1;
@@ -324,6 +326,9 @@
   #hand-row .card { rotate:calc(var(--lean, 0deg) * var(--give, 1)); translate:var(--drag-x, 0px) var(--drag-y, 0px); transform-origin:50% 40%; }
   #hand-row .card:nth-child(odd) { --give:0.82; }
   #hand-row .card:nth-child(even) { --give:1.15; }
+  /* touch: stop the browser claiming gestures on the map and hand */
+  canvas, #hand-row .card { touch-action:none; -webkit-touch-callout:none; }
+  @media (pointer:coarse) { body { -webkit-user-select:none; user-select:none; overscroll-behavior:none; } }
 </style>
 </head>
 <body>
@@ -480,5 +485,6 @@
 <script src="net.js"></script>
 <script>document.fonts?.load('8px "Silkscreen"');</script>
 <script type="module" src="game.js"></script>
+<script src="touch.js"></script>
 </body>
 </html>

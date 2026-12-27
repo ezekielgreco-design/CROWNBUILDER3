@@ -1183,6 +1183,16 @@ function applyFreeze(u, dur) {
   if (u && u.hp > 0 && dur > 0) u.slowTimer = Math.max(u.slowTimer || 0, dur);
 }
 
+// lifelink in units.csv is the percent of damage dealt that comes back as health
+function applyLifelink(data, state, u, dealt) {
+  const pct = data.UNITS[u.unitId]?.lifelink || 0;
+  if (!pct || u.hp <= 0) return;
+  const gain = Math.min(u.maxHp - u.hp, dealt * pct / 100);
+  if (gain <= 0) return;
+  u.hp += gain;
+  if ((u._llAcc = (u._llAcc || 0) + gain) >= 3) { addHealNum(state, u, u._llAcc, false); u._llAcc = 0; }
+}
+
 function applyDmg(data, state, t, raw, ap, isB, attOwner = 0, playSfx = true, attUnit = null, burnDps = 0, burnDur = 0) {
   if (attUnit) attUnit.combatIdleT = 0;
   if (!isB) t.combatIdleT = 0;
@@ -1193,7 +1203,9 @@ function applyDmg(data, state, t, raw, ap, isB, attOwner = 0, playSfx = true, at
   if (isB) d = raw * bns.dmg * fMult * bns.siege;
   else { d = raw * bns.dmg * fMult; if (!ap) d = Math.max(2, d - t.armor); }
 if (!isB && tDef?.flying && attUnit && (data.UNITS[attUnit.unitId]?.range || 0) <= 40) d *= 0.5;
+  const hpBefore = Math.max(0, t.hp) + Math.max(0, t.oh || 0);
   dealRaw(t, d); addDmgNum(state, t, d, isB);
+  if (attUnit) applyLifelink(data, state, attUnit, Math.min(d, hpBefore)); // overkill doesn't heal
   if (!isB) {
     if (attUnit && burnDps <= 0) { const aDef = data.UNITS[attUnit.unitId]; if (aDef && aDef.burnDps > 0) { burnDps = aDef.burnDps; burnDur = aDef.burnDur || 4; } }
     if (burnDps > 0) applyBurn(state, t, burnDps, burnDur || 4, attOwner);
@@ -1406,6 +1418,12 @@ export function castGem(data, state, ui, owner, type, wx, wy, idx = -1) {
   return true;
 }
 
+// The card that builds this building, or null (crystals have none)
+function cardForBuilding(data, b) {
+  const builds = id => data.CARDS[id]?.kind === 'building' && (data.CARDS[id].structure || id) === b.cardId;
+  return [b.graveCard?.cardId, b.cardId].find(builds) || Object.keys(data.CARDS).find(builds) || null;
+}
+
 export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = null, exactGy = null, rot = 0, graveOwner = 0) {
   const c = data.CARDS[cardId]; if (!c) return false;
   if (c.kind === 'building') {
@@ -1435,6 +1453,13 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
     const effs = parseSpellEffects(c), rad = Math.min(260, (c.radius || 90) + cb.rad);
     const spellDmg = (c.dmg !== undefined ? c.dmg : 80) + cb.dmg;
     // only spells with boom=1 in cards.csv explode
+    // copy needs one of your buildings under the cursor, else the card stays in hand
+    let copyId = null;
+    if (effs.has('copy')) {
+      const b = getBldgAt(state, Math.floor(wx / TILE), Math.floor(wy / TILE));
+      copyId = b && b.owner === owner ? cardForBuilding(data, b) : null;
+      if (!copyId) return false;
+    }
     const boom = !!c.boom;
     if (boom) {
       const col = c.boomColor || (c.freeze || effs.has('freeze') ? '#67e8f9' : c.burnDps || effs.has('burn') ? '#fb923c' : effs.has('damage') ? '#fb7185'
@@ -1532,6 +1557,10 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
       }
       sfxAt(state, 'levelup', wx, wy);
     }
+    if (copyId) {
+      giveCardToHand(data, state, ui, owner, copyId);
+      addRing(state, wx, wy, 1.8, '#67e8f9'); addText(state, wx, wy, `+1 ${data.CARDS[copyId].name}`, '#67e8f9'); sfxAt(state, 'levelup', wx, wy);
+    }
     if (effs.has('draw')) {
       const cnt = c.drawCount || 2;
       addRing(state, wx, wy, 1.4, '#4ade80'); addText(state, wx, wy, `+${cnt} CARDS!`, '#4ade80'); sfxAt(state, 'levelup', wx, wy);
@@ -1625,6 +1654,7 @@ function aiTryPlayCard(data, state, ui, cardId, prof) {
       return deployCard(data, state, ui, 2, cardId, au ? au.x - 40 : aiB[0].x - 60, au ? au.y : aiB[0].y);
     }
     if (effs.has('buff') || effs.has('chrono')) { const au = state.units.find(u => u.owner === 2 && !data.UNITS[u.unitId]?.worker); return au ? deployCard(data, state, ui, 2, cardId, au.x, au.y) : false; }
+    if (effs.has('copy')) { const b = aiB.find(x => cardForBuilding(data, x)); return b ? deployCard(data, state, ui, 2, cardId, b.x, b.y) : false; }
     if (effs.has('repair')) { const h = aiB.find(b => b.hp < b.maxHp * 0.85); return h ? deployCard(data, state, ui, 2, cardId, h.x, h.y) : false; }
     if (effs.has('draw') || effs.has('gain')) return deployCard(data, state, ui, 2, cardId, aiB[0].x, aiB[0].y);
   }

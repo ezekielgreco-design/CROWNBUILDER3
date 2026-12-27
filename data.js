@@ -122,7 +122,7 @@ export async function loadGameData() {
     if (!r.id) continue;
     UNITS[r.id] = {
       cls: r.cls || 'swarm', hp: numVal(r.hp, 60), dmg: numVal(r.dmg, 10), armor: numVal(r.armor, 0),
-      ap: boolVal(r.ap), spd: numVal(r.spd, 55), range: numVal(r.range, 24), cd: Math.max(0.1, numVal(r.cd, 1.0)),
+      ap: boolVal(r.ap), lifelink: Math.max(0, numVal(parseFloat(colVal(r, 'lifelink', 'Lifelink')), 0)), spd: numVal(r.spd, 55), range: numVal(r.range, 24), cd: Math.max(0.1, numVal(r.cd, 1.0)),
       splash: numVal(r.splash, 0), splashDmg: r.splashDmg ? numVal(r.splashDmg, null) : null, r: numVal(r.r, 9), sz: numVal(r.sz, 22), flying: boolVal(r.flying),
       titan: boolVal(r.titan), worker: boolVal(r.worker), vehicle: hasVal(r.vehicle) ? boolVal(r.vehicle) : (r.id === 'airship' || r.id === 'catapult'), wild: boolVal(r.wild), sprite: r.sprite || r.id,
       projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
