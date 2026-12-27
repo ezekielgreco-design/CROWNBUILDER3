@@ -6,6 +6,7 @@ export const DRAW_INT = 7.0;
 export const MAX_HEIGHT = 8;
 export const REROLL_BASE = 1;
 
+export const FAITH_MAX = 100;
 export const RES_INFO = { gold:['Gold','#f5c451'], wheat:['Wheat','#fde047'], stone:['Stone','#cbd5e1'], lumber:['Lumber','#a3e635'], food:['Apples','#f87171'], gem:['Gems','#e879f9'], faith:['Faith','#fef08a'], steel:['Steel','#94a3b8'], fireshard:['Fire Shards','#fb923c'], iceshard:['Ice Shards','#67e8f9'], lightningshard:['Lightning Shards','#facc15'] };
 export const SHARDS = ['fire', 'ice', 'lightning'];
 const shardIncome = r => Object.fromEntries(SHARDS.map(t => [`${t}shardIncome`, numVal(colVal(r, `${t}shard`, `${t}Shard`, `${t[0].toUpperCase()}${t.slice(1)}Shard`, `${t}shardIncome`), 0)]));
@@ -39,6 +40,7 @@ export const TOWER_DEFS = {
 
 export const AI_PROFILES = {
   chill:  { startGold:50, baseInc:0.45, econMult:0.75, drawInt:6.7, playInt:2.6, shopInt:7.0, startTower:false, minXFrac:0.58 },
+  easy:   { startGold:60, baseInc:0.50, econMult:0.80, drawInt:6.7, playInt:2.4, shopInt:6.5, startTower:false, minXFrac:0.54 },
   normal: { startGold:75, baseInc:0.60, econMult:0.95, drawInt:6.7, playInt:1.8, shopInt:5.0, startTower:false, minXFrac:0.46 },
   hard:   { startGold:95, baseInc:0.75, econMult:1.15, drawInt:5.8, playInt:1.3, shopInt:3.5, startTower:true,  minXFrac:0.32 }
 };

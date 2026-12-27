@@ -15,7 +15,7 @@ const cvs = document.getElementById('game'), ctx = createGLContext(cvs) || cvs.g
 if (ctx?.dropTexture && window.ART?.setTextureDropper) window.ART.setTextureDropper(ctx.dropTexture);
 const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
 
-let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'skirmish';
+let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'chill';
 let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:2.1 }, speedMult = 1, paused = false;
 let snapTimer = 0, chestAutoTimer = 0, toastTimer = null, rematch = { me:false, op:false }, pingT = 0;
 let keys = {}, dragCard = null, rightDrag = null, shopOpen = false, chestOpen = false;
@@ -31,6 +31,13 @@ for (const el of document.querySelectorAll('#topbar [data-icon], #b-shop [data-i
   img.className = 'res-icon'; img.alt = el.textContent;
   img.onload = () => el.replaceChildren(img);
   img.src = `assets/${el.dataset.icon}.png`;
+}
+
+// Each card type gets assets/cardframe-<type>.png laid over it when that file exists
+for (const type of ['building', 'unit', 'spell']) {
+  const img = new Image();
+  img.onload = () => document.documentElement.classList.add(`frame-${type}`);
+  img.src = `assets/cardframe-${type}.png`;
 }
 
 let needResize = true, lastTopH = -1;
@@ -163,10 +170,20 @@ const ui = {
   }
 };
 
+// Skirmish AI difficulty, remembered between visits when the browser allows it
+const SKIRMISH_DIFFS = ['easy', 'normal', 'hard'];
+let skirmishDiff = 'normal';
+try { const v = localStorage.getItem('skirmish-diff'); if (SKIRMISH_DIFFS.includes(v)) skirmishDiff = v; } catch {}
+function setSkirmishDiff(v) {
+  skirmishDiff = v;
+  try { localStorage.setItem('skirmish-diff', v); } catch {}
+}
+
 function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   curGameMode = mode ? 'skirmish' : gameMode;
   const isChill = curGameMode === 'chill';
-  const diff = isChill ? 'chill' : 'normal';
+  // PvP and Endless always run on the normal profile
+  const diff = isChill ? 'chill' : (!mode && curGameMode === 'skirmish' ? skirmishDiff : 'normal');
   dragCard = null; shopOpen = false; chestOpen = false; paused = false; speedMult = 1;
   hoveredFriendly = false; showUnitHoverHint = false;
   closeBldgPanel();
@@ -184,6 +201,9 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   document.getElementById('share-modal').style.display = 'none';
   // Exactly one mode button is lit (PvP runs on skirmish rules but lights only its own)
   document.getElementById('b-skirmish').classList.toggle('selected', !mode && curGameMode === 'skirmish');
+  const diffSel = document.getElementById('s-diff');
+  diffSel.value = skirmishDiff;
+  diffSel.style.display = !mode && curGameMode === 'skirmish' ? '' : 'none';
   document.getElementById('b-defense').classList.toggle('selected', curGameMode === 'defense');
   document.getElementById('b-pvp').classList.toggle('selected', !!mode);
   document.getElementById('pill-wave').style.display = curGameMode === 'defense' ? '' : 'none';
@@ -215,7 +235,8 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
 }
 
 // starting-deck cards share one color; everything else is colored by kind
-const cardColor = c => c.starter ? 'c-starter' : `c-${c.kind}`;
+// c- sets the colour, f- picks the PNG frame (starters share the frame of their kind)
+const cardColor = c => `${c.starter ? 'c-starter' : `c-${c.kind}`} f-${c.kind}`;
 
 // rarity text color; anything other than common / rare (or blank) also gets foil
 const rarityKey = c => String(c.rarity || '').trim().toLowerCase();
@@ -1033,6 +1054,11 @@ document.getElementById('b-skirmish').onclick = () => {
   if (state?.pvpMode) window.NET.close();
   initGame(null, null, 'skirmish');
 };
+document.getElementById('s-diff').onchange = (e) => {
+  setSkirmishDiff(e.target.value);
+  e.target.blur(); // so arrow keys and WASD go back to the camera
+  initGame(null, null, 'skirmish');
+};
 document.getElementById('b-defense').onclick = () => {
   if (state?.pvpMode) window.NET.close();
   initGame(null, null, 'defense');
@@ -1145,6 +1171,7 @@ shareEl('b-share-load').onclick = async () => {
   try { world = await decodeWorld(shareEl('share-in').value); }
   catch { shareSay("That code didn't work. Make sure you pasted all of it."); return; }
   if (state.pvpMode) window.NET.close();
+  if (SKIRMISH_DIFFS.includes(world.diff) && world.gameMode !== 'defense') setSkirmishDiff(world.diff);
   initGame(null, world.seed, world.gameMode === 'defense' ? 'defense' : (world.diff === 'chill' ? 'chill' : 'skirmish'));
   state = world;
   terrainCvs = window.ART.buildTerrain(state.cols, state.rows, state.land, state.rocks, state.water, state.veins, state.roads, state.heights, state.depths);
@@ -1175,7 +1202,7 @@ function tickFrame(dt) {
     if (state) state.view = { x: cam.x, y: cam.y, w: viewW / cam.zoom, h: viewH / cam.zoom };
     if (state.pvpMode === 'host' && state.over && (pingT += dt) >= 3.0) { pingT = 0; window.NET.send({ type:'PING' }); }
     if (chestOpen && state.pvpMode && (chestAutoTimer -= dt) <= 0) { chestOpen = false; document.getElementById('chest-modal').style.display = 'none'; }
-    if (paused || (!state.pvpMode && chestOpen) || state.over) return;
+    if (paused || (!state.pvpMode && (chestOpen || shopOpen)) || state.over) return;
     stepSimulation(data, state, ui, dt, speedMult);
     if (state.pvpMode === 'host' && !state.over && (snapTimer -= dt) <= 0) { snapTimer = 0.09; sendHostSnapshot(data, state, false); }
   } catch (err) {
@@ -1363,7 +1390,7 @@ setInterval(() => {
 }, 50);
 
 loadGameData()
-  .then((loaded) => { data = loaded; initGame(null, null, 'skirmish'); last = performance.now(); requestAnimationFrame(loop); })
+  .then((loaded) => { data = loaded; initGame(null, null, 'chill'); last = performance.now(); requestAnimationFrame(loop); })
   .catch((err) => {
     console.error(err);
     document.getElementById('otitle').textContent = 'STARTUP ERROR';

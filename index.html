@@ -241,6 +241,14 @@
   .card.c-starter, .card.c-building, .card.c-unit, .card.c-spell {
     box-shadow:inset 2px 2px 0 rgba(255,255,255,0.28), inset -2px -2px 0 rgba(0,0,0,0.42), 4px 4px 0 rgba(0,0,0,0.4);
   }
+  /* optional PNG frames (see game.js): stretched over the whole card, border included, under the foil sheen */
+  .frame-building .card.f-building, .frame-unit .card.f-unit, .frame-spell .card.f-spell { position:relative; isolation:isolate; }
+  .frame-building .card.f-building::before, .frame-unit .card.f-unit::before, .frame-spell .card.f-spell::before {
+    content:''; position:absolute; inset:0; z-index:3; pointer-events:none; background:center / 100% 100% no-repeat;
+  }
+  .frame-building .card.f-building::before { background-image:url("assets/cardframe-building.png"); }
+  .frame-unit .card.f-unit::before { background-image:url("assets/cardframe-unit.png"); }
+  .frame-spell .card.f-spell::before { background-image:url("assets/cardframe-spell.png"); }
   /* framed rules text box */
   .card .cdesc {
     justify-content:center; text-align:center; min-height:0; overflow:hidden; margin-top:4px; padding:3px 5px;
@@ -248,6 +256,18 @@
     box-shadow:inset 0 0 0 2px var(--card);
   }
   .card .cdesc span[style] { color:#166534 !important; }
+  /* the sprite is the whole card: no box, border or shadow of its own (10px padding keeps the old layout) */
+  .frame-building .card.f-building.f-building, .frame-unit .card.f-unit.f-unit, .frame-spell .card.f-spell.f-spell { background:none; border:0; padding:10px; box-shadow:none; }
+  .frame-building .card.f-building.f-building canvas.art, .frame-unit .card.f-unit.f-unit canvas.art, .frame-spell .card.f-spell.f-spell canvas.art { border:0; box-shadow:none; }
+  /* 1px highlight that follows the sprite's shape; foils keep their blue glow the same way */
+  .frame-building .card.f-building.f-building:hover, .frame-unit .card.f-unit.f-unit:hover, .frame-spell .card.f-spell.f-spell:hover { filter:drop-shadow(1px 0 0 var(--cyn)) drop-shadow(-1px 0 0 var(--cyn)) drop-shadow(0 1px 0 var(--cyn)) drop-shadow(0 -1px 0 var(--cyn)); }
+  .frame-building .card.f-building.f-building.foil:not(:hover), .frame-unit .card.f-unit.f-unit.foil:not(:hover), .frame-spell .card.f-spell.f-spell.foil:not(:hover) { filter:drop-shadow(0 0 5px rgb(125,211,252)); }
+  .frame-building .card.f-building.foil::after { -webkit-mask:url("assets/cardframe-building.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; mask:url("assets/cardframe-building.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; }
+  .frame-unit .card.f-unit.foil::after { -webkit-mask:url("assets/cardframe-unit.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; mask:url("assets/cardframe-unit.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; }
+  .frame-spell .card.f-spell.foil::after { -webkit-mask:url("assets/cardframe-spell.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; mask:url("assets/cardframe-spell.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; }
+  /* framed cards stack as art, then frame, then text; the PNG supplies the text box */
+  .frame-building .card.f-building .ctop, .frame-unit .card.f-unit .ctop, .frame-spell .card.f-spell .ctop, .frame-building .card.f-building .ctag, .frame-unit .card.f-unit .ctag, .frame-spell .card.f-spell .ctag, .frame-building .card.f-building .cdesc, .frame-unit .card.f-unit .cdesc, .frame-spell .card.f-spell .cdesc { position:relative; z-index:4; }
+  .frame-building .card.f-building .cdesc, .frame-unit .card.f-unit .cdesc, .frame-spell .card.f-spell .cdesc { background:transparent; border-color:transparent; box-shadow:none; }
 
   .modal { position:fixed; inset:0; background:rgba(6,10,14,0.84); display:none; align-items:center; justify-content:center; z-index:60; }
   .mbox {
@@ -326,10 +346,15 @@
     <div class="pill" data-tip="Neutral Map Monuments you are currently tapping.">Monuments: <span id="u-tw" style="color:var(--cyn)">0/12</span></div>
   </div>
   <div class="grp">
-    <button class="btn mode selected" id="b-skirmish">⚔ Skirmish</button>
+    <button class="btn mode selected" id="b-chill">🕊 Peaceful</button>
+    <button class="btn mode" id="b-skirmish">⚔ Skirmish</button>
+    <select class="btn" id="s-diff" aria-label="Skirmish AI difficulty" title="AI difficulty (changing it starts a new match)" style="display:none">
+      <option value="easy">Easy AI</option>
+      <option value="normal">Normal AI</option>
+      <option value="hard">Hard AI</option>
+    </select>
     <button class="btn mode" id="b-defense">🛡 Endless</button>
     <button class="btn mode" id="b-pvp">⚔ PvP</button>
-    <button class="btn mode" id="b-chill">🕊 Peaceful</button>
     <div id="audio-menu">
       <button class="btn" id="b-audio">🔊 Audio ▾</button>
       <div id="audio-panel">
@@ -357,9 +382,10 @@
     • <b>Camera:</b> Right-click &amp; drag to pan (or WASD / Arrows). Mouse wheel zooms.<br>
     • <b>Units:</b> Left-drag to box-select, <code>Alt</code> selects all combat units, Left-click ground/enemy/tree/rock to direct or a friendly building to Patrol (+25 OH). <code>P</code> toggles Peaceful stance.<br>
     • <b>Deck &amp; Build:</b> Drag horizontally in hand to rearrange; drag up onto map to play (0 Gold). Press <code>Space</code> while holding a building to flip it. Draw 1 every 7s (max 15). Right-click a card to cycle it. <code>Exhaust</code> cards are removed after use.<br>
-    • <b>Shop:</b> Click Shop (or <code>Tab</code> / <code>B</code>). Bought slots stay empty until you Reroll (<code>Space</code> in shop). Reroll starts at 10g and doubles each roll; each timed draw lowers it back 1 step.<br>
+    • <b>Shop:</b> Click Shop (or <code>Tab</code> / <code>B</code>). Bought slots stay empty until you Reroll (<code>Space</code> in shop). The game pauses while the shop is open, except in PvP. Reroll starts at 10g and doubles each roll; each timed draw lowers it back 1 step.<br>
     • <b>Resources:</b> Farms make Wheat (speeds troop spawners). Quarries, Rocks &amp; Ruins yield Stone (auto-repairs buildings). Chop Trees for Lumber (speeds vehicle builders, stacking with Wheat).<br>
-    • <b>Skirmish:</b> The default mode, a regular match against the AI.<br>
+    • <b>Peaceful:</b> The default mode. Build at your own pace; the AI starts on the Peaceful stance.<br>
+    • <b>Skirmish:</b> A regular match against the AI. Pick Easy, Normal or Hard next to the button.<br>
     • <b>Endless:</b> Defend your 3 Crystals from escalating monster waves!
   </div>
 </div>

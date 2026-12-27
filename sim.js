@@ -1,5 +1,5 @@
 // sim.js — Core Simulation, Defense Wave Director, Shop Reroll Economy, Card Buffs, Terrain Modifiers & AI
-import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, REROLL_BASE, TOWER_DEFS, AI_PROFILES, parseSpellEffects, RES_INFO, SHARDS } from './data.js';
+import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, REROLL_BASE, TOWER_DEFS, AI_PROFILES, FAITH_MAX, parseSpellEffects, RES_INFO, SHARDS } from './data.js';
 import { mulberry32, shuffle, generateProceduralMap, ensurePortalTerrain } from './mapgen.js';
 
 export const FAITH_DMG_PER = 0.01; // +1% unit damage per Faith
@@ -1526,6 +1526,7 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
       let oy = 0;
       for (const [res, amt] of Object.entries(c.gain || {})) {
         state[res][owner] = Math.max(0, (state[res][owner] || 0) + amt);
+        if (res === 'faith') state.faith[owner] = Math.min(FAITH_MAX, state.faith[owner]);
         addResText(state, wx, wy, `${amt > 0 ? '+' : ''}${amt} ${RES_INFO[res][0]}`, RES_INFO[res][1], owner, oy);
         oy += 14;
       }
@@ -1922,7 +1923,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   state.stoneInc = stInc; state.stone[1] += stInc[1] * dt; state.stone[2] += stInc[2] * dt;
   state.foodInc = fdInc; state.food[1] += fdInc[1] * dt; state.food[2] += fdInc[2] * dt;
   state.gemInc = gmInc; state.gem[1] += gmInc[1] * dt; state.gem[2] += gmInc[2] * dt;
-  state.faithInc = faInc; state.faith[1] = Math.max(0, state.faith[1] + faInc[1] * dt); state.faith[2] = Math.max(0, state.faith[2] + faInc[2] * dt);
+  state.faithInc = faInc; state.faith[1] = Math.min(FAITH_MAX, Math.max(0, state.faith[1] + faInc[1] * dt)); state.faith[2] = Math.min(FAITH_MAX, Math.max(0, state.faith[2] + faInc[2] * dt));
   stepShards(state, shInc, dt);
   state.steelInc = slInc; state.steel[1] += slInc[1] * dt; state.steel[2] += slInc[2] * dt;
   stepRipples(data, state, dt);
@@ -2069,7 +2070,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
     if ((u.owner === 1 || u.owner === 2) && def.faithIncome > 0) {
       faInc[u.owner] += def.faithIncome;
-      state.faith[u.owner] = Math.max(0, state.faith[u.owner] + def.faithIncome * dt);
+      state.faith[u.owner] = Math.min(FAITH_MAX, Math.max(0, state.faith[u.owner] + def.faithIncome * dt));
       u._faAcc = (u._faAcc || 0) + def.faithIncome * dt;
       if ((u._prodT = (u._prodT || 0) + dt) >= 1.2) {
         u._prodT -= 3.0;
