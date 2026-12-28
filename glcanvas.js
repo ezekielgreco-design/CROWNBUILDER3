@@ -1,20 +1,19 @@
-// glcanvas.js — Batched WebGL2 2D Context Subset with Context-Loss Recovery, Pre-Allocated VBO & Fast Quad Path
+// glcanvas.js — Batched WebGL2 2D Context Subset with Ring-Buffered VBO, Pooled State Stack & 9-Arg drawImage
 export function createGLContext(cvs) {
   const gl = cvs.getContext('webgl2', { alpha: false, antialias: true });
   if (!gl) return null;
   const UNITS = Math.min(16, Math.max(8, gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) || 8));
-  const MAX = 60000, F = 9; // x y u v r g b a slot
+  const MAX = 60000, VBO_VERTS = MAX * 4, F = 9; // x y u v r g b a slot
   const buf = new Float32Array(MAX * F);
   const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, '#version 300 es\n' + src); gl.compileShader(s); return s; };
 
-  let prog, res, vbo, lost = gl.isContextLost();
-  // post effects: the frame is drawn off screen, then copied through a shader. Heavy dither and CRT are always on.
-  const DITHER = [{ block:1, levels:256, crt:1 }]; // see-through lines only, no visible dither
+  let prog, res, vbo, vboOffset = 0, lost = gl.isContextLost();
+  const DITHER = [{ block:1, levels:256, crt:1 }];
   let dither = 0, post = null;
-  // text and popups are held back during the post pass and drawn on top afterwards, so they stay sharp
   let holding = false, held = [];
   const cache = new Map();
   let n = 0, frame = 0, slots = [];
+  const WHITE_COL = [1, 1, 1, 1];
 
   const white = document.createElement('canvas'); white.width = white.height = 1;
   const wg = white.getContext('2d'); wg.fillStyle = '#fff'; wg.fillRect(0, 0, 1, 1);
@@ -33,17 +32,18 @@ export function createGLContext(cvs) {
     res = gl.getUniformLocation(prog, 'res');
     vbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, buf.byteLength, gl.STREAM_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, VBO_VERTS * F * 4, gl.STREAM_DRAW);
+    vboOffset = 0;
     [['p', 2, 0], ['t', 2, 2], ['c', 4, 4], ['s', 1, 8]].forEach(([name, size, off]) => {
       const a = gl.getAttribLocation(prog, name);
       gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, size, gl.FLOAT, false, F * 4, off * 4);
     });
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // premultiplied
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.clearColor(9 / 255, 17 / 255, 22 / 255, 1);
     cache.clear();
     n = 0; slots = [];
-    post = null; // rebuilt on demand, also after a lost context
+    post = null;
     return true;
   }
 
@@ -68,8 +68,7 @@ export function createGLContext(cvs) {
         vec2 uv=(cell+0.5)*block/size;
         vec3 c=texture(scene, uv).rgb;
         float line = crt > 0.5 && mod(floor(gl_FragCoord.y), 3.0) < 1.0 ? 0.85 : 1.0;
-        if (distance(c, vec3(9,17,22)/255.0) < 0.012) { o=vec4(c*line,1.0); return; } // keep the empty sky clean
-        vec2 d=gl_FragCoord.xy/size-0.5;
+        if (distance(c, vec3(9,17,22)/255.0) < 0.012) { o=vec4(c*line,1.0); return; }
         o=vec4(floor(c*(levels-1.0) + 0.5 + (bayer4(cell)-0.47)*0.7)/(levels-1.0), 1.0);
         o.rgb*=line;
       }`));
@@ -79,7 +78,6 @@ export function createGLContext(cvs) {
       size:gl.getUniformLocation(p, 'size'), block:gl.getUniformLocation(p, 'block'), levels:gl.getUniformLocation(p, 'levels'), crt:gl.getUniformLocation(p, 'crt') };
   }
 
-  // picks where this frame is drawn: the screen, or the off-screen texture for the post pass
   function bindTarget() {
     if (!(post ||= initPost())) { gl.bindFramebuffer(gl.FRAMEBUFFER, null); return; }
     gl.bindFramebuffer(gl.FRAMEBUFFER, post.fbo);
@@ -101,7 +99,7 @@ export function createGLContext(cvs) {
     gl.useProgram(post.p);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, post.tex);
     gl.uniform2f(post.size, post.w, post.h);
-    gl.uniform1f(post.block, d.block); // in canvas pixels; the browser scales the canvas up on sharp screens
+    gl.uniform1f(post.block, d.block);
     gl.uniform1f(post.levels, d.levels);
     gl.uniform1f(post.crt, d.crt || 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -112,21 +110,31 @@ export function createGLContext(cvs) {
 
   function drawHeld() {
     if (!held.length) return;
-    const { m, globalAlpha } = st;
+    const savedM = st.m.slice(), savedA = st.globalAlpha;
     holding = false;
-    for (const [src, x, y, w, h, col, smooth, mip, hm, alpha] of held) {
-      st.m = hm; st.globalAlpha = alpha;
-      quad(src, x, y, w, h, col, smooth, mip);
+    for (let i = 0; i < held.length; i++) {
+      const h = held[i];
+      st.m[0] = h[12][0]; st.m[1] = h[12][1]; st.m[2] = h[12][2];
+      st.m[3] = h[12][3]; st.m[4] = h[12][4]; st.m[5] = h[12][5];
+      st.globalAlpha = h[13];
+      quadUV(h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9], h[10], h[11]);
     }
-    held = []; st.m = m; st.globalAlpha = globalAlpha;
+    held.length = 0;
+    for (let i = 0; i < 6; i++) st.m[i] = savedM[i];
+    st.globalAlpha = savedA;
     flush();
   }
 
   const flush = () => {
     if (lost) { n = 0; slots = []; return; }
     if (n) {
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, buf.subarray(0, n * F));
-      gl.drawArrays(gl.TRIANGLES, 0, n);
+      if (vboOffset + n > VBO_VERTS) {
+        gl.bufferData(gl.ARRAY_BUFFER, VBO_VERTS * F * 4, gl.STREAM_DRAW);
+        vboOffset = 0;
+      }
+      gl.bufferSubData(gl.ARRAY_BUFFER, vboOffset * F * 4, buf.subarray(0, n * F));
+      gl.drawArrays(gl.TRIANGLES, vboOffset, n);
+      vboOffset += n;
       window.drawCalls = (window.drawCalls || 0) + 1;
     }
     n = 0; slots = [];
@@ -184,8 +192,10 @@ export function createGLContext(cvs) {
     return c;
   };
 
-  let st = { m: [1, 0, 0, 1, 0, 0], globalAlpha: 1, fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, font: '10px sans-serif', textAlign: 'start', imageSmoothingEnabled: true };
-  const stack = [], initial = { ...st };
+  let st = { m: [1, 0, 0, 1, 0, 0], globalAlpha: 1, fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineJoin: 'miter', font: '10px sans-serif', textAlign: 'start', imageSmoothingEnabled: true };
+  const stackPool = [];
+  let stackTop = 0;
+  const initial = { ...st };
   let paths = [], cur = null;
   const tp = (x, y) => { const m = st.m; return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; };
 
@@ -204,9 +214,9 @@ export function createGLContext(cvs) {
 
   const solid = (ax, ay, bx, by, cx, cy, col) => tri(ax, ay, bx, by, cx, cy, 0, 0, 0, 0, 0, 0, col, texture(white, false, false));
 
-  function quad(src, x, y, w, h, col, smooth, mip = true) {
+  function quadUV(src, x, y, w, h, u0, v0, u1, v1, col, smooth, mip = true) {
     if (lost) return;
-    if (holding && post) { held.push([src, x, y, w, h, col, smooth, mip, st.m.slice(), st.globalAlpha]); return; }
+    if (holding && post) { held.push([src, x, y, w, h, u0, v0, u1, v1, col, smooth, mip, st.m.slice(), st.globalAlpha]); return; }
     const slot = texture(src, smooth, mip);
     const m = st.m, m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5];
     const x1 = x + w, y1 = y + h;
@@ -214,11 +224,11 @@ export function createGLContext(cvs) {
     const bx = m0 * x1 + m2 * y + m4, by = m1 * x1 + m3 * y + m5;
     const cx = m0 * x1 + m2 * y1 + m4, cy = m1 * x1 + m3 * y1 + m5;
     const dx = m0 * x + m2 * y1 + m4, dy = m1 * x + m3 * y1 + m5;
-    tri(ax, ay, bx, by, cx, cy, 0, 0, 1, 0, 1, 1, col, slot);
-    tri(ax, ay, cx, cy, dx, dy, 0, 0, 1, 1, 0, 1, col, slot);
+    tri(ax, ay, bx, by, cx, cy, u0, v0, u1, v0, u1, v1, col, slot);
+    tri(ax, ay, cx, cy, dx, dy, u0, v0, u1, v1, u0, v1, col, slot);
   }
+  const quad = (src, x, y, w, h, col, smooth, mip = true) => quadUV(src, x, y, w, h, 0, 0, 1, 1, col, smooth, mip);
 
-  // Fast path for triangles & convex 4-point quads; ear clipping for concave / >4-point polygons
   function fillPoly(pts, col) {
     const len = pts.length;
     if (len < 3) return;
@@ -226,7 +236,6 @@ export function createGLContext(cvs) {
       solid(pts[0][0], pts[0][1], pts[1][0], pts[1][1], pts[2][0], pts[2][1], col);
       return;
     }
-    // convex shapes (quads, hexagons) are a simple fan; ear clipping is only needed for concave ones
     const first = pts[0], last = pts[len - 1];
     const count = Math.abs(first[0] - last[0]) < 0.01 && Math.abs(first[1] - last[1]) < 0.01 ? len - 1 : len;
     let pos = false, neg = false;
@@ -269,7 +278,7 @@ export function createGLContext(cvs) {
     }
   }
 
-  const texts = new Map(), MAX_TEXTS = 600;
+  const texts = new Map(), MAX_TEXTS = 1200;
   function text(str, x, y, outline) {
     if (lost) return;
     const style = outline ? st.strokeStyle : st.fillStyle, lw = outline ? st.lineWidth : 0;
@@ -294,19 +303,41 @@ export function createGLContext(cvs) {
     }
     const align = st.textAlign, dx = t.pad + (align === 'center' ? t.inner / 2 : (align === 'right' || align === 'end') ? t.inner : 0);
     const was = holding; holding = true;
-    quad(t.c, x - dx, y - t.base, t.w, t.h, [1, 1, 1, 1], true, false);
+    quad(t.c, x - dx, y - t.base, t.w, t.h, WHITE_COL, true, false);
     holding = was;
   }
 
   const api = {
-    save() { stack.push({ ...st, m: st.m.slice() }); },
-    restore() { if (stack.length) st = stack.pop(); },
-    setTransform(a, b, c, d, e, f) { st.m = [a, b, c, d, e, f]; },
-    translate(x, y) { const m = st.m; st.m[4] = m[0] * x + m[2] * y + m[4]; st.m[5] = m[1] * x + m[3] * y + m[5]; },
-    scale(x, y) { st.m[0] *= x; st.m[1] *= x; st.m[2] *= y; st.m[3] *= y; },
+    save() {
+      let f = stackPool[stackTop];
+      if (!f) f = stackPool[stackTop] = { m: [1, 0, 0, 1, 0, 0], globalAlpha: 1, fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, lineJoin: 'miter', font: '10px sans-serif', textAlign: 'start', imageSmoothingEnabled: true };
+      const fm = f.m, sm = st.m;
+      fm[0] = sm[0]; fm[1] = sm[1]; fm[2] = sm[2]; fm[3] = sm[3]; fm[4] = sm[4]; fm[5] = sm[5];
+      f.globalAlpha = st.globalAlpha; f.fillStyle = st.fillStyle; f.strokeStyle = st.strokeStyle;
+      f.lineWidth = st.lineWidth; f.lineJoin = st.lineJoin; f.font = st.font; f.textAlign = st.textAlign; f.imageSmoothingEnabled = st.imageSmoothingEnabled;
+      stackTop++;
+    },
+    restore() {
+      if (!stackTop) return;
+      const f = stackPool[--stackTop], fm = f.m, sm = st.m;
+      sm[0] = fm[0]; sm[1] = fm[1]; sm[2] = fm[2]; sm[3] = fm[3]; sm[4] = fm[4]; sm[5] = fm[5];
+      st.globalAlpha = f.globalAlpha; st.fillStyle = f.fillStyle; st.strokeStyle = f.strokeStyle;
+      st.lineWidth = f.lineWidth; st.lineJoin = f.lineJoin; st.font = f.font; st.textAlign = f.textAlign; st.imageSmoothingEnabled = f.imageSmoothingEnabled;
+    },
+    setTransform(a, b, c, d, e, f) { const m = st.m; m[0] = a; m[1] = b; m[2] = c; m[3] = d; m[4] = e; m[5] = f; },
+    translate(x, y) { const m = st.m; m[4] = m[0] * x + m[2] * y + m[4]; m[5] = m[1] * x + m[3] * y + m[5]; },
+    scale(x, y) { const m = st.m; m[0] *= x; m[1] *= x; m[2] *= y; m[3] *= y; },
     fillRect(x, y, w, h) { if (!lost) quad(white, x, y, w, h, rgba(st.fillStyle), false, false); },
     strokeRect(x, y, w, h) { if (!lost) strokePath([tp(x, y), tp(x + w, y), tp(x + w, y + h), tp(x, y + h)], true); },
-    drawImage(im, x, y, w = im.width, h = im.height) { if (!lost && im.width && im.height) quad(im, x, y, w, h, [1, 1, 1, 1], st.imageSmoothingEnabled, true); },
+    drawImage(im, a, b, c, d, e, f, g, h) {
+      if (lost || !im.width || !im.height) return;
+      if (arguments.length >= 9) {
+        const iw = im.width, ih = im.height;
+        quadUV(im, e, f, g, h, a / iw, b / ih, (a + c) / iw, (b + d) / ih, WHITE_COL, st.imageSmoothingEnabled, true);
+      } else {
+        quad(im, a, b, c === undefined ? im.width : c, d === undefined ? im.height : d, WHITE_COL, st.imageSmoothingEnabled, true);
+      }
+    },
     beginPath() { paths = []; cur = null; },
     moveTo(x, y) { const m = st.m; paths.push(cur = { pts: [[m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]], closed: false }); },
     lineTo(x, y) {
@@ -334,7 +365,11 @@ export function createGLContext(cvs) {
     setDither(mode) { dither = DITHER[mode] ? mode : 0; },
     holdText(on) { holding = on; },
     begin() {
-      stack.length = 0; st = { ...initial, m: [1, 0, 0, 1, 0, 0] }; paths = []; cur = null; held = []; holding = false;
+      stackTop = 0;
+      for (let i = 0; i < 6; i++) st.m[i] = initial.m[i];
+      st.globalAlpha = initial.globalAlpha; st.fillStyle = initial.fillStyle; st.strokeStyle = initial.strokeStyle;
+      st.lineWidth = initial.lineWidth; st.lineJoin = initial.lineJoin; st.font = initial.font; st.textAlign = initial.textAlign; st.imageSmoothingEnabled = initial.imageSmoothingEnabled;
+      paths = []; cur = null; held.length = 0; holding = false;
       if (gl.isContextLost()) { lost = true; return; }
       if (lost) return;
       bindTarget();
@@ -344,14 +379,14 @@ export function createGLContext(cvs) {
     flush() {
       if (lost || gl.isContextLost()) { n = 0; slots = []; return; }
       flush(); present(); drawHeld(); frame++;
-      if (frame % 60 === 0) { console.log('draw calls per frame', ((window.drawCalls || 0) / 60).toFixed(1)); window.drawCalls = 0; }
       if (frame % 60 === 0) {
+        window.drawCalls = 0;
         for (const [k, e] of cache) if (frame - e.used > 180) { gl.deleteTexture(e.tex); cache.delete(k); }
       }
     }
   };
   for (const k of Object.keys(st)) if (k !== 'm') Object.defineProperty(api, k, { get: () => st[k], set: v => {
-    if (k === 'globalAlpha' && !(v >= 0 && v <= 1)) return; // real canvas ignores invalid values
+    if (k === 'globalAlpha' && !(v >= 0 && v <= 1)) return;
     st[k] = v;
   } });
   return api;

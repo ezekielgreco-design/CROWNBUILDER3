@@ -179,7 +179,7 @@
     overflow-x:auto; max-width:96vw; min-height:256px; padding:16px 14px 16px; scrollbar-width:thin;
   }
   .card {
-    pointer-events:auto; width:154px; height:236px; flex-shrink:0;
+    position:relative; pointer-events:auto; width:154px; height:236px; flex-shrink:0;
     background:#3c5868; border:3px solid #0b1116; padding:7px;
     display:flex; flex-direction:column; justify-content:space-between; cursor:grab;
     box-shadow:inset 2px 2px 0 rgba(255,255,255,0.10), inset -2px -2px 0 rgba(0,0,0,0.55), 4px 4px 0 rgba(0,0,0,0.4);
@@ -195,9 +195,57 @@
   }
   .card.empty-slot:hover { transform:none; border-color:#2a3e4a; }
 
+  /* CRT scanline overlay per card */
+  .crt-scan {
+    position:absolute; inset:0; z-index:6; pointer-events:none;
+    background:repeating-linear-gradient(to bottom, rgba(0,0,0,0.15) 0 1px, transparent 1px 3px);
+  }
+  .frame-building .card.f-building .crt-scan { -webkit-mask:url("assets/cardframe-building.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; mask:url("assets/cardframe-building.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; }
+  .frame-unit .card.f-unit .crt-scan { -webkit-mask:url("assets/cardframe-unit.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; mask:url("assets/cardframe-unit.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; }
+  .frame-spell .card.f-spell .crt-scan { -webkit-mask:url("assets/cardframe-spell.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; mask:url("assets/cardframe-spell.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; }
+
+  /* Floating terrain-style motes around the edges of Ultra, Mythic & Secret foil cards */
+  .card-motes {
+    position:absolute; inset:-14px; z-index:7; pointer-events:none;
+    padding:22px;
+    -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;
+    mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite:exclude;
+  }
+  .card-motes::before, .card-motes::after {
+    content:''; position:absolute; inset:0; pointer-events:none;
+  }
+  .card-motes::before {
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='89' height='113'%3E%3Crect x='11' y='18' width='2' height='2' fill='%23e0fbff' fill-opacity='0.85'/%3E%3Crect x='47' y='9' width='1.5' height='1.5' fill='%23e0fbff' fill-opacity='0.6'/%3E%3Crect x='73' y='37' width='2.5' height='2.5' fill='%23e0fbff' fill-opacity='0.9'/%3E%3Crect x='29' y='61' width='1.5' height='1.5' fill='%23e0fbff' fill-opacity='0.5'/%3E%3Crect x='61' y='79' width='2' height='2' fill='%23e0fbff' fill-opacity='0.75'/%3E%3Crect x='8' y='95' width='2' height='2' fill='%23e0fbff' fill-opacity='0.65'/%3E%3Crect x='41' y='101' width='1' height='1' fill='%23ffffff' fill-opacity='0.95'/%3E%3C/svg%3E");
+    background-size:89px 113px;
+    animation:card-motes-a 4.8s linear infinite;
+  }
+  .card-motes::after {
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='73' height='97'%3E%3Crect x='19' y='12' width='1.5' height='1.5' fill='%23e0fbff' fill-opacity='0.7'/%3E%3Crect x='53' y='27' width='2' height='2' fill='%23e0fbff' fill-opacity='0.9'/%3E%3Crect x='7' y='49' width='2.5' height='2.5' fill='%23e0fbff' fill-opacity='0.8'/%3E%3Crect x='39' y='63' width='1.5' height='1.5' fill='%23e0fbff' fill-opacity='0.55'/%3E%3Crect x='64' y='83' width='2' height='2' fill='%23e0fbff' fill-opacity='0.75'/%3E%3Crect x='24' y='88' width='1' height='1' fill='%23ffffff' fill-opacity='0.95'/%3E%3C/svg%3E");
+    background-size:73px 97px;
+    animation:card-motes-b 3.7s linear infinite;
+  }
+  .foil-ultra .card-motes { opacity:0.75; }
+  .foil-mythic .card-motes { opacity:0.9; }
+  .foil-secret .card-motes { opacity:1; }
+  @keyframes card-motes-a {
+    0%   { background-position:0 0; transform:translateX(0px); opacity:0.65; }
+    25%  { transform:translateX(2.5px); opacity:0.9; }
+    50%  { background-position:-44.5px -56.5px; transform:translateX(0px); opacity:0.55; }
+    75%  { transform:translateX(-2.5px); opacity:0.85; }
+    100% { background-position:-89px -113px; transform:translateX(0px); opacity:0.65; }
+  }
+  @keyframes card-motes-b {
+    0%   { background-position:0 0; transform:translateX(0px); opacity:0.55; }
+    30%  { transform:translateX(-2.5px); opacity:0.85; }
+    50%  { background-position:36.5px -48.5px; transform:translateX(1px); opacity:0.45; }
+    80%  { transform:translateX(2.5px); opacity:0.9; }
+    100% { background-position:73px -97px; transform:translateX(0px); opacity:0.55; }
+  }
+
   .ctop { display:flex; justify-content:space-between; align-items:center; gap:4px; }
   .cname { font-family:var(--px-head); font-weight:400; font-size:15px; line-height:1; letter-spacing:0.02em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  /* 1px black outline; the padding stops overflow:hidden clipping it */
   .card .cname { padding:1px; margin:-1px; text-shadow:-1px -1px 0 #000, 0 -1px 0 #000, 1px -1px 0 #000, -1px 0 0 #000, 1px 0 0 #000, -1px 1px 0 #000, 0 1px 0 #000, 1px 1px 0 #000; }
   .ccost {
     font-family:var(--px-head); background:#2d2410; color:var(--gold);
@@ -213,14 +261,12 @@
   }
   .ctag { font-family:var(--px-body); font-size:9.5px; color:var(--mut); text-transform:uppercase; font-weight:700; letter-spacing:0.03em; display:flex; justify-content:space-between; gap:4px; }
   .cdesc { font-family:var(--px-body); font-size:10.5px; color:#d7e8e2; line-height:1.18; pointer-events:none; flex:1; display:flex; align-items:center; }
-  /* card body color (--card); the text box fill is derived from it */
   .card.c-starter { --card:#1d7283; }
   .card.c-building { --card:#22b493; }
   .card.c-unit { --card:#2233b4; }
   .card.c-spell { --card:#b42244; }
   .card.c-starter, .card.c-building, .card.c-unit, .card.c-spell { background-color:var(--card); background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.7' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='80' height='80' filter='url(%23n)' opacity='0.18'/%3E%3C/svg%3E"), linear-gradient(180deg, rgba(255,255,255,0.14), rgba(0,0,0,0.22)); }
   .card .ctag { color:#fff; text-shadow:1px 1px 0 rgba(0,0,0,0.7); }
-  /* rarity label */
   .crarity {
     text-shadow:none;
     filter:drop-shadow(0.75px 0 0 #000) drop-shadow(-0.75px 0 0 #000) drop-shadow(0 0.75px 0 #000) drop-shadow(0 -0.75px 0 #000);
@@ -232,8 +278,7 @@
     background:linear-gradient(90deg, #ff6b6b, #ffd93d, #6bff8f, #5ec8ff, #c58bff);
     -webkit-background-clip:text; background-clip:text; color:transparent;
   }
-  /* foil: rainbow sheen and glare that follow the mouse */
-  .card.foil { position:relative; isolation:isolate; --mx:30%; --my:20%; --rx:0deg; --ry:0deg; }
+  .card.foil { isolation:isolate; --mx:30%; --my:20%; --rx:0deg; --ry:0deg; }
   .card.foil::after {
     content:''; position:absolute; inset:0; z-index:4; pointer-events:none;
     background:
@@ -246,35 +291,29 @@
   .card.foil:hover, .mbox .card.foil:hover { transform:perspective(600px) translateY(-10px) rotateX(var(--rx)) rotateY(var(--ry)); transition:border-color 0.08s; }
   .card.foil:hover::after { opacity:0.38; }
   .card.foil.src:hover { transform:none; }
-  /* beveled card edge: light top-left, dark bottom-right */
   .card.c-starter, .card.c-building, .card.c-unit, .card.c-spell {
     box-shadow:inset 2px 2px 0 rgba(255,255,255,0.28), inset -2px -2px 0 rgba(0,0,0,0.42), 4px 4px 0 rgba(0,0,0,0.4);
   }
-  /* optional PNG frames (see game.js): stretched over the whole card, border included, under the foil sheen */
-  .frame-building .card.f-building, .frame-unit .card.f-unit, .frame-spell .card.f-spell { position:relative; isolation:isolate; }
+  .frame-building .card.f-building, .frame-unit .card.f-unit, .frame-spell .card.f-spell { isolation:isolate; }
   .frame-building .card.f-building::before, .frame-unit .card.f-unit::before, .frame-spell .card.f-spell::before {
     content:''; position:absolute; inset:0; z-index:3; pointer-events:none; background:center / 100% 100% no-repeat;
   }
   .frame-building .card.f-building::before { background-image:url("assets/cardframe-building.png"); }
   .frame-unit .card.f-unit::before { background-image:url("assets/cardframe-unit.png"); }
   .frame-spell .card.f-spell::before { background-image:url("assets/cardframe-spell.png"); }
-  /* framed rules text box */
   .card .cdesc {
     justify-content:center; text-align:center; min-height:0; overflow:hidden; margin-top:4px; padding:3px 5px;
     background:var(--box, color-mix(in srgb, var(--card) 22%, #fff)); color:#1c1710; border:2px solid #0b1116;
     box-shadow:inset 0 0 0 2px var(--card);
   }
   .card .cdesc span[style] { color:#166534 !important; }
-  /* the sprite is the whole card: no box, border or shadow of its own (10px padding keeps the old layout) */
   .frame-building .card.f-building.f-building, .frame-unit .card.f-unit.f-unit, .frame-spell .card.f-spell.f-spell { background:none; border:0; padding:10px; box-shadow:none; }
   .frame-building .card.f-building.f-building canvas.art, .frame-unit .card.f-unit.f-unit canvas.art, .frame-spell .card.f-spell.f-spell canvas.art { border:0; box-shadow:none; }
-  /* 1px highlight that follows the sprite's shape; foils keep their blue glow the same way */
   .frame-building .card.f-building.f-building:hover, .frame-unit .card.f-unit.f-unit:hover, .frame-spell .card.f-spell.f-spell:hover { filter:drop-shadow(1px 0 0 var(--cyn)) drop-shadow(-1px 0 0 var(--cyn)) drop-shadow(0 1px 0 var(--cyn)) drop-shadow(0 -1px 0 var(--cyn)); }
   .frame-building .card.f-building.f-building.foil:not(:hover), .frame-unit .card.f-unit.f-unit.foil:not(:hover), .frame-spell .card.f-spell.f-spell.foil:not(:hover) { filter:drop-shadow(0 0 5px rgb(125,211,252)); }
   .frame-building .card.f-building.foil::after { -webkit-mask:url("assets/cardframe-building.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; mask:url("assets/cardframe-building.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; }
   .frame-unit .card.f-unit.foil::after { -webkit-mask:url("assets/cardframe-unit.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; mask:url("assets/cardframe-unit.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; }
   .frame-spell .card.f-spell.foil::after { -webkit-mask:url("assets/cardframe-spell.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; mask:url("assets/cardframe-spell.png") center / 100% 100% no-repeat, linear-gradient(#000 0 0) 50% 29px / 130px 100px no-repeat; }
-  /* framed cards stack as art, then frame, then text; the PNG supplies the text box */
   .frame-building .card.f-building .ctop, .frame-unit .card.f-unit .ctop, .frame-spell .card.f-spell .ctop, .frame-building .card.f-building .ctag, .frame-unit .card.f-unit .ctag, .frame-spell .card.f-spell .ctag, .frame-building .card.f-building .cdesc, .frame-unit .card.f-unit .cdesc, .frame-spell .card.f-spell .cdesc { position:relative; z-index:4; }
   .frame-building .card.f-building .cdesc, .frame-unit .card.f-unit .cdesc, .frame-spell .card.f-spell .cdesc { background:transparent; border-color:transparent; box-shadow:none; }
 
@@ -323,13 +362,10 @@
     display:block; width:100%; box-sizing:border-box; height:64px; resize:none; margin-bottom:8px; padding:6px;
     background:var(--p2); color:var(--txt); border:2px solid var(--bd); font:11px monospace; word-break:break-all;
   }
-  /* a card held out over the map leaves the hand so the others close the gap */
   #hand-row .card.out { display:none; }
-  /* light blue outer glow on foil cards */
   .card.foil.foil {
     box-shadow:inset 2px 2px 0 rgba(255,255,255,0.28), inset -2px -2px 0 rgba(0,0,0,0.42), 0 0 4px 5px rgba(125,211,252,1), 4px 4px 0 rgba(0,0,0,0.4);
   }
-  /* secret rare, the top foil: cycling prism, twinkling stars, glitter and a colour-changing glow */
   @property --sg { syntax:'<color>'; inherits:true; initial-value:#ff4fd8; }
   .r-secret { background:linear-gradient(90deg, #ff5fd2, #ffe66b, #6bffb0, #5ecbff, #c58bff, #ff5fd2); background-size:200% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:secret-text 1.6s linear infinite; }
   @keyframes secret-text { to { background-position:200% 0; } }
@@ -354,7 +390,6 @@
     to   { background-position:47px 122px, -53px 103px, -34px 38px, 0% 0, 0 0, 100% 100%; }
   }
   @keyframes secret-hue { to { filter:hue-rotate(360deg); } }
-  /* mythic rare: molten red and gold with a bright band sweeping across */
   .r-mythic { background:linear-gradient(90deg, #ff4d2e, #ffb020, #fff0a0, #ff4d2e); -webkit-background-clip:text; background-clip:text; color:transparent; }
   .card.foil.foil-mythic::after {
     background:
@@ -370,12 +405,10 @@
   }
   .card.foil.foil-mythic:hover::after { opacity:0.55; }
   .card.foil.foil-secret:hover::after { opacity:0.5; }
-  /* matching outer glows, for plain and framed cards */
   .card.foil.foil-secret { box-shadow:inset 2px 2px 0 rgba(255,255,255,0.28), inset -2px -2px 0 rgba(0,0,0,0.42), 0 0 0 2px #fff, 0 0 10px 6px var(--sg), 0 0 26px 10px var(--sg), 4px 4px 0 rgba(0,0,0,0.4); }
-  .card.foil.foil-mythic { box-shadow:inset 2px 2px 0 rgba(255,255,255,0.28), inset -2px -2px 0 rgba(0,0,0,0.42), 0 0 8px 6px #ff5a1f, 4px 4px 0 rgba(0,0,0,0.4); }
+  .card.foil.foil-mythic { box-shadow:inset 2px 2px 0 rgba(255,255,255,0.28), inset -2px -2px 0 rgba(0,0,0,0.42), 0 0 8px 6px #FF8080, 4px 4px 0 rgba(0,0,0,0.4); }
   .frame-building .card.f-building.f-building.foil.foil-secret:not(:hover), .frame-unit .card.f-unit.f-unit.foil.foil-secret:not(:hover), .frame-spell .card.f-spell.f-spell.foil.foil-secret:not(:hover) { filter:drop-shadow(0 0 4px #fff) drop-shadow(0 0 10px var(--sg)); }
-  .frame-building .card.f-building.f-building.foil.foil-mythic:not(:hover), .frame-unit .card.f-unit.f-unit.foil.foil-mythic:not(:hover), .frame-spell .card.f-spell.f-spell.foil.foil-mythic:not(:hover) { filter:drop-shadow(0 0 7px #ff5a1f); }
-  /* ultra rare: the basic foil plus a streak of light every few seconds */
+  .frame-building .card.f-building.f-building.foil.foil-mythic:not(:hover), .frame-unit .card.f-unit.f-unit.foil.foil-mythic:not(:hover), .frame-spell .card.f-spell.f-spell.foil.foil-mythic:not(:hover) { filter:drop-shadow(0 0 7px #FF8080); }
   .card.foil.foil-ultra::after {
     background:
       linear-gradient(105deg, transparent 42%, rgba(255,255,255,0.95) 50%, transparent 58%),
@@ -389,11 +422,9 @@
     30%, 100% { background-position:0% 0, 0 0, var(--mx) var(--my); }
   }
   .card.foil.foil-ultra:hover::after { opacity:0.42; }
-  /* camera-pan sway; rotate/translate stack with the hover and foil tilt transforms */
-  #hand-row .card { rotate:calc(var(--lean, 0deg) * var(--give, 1)); translate:var(--drag-x, 0px) var(--drag-y, 0px); transform-origin:50% 40%; }
+  #hand-row .card { rotate:calc(var(--lean, 0deg) * var(--give, 1)); translate:var(--drag-x, 0px) var(--drag-y, 0px); transform-origin:50% 40%; will-change:transform; }
   #hand-row .card:nth-child(odd) { --give:0.82; }
   #hand-row .card:nth-child(even) { --give:1.15; }
-  /* touch: stop the browser claiming gestures on the map and hand */
   canvas, #hand-row .card { touch-action:none; -webkit-touch-callout:none; }
   @media (pointer:coarse) { body { -webkit-user-select:none; user-select:none; overscroll-behavior:none; } }
 </style>
@@ -574,25 +605,7 @@
   </div>
 </div>
 <script>
-  // phones and tablets: the main pointer is a finger. Touchscreen laptops don't match.
   if (matchMedia('(hover: none) and (pointer: coarse)').matches) document.getElementById('mobile-warn').style.display = 'flex';
-</script>
-<script>
-// See-through lines for the HTML cards, to match the map shader
-(() => {
-  const tile = (w, h, paint) => {
-    const c = document.createElement('canvas'); c.width = w; c.height = h;
-    const g = c.getContext('2d'); paint(g); return c.toDataURL();
-  };
-  const lines = tile(1, 3, g => { g.fillStyle = 'rgba(0,0,0,0.15)'; g.fillRect(0, 0, 1, 1); });
-  const img = (href, w, h, name) => `<feImage href="${href}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none"/><feTile result="${name}"/>`;
-  document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <filter id="card-crt" x="-15%" y="-25%" width="130%" height="150%" color-interpolation-filters="sRGB">
-      
-      ${img(lines, 1, 3, 'lines')}
-      <feComposite in="lines" in2="SourceGraphic" operator="atop"/>
-    </filter></svg><style>#hand-row, #shop-row, #chest-modal .mbox { filter:url(#card-crt); }</style>`);
-})();
 </script>
 </body>
 </html>

@@ -1,8 +1,7 @@
-// render.js — Isometric World Renderer, Elevation Sorting, 3x Bosses, Portals, Unit Drop-In, Props, Ghost Preview & Minimap
+// render.js — Isometric World Renderer, Baked Elevated Blocks, Sparse Sparkles, Glyph Atlas & Offscreen Alerts
 import { TILE, MAX_HEIGHT } from './data.js';
 import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
 
-// Flat fills only, so it works on the WebGL canvas: scorch, shockwave, fireball, debris, smoke
 function drawExplosion(ctx, ef, p, pt, ez) {
   const ART = window.ART, ELEV_PX = ART.ELEV_PX || 7;
   const tx = ef.x / TILE, ty = ef.y / TILE, k = ef.r * 0.707;
@@ -14,14 +13,13 @@ function drawExplosion(ctx, ef, p, pt, ez) {
     for (let i = 0; i < 6; i++) ctx[i ? 'lineTo' : 'moveTo'](x + Math.cos(i * Math.PI / 3) * w, y + Math.sin(i * Math.PI / 3) * h);
     ctx.closePath();
   };
-  const out = q => 1 - (1 - Math.min(1, q)) ** 3; // fast start, slow finish
+  const out = q => 1 - (1 - Math.min(1, q)) ** 3;
   const dot = (x, y, r, color, alpha) => {
     if (r <= 0 || alpha <= 0) return;
     ctx.globalAlpha = Math.min(1, alpha); ctx.fillStyle = color;
     hex(x, y, r, r); ctx.fill();
   };
 
-  // ground scorch and shockwave
   ctx.save(); if (ez) ctx.translate(0, -ez * ELEV_PX);
   ctx.globalAlpha = 0.35 * (1 - p);
   const g = isoPos(tx, ty, 0);
@@ -33,14 +31,12 @@ function drawExplosion(ctx, ef, p, pt, ez) {
   }
   ctx.restore();
 
-  // smoke
   if (p > 0.2) for (let i = 0; i < 9; i++) {
     const a = rand(i) * Math.PI * 2, d = rand(i + 20) * rx * 0.6, q = (p - 0.2) / 0.8;
     dot(pt.x + Math.cos(a) * d, pt.y + Math.sin(a) * d * 0.5 - q * (25 + rand(i + 40) * 30),
       rx * (0.12 + 0.14 * q), '#3f3f46', 0.6 * (1 - q) * Math.min(1, q * 4));
   }
 
-  // fireball: coloured outer, yellow middle, white core
   if (p < 0.5) {
     const q = p / 0.5, grow = out(q * 1.8), fade = 1 - q * q;
     for (let i = 0; i < 11; i++) {
@@ -52,7 +48,6 @@ function drawExplosion(ctx, ef, p, pt, ez) {
     dot(pt.x, pt.y - 10, rx * 0.4 * grow * (1 - q), '#ffffff', fade);
   }
 
-  // debris thrown up and out, falling back under gravity
   for (let i = 0; i < 18; i++) {
     const a = rand(i + 120) * Math.PI * 2, reach = rx * (0.5 + rand(i + 140) * 0.7);
     const q = Math.min(1, p / (0.6 + rand(i + 160) * 0.4));
@@ -62,7 +57,6 @@ function drawExplosion(ctx, ef, p, pt, ez) {
     hex(pt.x + Math.cos(a) * reach * out(q), pt.y + Math.sin(a) * reach * 0.5 * out(q) - lift, size * 0.75, size * 0.75); ctx.fill();
   }
 
-  // opening flash
   if (p < 0.12) dot(pt.x, pt.y - 8, rx * 0.75, '#ffffff', 0.8 * (1 - p / 0.12));
 }
 
@@ -78,7 +72,6 @@ export function isoToGridH(state, ix, iy) {
   return window.ART.isoToGrid(ix, iy);
 }
 
-// Econ popups ("+3 Gold", "-2 Wheat", "+45g!") swap the word for assets/<name>.png when it has loaded
 const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Gems|Faith|Steel|Fire Shards|Ice Shards|Lightning Shards|Water Shards)|(g)!)$/;
 function econIcon(text) {
   const m = ECON_RE.exec(text);
@@ -86,9 +79,7 @@ function econIcon(text) {
   return img ? { num: m[1].replace('+', ''), img } : null;
 }
 
-// Costs: outlined white text. Gains: colored text. Centered on (x, y). Icon replaces the resource word when available.
-// The outlined icon is built once per image, small, so a popup costs one cheap draw however big the file is
-const ICON_PX = 8; // picture pixels per world pixel: sharp even fully zoomed in on a hi-dpi screen
+const ICON_PX = 8;
 const ICON_BADGE = new WeakMap();
 function iconBadge(img, iw, h) {
   let c = ICON_BADGE.get(img);
@@ -120,10 +111,10 @@ function drawEconPopup(ctx, text, color, x, y) {
   const cw = tw + (econ ? iw + 2 : 0);
   const left = Math.round(x - cw / 2);
 
-  if (!isMinus) { // gains: colored text with a drop shadow
+  if (!isMinus) {
     ctx.fillStyle = '#060a0d'; ctx.fillText(label, left + 1, y + 1);
     ctx.fillStyle = color;
-  } else { // costs: white with a dark outline; the fill covers the outline's inner half
+  } else {
     ctx.strokeStyle = '#091015'; ctx.lineWidth = 2; ctx.lineJoin = 'round';
     ctx.strokeText(label, left, y);
     ctx.fillStyle = '#ffffff';
@@ -159,8 +150,6 @@ function isoSort(items) {
     return Math.abs(da) > 0.01 ? da : (a.cy - a.cx) - (b.cy - b.cx);
   });
 
-  // Track box indices (buildings, terrain blocks, props, monuments, portals) so units
-  // rely on plain depth sorting against each other and only run box tests against boxes.
   const boxIdx = [], boxPos = new Int32Array(n);
   for (let i = 0; i < n; i++) {
     boxPos[i] = boxIdx.length;
@@ -178,7 +167,7 @@ function isoSort(items) {
   function visit(i) {
     if (vis[i]) return;
     vis[i] = 1;
-    const a = items[i], ad = a.d;
+    const a = items[i], ad = a.d, isEb = a.kind === 'eb';
     if (!a.isBox) {
       const bp = boxPos[i];
       for (let k = bp - 1; k >= 0; k--) {
@@ -193,10 +182,10 @@ function isoSort(items) {
       }
     } else {
       for (let j = i - 1; j >= 0 && ad - items[j].d <= 14; j--) {
-        if (!vis[j] && isBehind(items[j], a)) visit(j);
+        if ((!isEb || items[j].kind !== 'eb') && !vis[j] && isBehind(items[j], a)) visit(j);
       }
       for (let j = i + 1; j < n && items[j].d - ad <= 14; j++) {
-        if (!vis[j] && isBehind(items[j], a)) visit(j);
+        if ((!isEb || items[j].kind !== 'eb') && !vis[j] && isBehind(items[j], a)) visit(j);
       }
     }
     out.push(a);
@@ -205,6 +194,7 @@ function isoSort(items) {
   return out;
 }
 
+const PX_CHARS = '0123456789-+';
 const PX_FONT = {
   '0':['.##.','#..#','#..#','#..#','.##.'], '1':['.##.','#.#.','..#.','..#.','####'],
   '2':['###.','...#','.##.','#...','####'], '3':['###.','...#','.##.','...#','###.'],
@@ -213,35 +203,59 @@ const PX_FONT = {
   '8':['.##.','#..#','.##.','#..#','.##.'], '9':['.##.','#..#','.###','...#','###.'],
   '-':['....','....','###.','....','....'], '+':['....','..#.','.###','..#.','....']
 };
-function drawPixelNum(g, str, cx, cy, sz, col) {
-  const totalW = str.length * 5 * sz - sz, x0 = cx - totalW / 2, y0 = cy - 2.5 * sz, pad = sz * 0.75;
-  g.fillStyle = '#09050a';
-  for (let i = 0; i < str.length; i++) {
-    const gl = PX_FONT[str[i]]; if (!gl) continue;
-    for (let r = 0; r < 5; r++) for (let c = 0; c < 4; c++) if (gl[r][c] === '#') g.fillRect(x0 + (i * 5 + c) * sz - pad, y0 + r * sz - pad, sz + pad * 2, sz + pad * 2);
+const GLYPH_ATLAS = new Map();
+function getGlyphAtlas(col) {
+  let atlas = GLYPH_ATLAS.get(col);
+  if (atlas) return atlas;
+  const S = 4, CELL = 8, CS = CELL * S;
+  atlas = document.createElement('canvas');
+  atlas.width = PX_CHARS.length * CS;
+  atlas.height = CS;
+  const g = atlas.getContext('2d');
+  g.scale(S, S);
+  const pad = 0.75;
+  for (let i = 0; i < PX_CHARS.length; i++) {
+    const gl = PX_FONT[PX_CHARS[i]], ox = i * CELL + 1, oy = 1;
+    g.fillStyle = '#09050a';
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 4; c++) if (gl[r][c] === '#') g.fillRect(ox + c - pad, oy + r - pad, 1 + pad * 2, 1 + pad * 2);
+    g.fillStyle = col;
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 4; c++) if (gl[r][c] === '#') g.fillRect(ox + c, oy + r, 1, 1);
   }
-  g.fillStyle = col;
-  for (let i = 0; i < str.length; i++) {
-    const gl = PX_FONT[str[i]]; if (!gl) continue;
-    for (let r = 0; r < 5; r++) for (let c = 0; c < 4; c++) if (gl[r][c] === '#') g.fillRect(x0 + (i * 5 + c) * sz, y0 + r * sz, sz, sz);
-  }
+  GLYPH_ATLAS.set(col, atlas);
+  return atlas;
 }
 
-// ---- Deep space behind the islands: pixel nebula and stars, painted once and then tiled ----
+function drawPixelNum(g, str, cx, cy, sz, col) {
+  const atlas = getGlyphAtlas(col);
+  const totalW = str.length * 5 * sz - sz, x0 = cx - totalW / 2, y0 = cy - 2.5 * sz;
+  const prevS = g.imageSmoothingEnabled;
+  g.imageSmoothingEnabled = false;
+  const dw = 8 * sz;
+  for (let i = 0; i < str.length; i++) {
+    const idx = PX_CHARS.indexOf(str[i]);
+    if (idx < 0) continue;
+    g.drawImage(atlas, idx * 32, 0, 32, 32, x0 + (i * 5 - 1) * sz, y0 - sz, dw, dw);
+  }
+  g.imageSmoothingEnabled = prevS;
+}
+
+// ---- Deep space behind the islands: pixel nebula and pre-baked bright stars ----
 const SKY = 384, SKY_PX = 3;
 let sky = null;
 const rnd = (x, y) => { const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return v - Math.floor(v); };
-function noise(x, y, cells, seed) { // wraps at the tile edge, so there are no seams
+function noise(x, y, cells, seed) {
   const fx = x / SKY * cells, fy = y / SKY * cells, ix = Math.floor(fx), iy = Math.floor(fy);
   const sx = (fx - ix) ** 2 * (3 - 2 * (fx - ix)), sy = (fy - iy) ** 2 * (3 - 2 * (fy - iy));
   const at = (a, b) => rnd(a % cells + seed, b % cells + seed);
   return (at(ix, iy) * (1 - sx) + at(ix + 1, iy) * sx) * (1 - sy) + (at(ix, iy + 1) * (1 - sx) + at(ix + 1, iy + 1) * sx) * sy;
 }
+const BRIGHT = [[250,100,17,'#4a7ee0'], [128,44,9,'#4a7ee0'], [196,190,6,'#7fc4f0'], [316,176,5,'#4a7ee0'], [96,226,4,'#d8649c'],
+  [293,268,4,'#f2a6cc'], [271,316,3,'#d8649c'], [80,62,3,'#4a7ee0'], [344,346,4,'#a84878'], [40,330,2,'#4a7ee0']];
+
 function makeSky() {
   const dust = document.createElement('canvas'); dust.width = dust.height = SKY;
   const g = dust.getContext('2d');
-  const near = d => Math.abs(d) > SKY / 2 ? SKY - Math.abs(d) : Math.abs(d); // wraps, so tiles join
-  // faint clumps of dust: [x, y, radius, colour]
+  const near = d => Math.abs(d) > SKY / 2 ? SKY - Math.abs(d) : Math.abs(d);
   const clumps = [[30,110,60,'176,92,140'], [55,200,48,'52,124,184'], [300,215,55,'52,124,184'], [285,280,72,'176,92,140'], [240,320,52,'160,88,132']];
   for (let y = 0; y < SKY; y += 2) for (let x = 0; x < SKY; x += 2) {
     const n = noise(x, y, 16, 11) * 0.65 + noise(x, y, 48, 47) * 0.35;
@@ -256,16 +270,32 @@ function makeSky() {
     g.fillStyle = tints[Math.floor(rnd(i, 4) * tints.length)]; g.globalAlpha = 0.35 + rnd(i, 3) * 0.65;
     g.fillRect((Math.floor(x) + SKY) % SKY, (Math.floor(y) + SKY) % SKY, 1, 1);
   };
-  for (let i = 0; i < 70; i++) dot(rnd(i, 1) * SKY, rnd(i, 2) * SKY, i); // loose dots
-  for (let i = 70; i < 230; i++) { // dots gathered in the dust
+  for (let i = 0; i < 70; i++) dot(rnd(i, 1) * SKY, rnd(i, 2) * SKY, i);
+  for (let i = 70; i < 230; i++) {
     const [cx, cy, r] = clumps[i % clumps.length], a = rnd(i, 5) * Math.PI * 2, d = rnd(i, 6) * r * 0.8;
     dot(cx + Math.cos(a) * d, cy + Math.sin(a) * d, i);
   }
-  return { dust };
+  const stars = BRIGHT.map(([sx, sy, arm, col]) => {
+    const c = document.createElement('canvas'); c.width = c.height = arm * 2 + 1;
+    const sg = c.getContext('2d'), m = arm;
+    sg.fillStyle = col;
+    for (let k = 1; k <= arm; k++) {
+      sg.globalAlpha = 1 - (k - 1) / arm;
+      sg.fillRect(m, m - k, 1, 1); sg.fillRect(m, m + k, 1, 1);
+      if (k <= arm * 0.65) { sg.fillRect(m - k, m, 1, 1); sg.fillRect(m + k, m, 1, 1); }
+    }
+    sg.globalAlpha = 1;
+    if (arm > 8) {
+      sg.fillStyle = '#a9d4ff'; sg.fillRect(m - 3, m, 7, 1); sg.fillRect(m, m - 3, 1, 7);
+      sg.fillStyle = '#eef4ff'; sg.fillRect(m - 2, m, 5, 1); sg.fillRect(m, m - 2, 1, 5); sg.fillRect(m - 1, m - 1, 3, 3);
+    } else {
+      sg.fillStyle = '#eef4ff'; sg.fillRect(m, m, 1, 1);
+    }
+    return { c, sx, sy, arm, sz: (arm * 2 + 1) * SKY_PX };
+  });
+  return { dust, stars };
 }
-// cross-shaped stars: [x, y, arm length, glow colour], in tile pixels
-const BRIGHT = [[250,100,17,'#4a7ee0'], [128,44,9,'#4a7ee0'], [196,190,6,'#7fc4f0'], [316,176,5,'#4a7ee0'], [96,226,4,'#d8649c'],
-  [293,268,4,'#f2a6cc'], [271,316,3,'#d8649c'], [80,62,3,'#4a7ee0'], [344,346,4,'#a84878'], [40,330,2,'#4a7ee0']];
+
 function drawSpace(ctx, cam, viewW, viewH) {
   sky ||= makeSky();
   const U = SKY_PX, size = SKY * U, smooth = ctx.imageSmoothingEnabled, t = performance.now() / 1000;
@@ -274,33 +304,18 @@ function drawSpace(ctx, cam, viewW, viewH) {
   const ox = wrap(-cam.x * cam.zoom * 0.06), oy = wrap(-cam.y * cam.zoom * 0.06);
   for (let x = ox - size; x < viewW; x += size) for (let y = oy - size; y < viewH; y += size) {
     ctx.drawImage(sky.dust, x, y, size, size);
-    BRIGHT.forEach(([sx, sy, arm, col], i) => {
-      const px = x + sx * U, py = y + sy * U, reach = arm * U;
-      if (px < -reach || px > viewW + reach || py < -reach || py > viewH + reach) return;
-      const pulse = 0.75 + 0.25 * Math.sin(t * (0.8 + rnd(i, 9)) + i * 2.1);
-      ctx.fillStyle = col;
-      for (let k = 1; k <= arm; k++) { // arms fade toward their tips; upright ones are longer
-        ctx.globalAlpha = pulse * (1 - (k - 1) / arm);
-        ctx.fillRect(px, py - k * U, U, U); ctx.fillRect(px, py + k * U, U, U);
-        if (k <= arm * 0.65) { ctx.fillRect(px - k * U, py, U, U); ctx.fillRect(px + k * U, py, U, U); }
-      }
-      ctx.globalAlpha = pulse;
-      if (arm > 8) { // the big one gets a fatter core and a pale blue ring
-        ctx.fillStyle = '#a9d4ff';
-        ctx.fillRect(px - 3 * U, py, 7 * U, U); ctx.fillRect(px, py - 3 * U, U, 7 * U);
-        ctx.fillStyle = '#eef4ff';
-        ctx.fillRect(px - 2 * U, py, 5 * U, U); ctx.fillRect(px, py - 2 * U, U, 5 * U); ctx.fillRect(px - U, py - U, 3 * U, 3 * U);
-      } else {
-        ctx.fillStyle = '#eef4ff'; ctx.fillRect(px, py, U, U);
-      }
-    });
+    for (let i = 0; i < sky.stars.length; i++) {
+      const st = sky.stars[i], px = x + st.sx * U, py = y + st.sy * U, reach = st.arm * U;
+      if (px < -reach || px > viewW + reach || py < -reach || py > viewH + reach) continue;
+      ctx.globalAlpha = 0.75 + 0.25 * Math.sin(t * (0.8 + rnd(i, 9)) + i * 2.1);
+      ctx.drawImage(st.c, px - reach, py - reach, st.sz, st.sz);
+    }
   }
   ctx.globalAlpha = 1;
   ctx.imageSmoothingEnabled = smooth;
 }
 
-// ---- Glints that blink on water ----
-// water twinkles often; dry ground gets a much rarer one (share of tiles, cycles per second, lit part of a cycle)
+// ---- Glints that blink on water & void edges (iterates sparse pre-computed chunk lists) ----
 const TWINKLE = { water: [0.16, 0.6, 0.3], land: [0.02, 0.12, 0.4] };
 
 function drawTwinkle(ctx, state, col, r, t) {
@@ -315,49 +330,30 @@ function drawTwinkle(ctx, state, col, r, t) {
   if (state.water[r][col]) {
     ctx.globalAlpha = Math.sin(k * Math.PI);
     ctx.fillRect(p.x - 1, p.y - 0.5, 2, 1);
-    if (k > 0.33 && k < 0.66) ctx.fillRect(p.x - 0.5, p.y - 2, 1, 4); // brief cross at its brightest
+    if (k > 0.33 && k < 0.66) ctx.fillRect(p.x - 0.5, p.y - 2, 1, 4);
   } else {
-    // like a star: eases in, lingers while wavering a little, eases out
     const glow = Math.min(1, Math.min(k, 1 - k) * 4) * (0.75 + 0.25 * Math.sin(t * 7 + h * 500));
     ctx.globalAlpha = glow;
     ctx.fillRect(p.x - 1, p.y - 0.5, 2, 1);
-    ctx.globalAlpha = glow * 0.45; // faint arms that stay with it
+    ctx.globalAlpha = glow * 0.45;
     ctx.fillRect(p.x - 0.5, p.y - 2, 1, 4);
   }
-  ctx.globalAlpha = 1;
 }
 
-// edges over the void: extra glints on the white line, and motes that drift off it
-const EDGES = [ // neighbour, the side's two corners, outward direction on screen
+const EDGES = [
   [0, -1, 0, 0, 1, 0, 0.45, -0.89], [1, 0, 1, 0, 1, 1, 0.45, 0.89],
   [0, 1, 0, 1, 1, 1, -0.45, 0.89], [-1, 0, 0, 0, 0, 1, -0.45, -0.89]
 ];
-
-function drawVoidSparks(ctx, state, elevPx, col, r, t) {
-  if (!state.land[r]?.[col]) return;
-  for (let i = 0; i < 4; i++) {
-    const [nx, ny, ax, ay, bx, by, ox, oy] = EDGES[i];
-    if (state.land[r + ny]?.[col + nx]) continue;
-    const z = getHeight(state, col, r);
-    // the two front sides have walls, so their edge is at the foot of the wall
-    const drop = i === 1 || i === 2 ? Math.max(z < 3 ? 20 : 14, z * elevPx) : 0;
-    const a = isoPos(col + ax, r + ay, z), b = isoPos(col + bx, r + by, z);
-    drawGlints(ctx, t, col * 4 + i, r, a, b, drop, ox, oy);
-    drawMotes(ctx, t, col * 4 + i, r, a, b, drop, ox, oy);
-  }
-}
-
 const chance = n => { const v = Math.sin(n) * 43758.5453; return v - Math.floor(v); };
 
-// glints land anywhere in a loose band around the edge, somewhere new each time
 function drawGlints(ctx, t, ex, ey, a, b, drop, ox, oy) {
-  const edge = ex * 269.5 + ey * 183.3, count = Math.floor(chance(edge) * 3); // 0 to 2 per side
+  const edge = ex * 269.5 + ey * 183.3, count = Math.floor(chance(edge) * 3);
   for (let n = 0; n < count; n++) {
     const own = edge + n * 61.3;
     const clock = t * (0.15 + chance(own + 1) * 0.2) + chance(own + 2), trip = Math.floor(clock), phase = (clock - trip) / 0.45;
     if (phase > 1) continue;
     const roll = k => chance(own + (trip % 997) * 23.17 + k);
-    const u = roll(3), out = (roll(4) - 0.4) * 24; // from a little inside the edge to well outside it
+    const u = roll(3), out = (roll(4) - 0.4) * 24;
     const x = a.x + (b.x - a.x) * u + ox * out + (roll(5) - 0.5) * 8;
     const y = a.y + (b.y - a.y) * u + drop + oy * out + (roll(6) - 0.5) * 8;
     const arm = 0.8 + roll(7);
@@ -367,39 +363,53 @@ function drawGlints(ctx, t, ex, ey, a, b, drop, ox, oy) {
   }
 }
 
-// each mote re-rolls its start, reach, size and drift every time it respawns, so no two trips match
 function drawMotes(ctx, t, ex, ey, a, b, drop, ox, oy) {
-  const edge = ex * 127.1 + ey * 311.7, count = Math.floor(chance(edge) * 4); // 0 to 3 per side
+  const edge = ex * 127.1 + ey * 311.7, count = Math.floor(chance(edge) * 4);
   for (let n = 0; n < count; n++) {
     const own = edge + n * 74.7;
     const clock = t * (0.08 + chance(own + 1) * 0.22) + chance(own + 2), trip = Math.floor(clock), life = clock - trip;
     const roll = k => chance(own + (trip % 997) * 19.19 + k);
-    const u = roll(3), far = life * (8 + roll(4) ** 2 * 34); // mostly short hops, a few long ones
+    const u = roll(3), far = life * (8 + roll(4) ** 2 * 34);
     const sway = Math.sin(life * (3 + roll(5) * 8) + roll(6) * 6.28) * (0.5 + roll(7) * 3.5) * life;
     const size = 0.8 + roll(8) ** 2 * 1.7;
-    const out = far + (roll(11) - 0.5) * 12; // not every mote starts right on the line
+    const out = far + (roll(11) - 0.5) * 12;
     const x = a.x + (b.x - a.x) * u + ox * out - oy * sway;
-    const y = a.y + (b.y - a.y) * u + drop + oy * out + ox * sway - life * life * roll(9) * 9; // some float upward
+    const y = a.y + (b.y - a.y) * u + drop + oy * out + ox * sway - life * life * roll(9) * 9;
     ctx.globalAlpha = Math.sin(life * Math.PI) * (0.35 + roll(10) * 0.6);
     ctx.fillRect(x - size / 2, y - size / 2, size, size);
   }
 }
 
-function drawSparkles(ctx, state, ART, x0, y0, x1, y1) {
-  const c = [ART.isoToGrid(x0, y0), ART.isoToGrid(x1, y0), ART.isoToGrid(x0, y1 + 40), ART.isoToGrid(x1, y1 + 40)];
-  const range = (k, max) => [Math.max(0, Math.floor(Math.min(...c.map(p => p[k])))), Math.min(max - 1, Math.ceil(Math.max(...c.map(p => p[k]))))];
-  const [gx0, gx1] = range('gx', state.cols), [gy0, gy1] = range('gy', state.rows), t = performance.now() / 1000;
-  for (let r = gy0; r <= gy1; r++) for (let col = gx0; col <= gx1; col++) {
-    drawTwinkle(ctx, state, col, r, t);
-    ctx.fillStyle = '#e0fbff';
-    drawVoidSparks(ctx, state, ART.ELEV_PX || 7, col, r, t);
+function drawSparkles(ctx, state, ART, visChunks) {
+  const t = performance.now() / 1000, elevPx = ART.ELEV_PX || 7;
+  for (let c = 0; c < visChunks.length; c++) {
+    const tw = visChunks[c].twinkles;
+    for (let i = 0; i < tw.length; i += 2) drawTwinkle(ctx, state, tw[i], tw[i + 1], t);
+  }
+  ctx.fillStyle = '#e0fbff';
+  for (let c = 0; c < visChunks.length; c++) {
+    const ve = visChunks[c].voidEdges;
+    for (let i = 0; i < ve.length; i += 3) {
+      const col = ve[i], r = ve[i + 1], mask = ve[i + 2];
+      if (!state.land[r]?.[col]) continue;
+      const z = getHeight(state, col, r);
+      for (let ei = 0; ei < 4; ei++) {
+        if (!(mask & (1 << ei))) continue;
+        const [nx, ny, ax, ay, bx, by, ox, oy] = EDGES[ei];
+        if (state.land[r + ny]?.[col + nx]) continue;
+        const drop = ei === 1 || ei === 2 ? Math.max(z < 3 ? 20 : 14, z * elevPx) : 0;
+        const a = isoPos(col + ax, r + ay, z), b = isoPos(col + bx, r + by, z);
+        drawGlints(ctx, t, col * 4 + ei, r, a, b, drop, ox, oy);
+        drawMotes(ctx, t, col * 4 + ei, r, a, b, drop, ox, oy);
+      }
+    }
   }
   ctx.globalAlpha = 1;
 }
 
 export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, paused, lastErr }) {
   const ART = window.ART, ELEV_PX = ART.ELEV_PX || 7;
-  const dpr = 1; // keep in step with resizeCanvas in game.js
+  const dpr = 1;
   const vw = viewW / cam.zoom, vh = viewH / cam.zoom, effZoom = cam.zoom * dpr;
   if (window.SFX) window.SFX.setCamera(cam.x + vw / 2, cam.y + vh / 2, vw, vh);
 
@@ -411,7 +421,6 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
   let rotHintPos = null;
   ctx.save();
   ctx.scale(cam.zoom, cam.zoom); ctx.translate(-cam.x, -cam.y);
-  // screen shake from the strongest live explosion
   let shake = 0;
   for (const ef of state.effects) {
     if (ef.type !== 'boom' || ef.owner !== state.myId || ef.t >= 0.25) continue;
@@ -422,30 +431,17 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
   ART.drawTerrain(ctx, cam.x, cam.y, vw, vh);
 
   const x0 = cam.x - 110, x1 = cam.x + vw + 110, y0 = cam.y - 90, y1 = cam.y + vh + 140;
+  const visChunks = ART.getVisibleChunks ? ART.getVisibleChunks(cam.x - 80, cam.y - 80, vw + 160, vh + 240) : [];
   const items = [];
 
-  if (ART.drawElevBlock && state.heights) {
-    const cA = ART.isoToGrid(x0, y0), cB = ART.isoToGrid(x1, y0), cC = ART.isoToGrid(x0, y1 + 60), cD = ART.isoToGrid(x1, y1 + 60);
-    const gxMin = Math.max(0, (Math.floor(Math.min(cA.gx, cB.gx, cC.gx, cD.gx)) - 2) & ~1);
-    const gxMax = Math.min(state.cols - 2, Math.ceil(Math.max(cA.gx, cB.gx, cC.gx, cD.gx)) + 2);
-    const gyMin = Math.max(0, (Math.floor(Math.min(cA.gy, cB.gy, cC.gy, cD.gy)) - 2) & ~1);
-    const gyMax = Math.min(state.rows - 2, Math.ceil(Math.max(cA.gy, cB.gy, cC.gy, cD.gy)) + 2);
-    for (let r = gyMin; r <= gyMax; r += 2) for (let col = gxMin; col <= gxMax; col += 2) {
-      if (!state.land[r]?.[col]) continue;
-      const bz = state.heights[r][col];
-      let needDyn = bz >= 3;
-      if (!needDyn) {
-        for (let dy = 0; dy <= 6 && !needDyn; dy += 2) {
-          for (let dx = 0; dx <= 6; dx += 2) {
-            if ((dx === 0 && dy === 0) || dx + dy > 10) continue;
-            const rx = col - dx, ry = r - dy;
-            if (rx >= 0 && ry >= 0 && state.land[ry]?.[rx] && state.heights[ry][rx] >= 3) {
-              if (!state.land[ry + 2]?.[rx] || !state.land[ry]?.[rx + 2]) { needDyn = true; break; }
-            }
-          }
-        }
+  if (ART.drawElevSlot && state.heights && visChunks.length) {
+    for (let c = 0; c < visChunks.length; c++) {
+      const ch = visChunks[c], db = ch.dynBlocks;
+      for (let i = 0; i < db.length; i++) {
+        const b = db[i];
+        if (b.wx + b.ww < x0 || b.wx > x1 || b.wy + b.wh < y0 || b.wy > y1) continue;
+        items.push({ kind:'eb', x1:b.col, y1:b.r, x2:b.col + 2, y2:b.r + 2, z1:0, z2:b.z, cx:b.col + 1, cy:b.r + 1, cz:b.z * 0.5, ch, b });
       }
-      if (needDyn) items.push({ kind:'eb', x1:col, y1:r, x2:col + 2, y2:r + 2, z1:0, z2:bz, cx:col + 1, cy:r + 1, cz:bz * 0.5, col, r });
     }
   }
 
@@ -485,7 +481,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
 
   for (const it of isoSort(items)) {
     if (it.kind === 'eb') {
-      ART.drawElevBlock(ctx, it.col, it.r, effZoom);
+      ART.drawElevSlot(ctx, it.ch, it.b);
     } else if (it.kind === 'pr') {
       const pr = it.obj;
       ctx.save(); if (it.pz) ctx.translate(0, -it.pz * ELEV_PX);
@@ -585,8 +581,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       }
     }
   }
-  // twinkles go over the finished scene: ground, walls, trees, buildings and units
-  drawSparkles(ctx, state, ART, cam.x, cam.y, cam.x + vw, cam.y + vh);
+  drawSparkles(ctx, state, ART, visChunks);
 
   if (dragCard && dragCard.mode === 'play' && data.CARDS[dragCard.id] && mouse.gx >= 0 && mouse.gx < state.cols && mouse.gy >= 0 && mouse.gy < state.rows) {
     const c = data.CARDS[dragCard.id];
@@ -675,7 +670,6 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     if (ef.type === 'arrows') {
       ctx.save(); ctx.lineCap = 'round';
       for (let i = 0; i < 28; i++) {
-        // scattered evenly over the circle, each starting at a slightly different moment
         const a = i * 2.4 + ef.seed, d = Math.sqrt((i + 0.5) / 28) * ef.rad, f = (p - (i % 7) * 0.05) / 0.65;
         if (f < 0) continue;
         const wx = ef.x + Math.cos(a) * d, wy = ef.y + Math.sin(a) * d;
@@ -695,7 +689,6 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     const pad = ef.type === 'ring' ? (ef.r || 2) * 32 : ef.type === 'beacon' ? 220 : ef.type === 'boom' ? ef.r * 48 + 90 : 90;
     if (pt.x < x0 - pad || pt.x > x1 + pad || pt.y < y0 - pad || pt.y > y1 + pad) continue;
 
-    // Econ popups stay solid for 80% of their life, then fade over the last 20%
     const isEcon = ef.type === 'rtxt' || (ef.type === 'text' && ECON_RE.test(ef.text));
     ctx.save(); ctx.globalAlpha = isEcon ? Math.max(0, Math.min(1, (1 - p) / 0.2)) : ef.type === 'dmg' ? Math.min(1, (1 - p) * 1.6) : (1 - p);
     if (ef.type === 'boom') {
@@ -720,7 +713,6 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       drawPixelNum(ctx, ef.text, pt.x + ef.vx * ef.t + ((ef.scary && ef.big) ? Math.sin(ef.t * 60) * 1.1 : 0), pt.y - ef.z - (Math.sin(p * Math.PI) * 14 + p * 8), ef.big ? (ef.scary ? 1.55 : 1.45) : (ef.scary ? 1.25 : 1.1), ef.color);
       ctx.holdText?.(false);
     } else if (isEcon) {
-      // random offset picked once per popup, so it doesn't shake while rising
       ef._jx ??= (Math.random() - 0.5) * 20;
       ef._jy ??= (Math.random() - 0.5) * 6;
       const lift = ef.type === 'rtxt' ? 26 + (ef.oy || 0) + ef.t * 18 : 28 + ef.t * 20;
@@ -757,7 +749,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     ctx.fillText(txt, bx + boxW / 2, by + 16);
   }
 
-if (state.time < 10 && !state.towerBonus?.[state.myId] && state.mapTowers?.length) {
+  if (state.time < 10 && !state.towerBonus?.[state.myId] && state.mapTowers?.length) {
     const anchor = state.myId === 1 ? state.p1Start : state.p2Start;
     if (anchor) {
       let bestMt = null, bestD = Infinity;
@@ -816,10 +808,10 @@ if (state.time < 10 && !state.towerBonus?.[state.myId] && state.mapTowers?.lengt
     ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left'; ctx.fillText('ERR: ' + lastErr, 24, 34 + (window.TOP_INSET || 0));
   }
 }
-// ---- Endless: point at off-screen Crystals that are taking damage ----
+
 const ALERT_MS = 3000;
 let alertState = null;
-const crystalHp = new Map(); // id -> { hp, until }
+const crystalHp = new Map();
 
 function drawCrystalAlerts(ctx, state, cam, viewW, viewH) {
   if (state.gameMode !== 'defense') return;
@@ -834,8 +826,7 @@ function drawCrystalAlerts(ctx, state, cam, viewW, viewH) {
     if (now > seen.until) continue;
     const gx = b.gx + b.w / 2, gy = b.gy + b.h / 2, pt = isoPos(gx, gy, getHeight(state, Math.floor(gx), Math.floor(gy)));
     const sx = (pt.x - cam.x) * cam.zoom, sy = (pt.y - cam.y) * cam.zoom;
-    if (sx >= 0 && sx <= viewW && sy >= 0 && sy <= viewH) continue; // on screen already
-    // slide the badge from the middle toward the Crystal until it meets the margin
+    if (sx >= 0 && sx <= viewW && sy >= 0 && sy <= viewH) continue;
     const dx = sx - cx, dy = sy - cy;
     const k = Math.min((cx - 48) / Math.max(1, Math.abs(dx)), (bottom - top) / 2 / Math.max(1, Math.abs(dy)));
     const x = cx + dx * k, y = cy + dy * k, a = Math.atan2(dy, dx), pulse = 1 + Math.sin(now / 130) * 0.08;
@@ -847,7 +838,7 @@ function drawCrystalAlerts(ctx, state, cam, viewW, viewH) {
     ctx.save();
     ctx.fillStyle = '#dc2626';
     shape(Array.from({ length: 28 }, (_, i) => at(i / 28 * Math.PI * 2, 18)));
-    shape([at(a, 36), at(a - 0.4, 23), at(a + 0.4, 23)]); // the delta
+    shape([at(a, 36), at(a - 0.4, 23), at(a + 0.4, 23)]);
     ctx.fillStyle = '#ffffff'; ctx.font = 'bold 24px "Quantico", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
     ctx.fillText('!', x, y + 8);
     ctx.restore();

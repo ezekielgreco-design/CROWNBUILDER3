@@ -1,4 +1,4 @@
-// art.js — 3D Cubed Height Terrain, Hanging Islands, Waterfalls, Ice Cube Freeze, Crystal/Portal Art, Vein Cover & 2x Chunked Cache
+// art.js — 3D Cubed Height Terrain, Pre-Baked Elevated Block Atlases, Sparse Sparkle Lists & Chunked Cache
 window.ART = (() => {
   const ISO_W = 28, ISO_H = 14, ELEV_PX = 19;
   let COLS = 370, ROWS = 244, OX = ROWS * (ISO_W / 2), OY = 70;
@@ -7,7 +7,7 @@ window.ART = (() => {
   const TERRAIN_KEYS = [
     'grass1','grass2','grass3','grass4','road1','road2','water1','water2',
     'rock1','rock2','tree1','tree2','ruin1','ruin2',
-    'goldvein' // listed here so the chunks redraw once it loads
+    'goldvein'
   ];
   const KEYS = [
     ...TERRAIN_KEYS,
@@ -16,20 +16,27 @@ window.ART = (() => {
     'farm','mine','quarry','windmill','wall','barracks','range','stable','siegeworks','airship_yard',
     'forge','clockwork','watchtower','shrine','estate','spire','maptower','sanctum','monolith','midas','chest',
     'crystal','portal','wizardhome','hauntedtree','barrage','banner','repair','frost_nova','chronomancer','pot_of_greed','change',
-    'gold','wheat','stone','lumber','charge','apple','gem','faith','steel','fireshard','iceshard','lightningshard','watershard' // econ popup icons
+    'gold','wheat','stone','lumber','charge','apple','gem','faith','steel','fireshard','iceshard','lightningshard','watershard'
   ];
 
   const IMG = {}, MASK_CACHE = {}, OUTLINE_CACHE = {}, MIP_CACHE = {};
   const chunkCache = new Map();
-  const CHUNK_TILES = 20, CHUNK_SCALE = 2, CHUNK_PAD = 72, MIN_CHUNKS = 36;
-  let maxChunks = MIN_CHUNKS; // grows with the number of terrain pieces on screen
+  const CHUNK_TILES = 20, CHUNK_SCALE = 2, CHUNK_PAD = 72, MIN_CHUNKS = 96;
+  const EDGE_DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  let maxChunks = MIN_CHUNKS;
   let lastTerrain = null, curHeights = null, curDepths = null, rebuildTimer = null;
-  let terrainLoadVer = 0, poolVer = -1, cachedPools = null, onDropCanvas = null, SHADOW_CVS = null;
+  let terrainLoadVer = 0, spriteVer = 0, poolVer = -1, cachedPools = null, onDropCanvas = null, SHADOW_CVS = null;
 
   function setTextureDropper(fn) { onDropCanvas = fn; }
 
+  function dropChunkTextures(ch) {
+    if (!ch || !onDropCanvas) return;
+    if (ch.cvs) onDropCanvas(ch.cvs);
+    if (ch.elevCvs) onDropCanvas(ch.elevCvs);
+  }
+
   function clearChunks() {
-    if (onDropCanvas) for (const ch of chunkCache.values()) if (ch?.cvs) onDropCanvas(ch.cvs);
+    for (const ch of chunkCache.values()) dropChunkTextures(ch);
     chunkCache.clear();
   }
 
@@ -49,6 +56,7 @@ window.ART = (() => {
     const im = new Image(); im.ok = false;
     im.onload = () => {
       im.ok = im.naturalWidth > 0;
+      spriteVer++;
       if (im.ok && TERRAIN_SET.has(k)) { terrainLoadVer++; scheduleRebuild(); }
     };
     im.src = `assets/${k}.png`;
@@ -64,6 +72,7 @@ window.ART = (() => {
   for (const k of KEYS) ensureSprite(k);
   const hasImg = k => { const im = ensureSprite(k); return !!(im && im.ok); };
   const getIcon = k => hasImg(k) ? IMG[k] : null;
+  const getSpriteVer = () => spriteVer;
 
   function getTerrainPools() {
     if (cachedPools && poolVer === terrainLoadVer) return cachedPools;
@@ -168,7 +177,7 @@ window.ART = (() => {
 
   function teamCols(owner, isWave = false) {
     if (owner === LOCAL_OWNER) return { main:'#38bdf8', glow:'#a5f3fc', dark:'#0e7490' };
-    if (window.CO_OP && owner < 3) return { main:'#a78bfa', glow:'#ddd6fe', dark:'#5b21b6' }; // your partner
+    if (window.CO_OP && owner < 3) return { main:'#a78bfa', glow:'#ddd6fe', dark:'#5b21b6' };
     if (owner === 1 || owner === 2 || (owner === 3 && isWave)) return { main:'#fb7185', glow:'#fecdd3', dark:'#9f1239' };
     return { main:'#d97706', glow:'#fde68a', dark:'#78350f' };
   }
@@ -321,9 +330,7 @@ window.ART = (() => {
     return { drawLeft, drawRight };
   }
 
-  // thin white edge wherever terrain meets the void
   const VOID_LINE = '#ffffff', VOID_LINE_W = 1;
-  // thin black edge where a drawn wall meets a ground tile
   const WALL_LINE = 'rgba(0,0,0,0.7)', WALL_LINE_W = 1;
   function wallLine(g, ax, ay, bx, by) {
     g.strokeStyle = WALL_LINE; g.lineWidth = WALL_LINE_W;
@@ -370,7 +377,6 @@ window.ART = (() => {
       if (rocks[sy][sx]) drawIsoPoly(g, sx, sy, 1, 1, 'rgba(28,44,44,0.45)', null);
     }
     const southWall = !land[r + span]?.[col], eastWall = !land[r]?.[col + span];
-    // height cues: higher ground is warmer and lighter, with a pale rim where the ground behind is lower
     const level = curHeights?.[r]?.[col] ?? 2;
     if (subs.length) {
       const n = gridToIso(col, r), e = gridToIso(col + span, r), so = gridToIso(col + span, r + span), w = gridToIso(col, r + span);
@@ -378,18 +384,15 @@ window.ART = (() => {
         g.fillStyle = `rgba(255,238,200,${Math.min(0.36, (level - 2) * 0.08)})`;
         g.beginPath(); g.moveTo(n.x, n.y); g.lineTo(e.x, e.y); g.lineTo(so.x, so.y); g.lineTo(w.x, w.y); g.closePath(); g.fill();
       }
-      // outline all four sides, tile by tile, wherever the ground next door is lower or is void
       const lower = (x, y) => !land[y]?.[x] || (curHeights?.[y - y % 2]?.[x - x % 2] ?? 2) < level;
       const line = (ax, ay, bx, by) => { const p = gridToIso(ax, ay), q = gridToIso(bx, by); g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(q.x, q.y); g.stroke(); };
       g.strokeStyle = 'rgba(232,250,236,0.7)'; g.lineWidth = 0.75;
-      // sides with a wall hanging into the void get no line on the tile itself
       for (let k = 0; k < span; k++) {
         const x = col + k, y = r + k;
         if (land[r]?.[x] && lower(x, r - 1)) line(x, r, x + 1, r);
         if (land[y]?.[col] && lower(col - 1, y)) line(col, y, col, y + 1);
       }
     }
-    // black line along tile sides where a wall starts (ground next door is lower) or lands (next door is higher)
     const heightAt = (x, y) => land[y]?.[x] ? (curHeights?.[y - y % 2]?.[x - x % 2] ?? 2) : null;
     for (const [x, y] of subs) {
       const edge = (ax, ay, bx, by) => { const p = gridToIso(ax, ay), q = gridToIso(bx, by); wallLine(g, p.x, p.y, q.x, q.y); };
@@ -399,7 +402,6 @@ window.ART = (() => {
       if (n !== null && n > level) edge(x, y, x + 1, y);
       if (w !== null && w > level) edge(x, y, x, y + 1);
     }
-    // each tile side that borders the void (drawn last so it sits over the height outlines)
     for (const [x, y] of subs) {
       const edge = (ax, ay, bx, by) => { const p = gridToIso(ax, ay), q = gridToIso(bx, by); voidLine(g, p.x, p.y, q.x, q.y); };
       if (!land[y - 1]?.[x]) edge(x, y, x + 1, y);
@@ -418,7 +420,7 @@ window.ART = (() => {
     const eastVoid = col + 2 >= cols || !land[r]?.[col + 2];
     const southZ = southVoid ? -1 : (curHeights?.[r + 2]?.[col] ?? 0);
     const eastZ = eastVoid ? -1 : (curHeights?.[r]?.[col + 2] ?? 0);
-    const hangD = 0; // the floor (height 2) is then one full step tall: 2 x ELEV_PX
+    const hangD = 0;
     const sw = water[r + 1]?.[col] || water[r + 1]?.[col + 1] || water[r]?.[col];
     const ew = water[r]?.[col + 1] || water[r + 1]?.[col + 1] || water[r]?.[col];
 
@@ -433,8 +435,8 @@ window.ART = (() => {
         for (let k = 0; k < 2; k++) {
           const a = gridToIso(col + k, r + 2), b = gridToIso(col + k + 1, r + 2);
           if (land[r + 2]?.[col + k]) wallLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx);
-          if (!land[r + 2]?.[col + k]) voidLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx); // bottom
-          if (!land[r + 1]?.[col + k]) voidLine(g, a.x, a.y + yOff, b.x, b.y + yOff); // top, with no tile above it
+          if (!land[r + 2]?.[col + k]) voidLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx);
+          if (!land[r + 1]?.[col + k]) voidLine(g, a.x, a.y + yOff, b.x, b.y + yOff);
         }
         if (!land[r + 1]?.[col - 1]) { const a = gridToIso(col, r + 2); voidLine(g, a.x, a.y + yOff, a.x, a.y + yOff + hPx); }
       }
@@ -465,6 +467,11 @@ window.ART = (() => {
     paintBlockSurface(g, lastTerrain, col, r, 2, zoom, -z * ELEV_PX);
   }
 
+  function drawElevSlot(g, ch, b) {
+    if (!ch.elevCvs) return;
+    g.drawImage(ch.elevCvs, b.sx, b.sy, b.sw, b.sh, b.wx, b.wy, b.ww, b.wh);
+  }
+
   function getChunk(cx, cy) {
     const key = `${cx}_${cy}`;
     if (chunkCache.has(key)) {
@@ -474,7 +481,7 @@ window.ART = (() => {
       return hit;
     }
     if (!lastTerrain) return null;
-    const { cols, rows, land, veins } = lastTerrain;
+    const { cols, rows, land, water, veins } = lastTerrain;
     const cStart = cx * CHUNK_TILES, cEnd = Math.min(cols, cStart + CHUNK_TILES);
     const rStart = cy * CHUNK_TILES, rEnd = Math.min(rows, rStart + CHUNK_TILES);
 
@@ -482,7 +489,7 @@ window.ART = (() => {
     for (let y = rStart; y < rEnd && !hasAny; y++)
       for (let x = cStart; x < cEnd; x++) if (land[y][x] || (y >= 4 && land[y - 4]?.[x]) || (x >= 4 && land[y]?.[x - 4])) { hasAny = true; break; }
     if (!hasAny) {
-      const empty = { empty: true };
+      const empty = { empty: true, dynBlocks: [], twinkles: [], voidEdges: [] };
       chunkCache.set(key, empty);
       return empty;
     }
@@ -503,6 +510,22 @@ window.ART = (() => {
     g.scale(CHUNK_SCALE, CHUNK_SCALE);
     g.translate(-wx0, -wy0);
 
+    const dynBlocks = [], twinkles = [], voidEdges = [];
+
+    for (let y = rStart; y < rEnd; y++) {
+      const lRow = land[y], wRow = water[y];
+      for (let x = cStart; x < cEnd; x++) {
+        if (!lRow[x]) continue;
+        if (hash(x, y) <= (wRow[x] ? 0.16 : 0.02)) twinkles.push(x, y);
+        let mask = 0;
+        for (let ei = 0; ei < 4; ei++) {
+          const [nx, ny] = EDGE_DIRS[ei];
+          if (!land[y + ny]?.[x + nx]) mask |= (1 << ei);
+        }
+        if (mask) voidEdges.push(x, y, mask);
+      }
+    }
+
     for (let r = rStart; r < rEnd; r += 2) {
       for (let col = cStart; col < cEnd; col += 2) {
         if (!land[r]?.[col] && !land[r + 1]?.[col + 1] && !land[r]?.[col + 1] && !land[r + 1]?.[col]) {
@@ -510,7 +533,6 @@ window.ART = (() => {
           if (nearLand && hash(col * 17.3, r * 11.9) > 0.945) {
             const dz = 10 + Math.floor(hash(col, r) * 14);
             drawIsoBox(g, col + 0.35, r + 0.35, 1.3, 1.3, dz, '#55938f', '#b08983', '#634736', null, false);
-            // same white void edge as the terrain: around the outside only
             const [n, e, so, w] = [[0.35, 0.35], [1.65, 0.35], [1.65, 1.65], [0.35, 1.65]].map(([x, y]) => gridToIso(col + x, r + y));
             const path = [[n.x, n.y - dz], [e.x, e.y - dz], [e.x, e.y], [so.x, so.y], [w.x, w.y], [w.x, w.y - dz], [n.x, n.y - dz]];
             for (let i = 1; i < path.length; i++) voidLine(g, ...path[i - 1], ...path[i]);
@@ -518,6 +540,32 @@ window.ART = (() => {
           continue;
         }
         const z = curHeights?.[r]?.[col] ?? 0;
+        let needDyn = z >= 3;
+        if (!needDyn && land[r]?.[col]) {
+          for (let dy = 0; dy <= 6 && !needDyn; dy += 2) {
+            for (let dx = 0; dx <= 6; dx += 2) {
+              if ((dx === 0 && dy === 0) || dx + dy > 10) continue;
+              const rx = col - dx, ry = r - dy;
+              if (rx >= 0 && ry >= 0 && land[ry]?.[rx] && (curHeights?.[ry]?.[rx] ?? 0) >= 3) {
+                if (!land[ry + 2]?.[rx] || !land[ry]?.[rx + 2]) { needDyn = true; break; }
+              }
+            }
+          }
+        }
+        if (needDyn && land[r]?.[col]) {
+          const midX = gridToIso(col + 1, r + 1).x;
+          const nIsoY = gridToIso(col, r).y, sIsoY = gridToIso(col + 2, r + 2).y, yOff = -z * ELEV_PX;
+          const southVoid = r + 2 >= rows || !land[r + 2]?.[col];
+          const eastVoid = col + 2 >= cols || !land[r]?.[col + 2];
+          const southZ = southVoid ? -1 : (curHeights?.[r + 2]?.[col] ?? 0);
+          const eastZ = eastVoid ? -1 : (curHeights?.[r]?.[col + 2] ?? 0);
+          const hS = (southVoid || z > southZ) ? (southVoid ? Math.max(14, z * ELEV_PX) : (z - southZ) * ELEV_PX) : 0;
+          const hE = (eastVoid || z > eastZ) ? (eastVoid ? Math.max(14, z * ELEV_PX) : (z - eastZ) * ELEV_PX) : 0;
+          const wallMax = z >= 3 ? Math.max(hS, hE) : 0;
+          const wx = Math.floor(midX - 31), wy = Math.floor(nIsoY + yOff - 3);
+          const bww = 62, bwh = Math.ceil(sIsoY + yOff + Math.max(wallMax + 6, 28) - wy);
+          dynBlocks.push({ col, r, z, wx, wy, ww: bww, wh: bwh, sx: 0, sy: 0, sw: bww * CHUNK_SCALE, sh: bwh * CHUNK_SCALE });
+        }
         if (z >= 3) continue;
         drawSideFacesForBlock(g, lastTerrain, col, r, z, 20);
         paintBlockSurface(g, lastTerrain, col, r, 2, CHUNK_SCALE, -z * ELEV_PX);
@@ -528,10 +576,8 @@ window.ART = (() => {
       if (v.gx + v.w >= cStart && v.gx < cEnd && v.gy + v.h >= rStart && v.gy < rEnd) {
         const vz = curHeights?.[v.gy]?.[v.gx] ?? 0;
         g.save(); if (vz) g.translate(0, -vz * ELEV_PX);
-        // built-on veins keep just the outline; assets/goldvein.png replaces only the nuggets
         drawIsoPoly(g, v.gx, v.gy, v.w, v.h, v.covered ? null : 'rgba(245,196,81,0.69)', '#f5c451', 1.2);
         if (!v.covered && hasImg('goldvein')) {
-          // half the vein's width, sitting where the nuggets' front corner was
           const im = IMG.goldvein, p = gridToIso(v.gx + v.w / 2, v.gy + v.h / 2), front = gridToIso(v.gx + 2.4, v.gy + 2.2);
           const w = (v.w + v.h) * (ISO_W / 4), h = w * (im.naturalHeight / im.naturalWidth);
           drawImgResampled(g, im, p.x - w / 2, front.y - h, w, h, 'goldvein', CHUNK_SCALE);
@@ -542,27 +588,54 @@ window.ART = (() => {
         g.restore();
       }
     }
-
     g.restore();
-    const entry = { cvs: c, wx0, wy0, ww, wh };
+
+    let elevCvs = null;
+    if (dynBlocks.length > 0) {
+      const PAD = 2, MAX_W = 1280;
+      let curX = PAD, curY = PAD, rowH = 0, atlasW = 0;
+      for (let i = 0; i < dynBlocks.length; i++) {
+        const b = dynBlocks[i];
+        if (curX > PAD && curX + b.sw + PAD > MAX_W) { curX = PAD; curY += rowH + PAD; rowH = 0; }
+        b.sx = curX; b.sy = curY;
+        curX += b.sw + PAD;
+        if (curX > atlasW) atlasW = curX;
+        if (b.sh > rowH) rowH = b.sh;
+      }
+      elevCvs = document.createElement('canvas');
+      elevCvs.width = Math.max(2, atlasW);
+      elevCvs.height = Math.max(2, curY + rowH + PAD);
+      const eg = elevCvs.getContext('2d');
+      eg.imageSmoothingEnabled = true;
+      eg.imageSmoothingQuality = 'high';
+      for (let i = 0; i < dynBlocks.length; i++) {
+        const b = dynBlocks[i];
+        eg.save();
+        eg.beginPath(); eg.rect(b.sx, b.sy, b.sw, b.sh); eg.clip();
+        eg.scale(CHUNK_SCALE, CHUNK_SCALE);
+        eg.translate(b.sx / CHUNK_SCALE - b.wx, b.sy / CHUNK_SCALE - b.wy);
+        if (b.z >= 3) drawSideFacesForBlock(eg, lastTerrain, b.col, b.r, b.z, 14);
+        paintBlockSurface(eg, lastTerrain, b.col, b.r, 2, CHUNK_SCALE, -b.z * ELEV_PX);
+        eg.restore();
+      }
+    }
+
+    const entry = { cvs: c, elevCvs, wx0, wy0, ww, wh, dynBlocks, twinkles, voidEdges };
     chunkCache.set(key, entry);
     if (chunkCache.size > maxChunks) {
       const oldestKey = chunkCache.keys().next().value;
       const oldest = chunkCache.get(oldestKey);
-      if (oldest?.cvs && onDropCanvas) onDropCanvas(oldest.cvs);
+      dropChunkTextures(oldest);
       chunkCache.delete(oldestKey);
     }
     return entry;
   }
 
-  function drawTerrain(g, camX, camY, vw, vh) {
-    if (!lastTerrain) return;
+  function getVisibleChunks(x0, y0, vw, vh) {
+    if (!lastTerrain) return [];
     const { cols, rows } = lastTerrain;
     const cxMax = Math.ceil(cols / CHUNK_TILES), cyMax = Math.ceil(rows / CHUNK_TILES);
-    const prevS = g.imageSmoothingEnabled;
-    g.imageSmoothingEnabled = true;
-
-    const visible = [];
+    const coords = [];
     for (let cy = 0; cy < cyMax; cy++) {
       for (let cx = 0; cx < cxMax; cx++) {
         const cStart = cx * CHUNK_TILES, rStart = cy * CHUNK_TILES;
@@ -570,19 +643,28 @@ window.ART = (() => {
         const sIso = gridToIso(cStart + CHUNK_TILES, rStart + CHUNK_TILES), wIso = gridToIso(cStart, rStart + CHUNK_TILES);
         const wx0 = wIso.x - CHUNK_PAD, wy0 = nIso.y - CHUNK_PAD;
         const ww = (eIso.x - wIso.x) + CHUNK_PAD * 2, wh = (sIso.y - nIso.y) + CHUNK_PAD * 2;
-        if (wx0 + ww < camX || wx0 > camX + vw || wy0 + wh < camY || wy0 > camY + vh) continue;
-
-        visible.push([cx, cy]);
+        if (wx0 + ww < x0 || wx0 > x0 + vw || wy0 + wh < y0 || wy0 > y0 + vh) continue;
+        coords.push([cx, cy]);
       }
     }
-
-    // the cache must hold everything on screen, or pieces get thrown out and repainted every frame
-    maxChunks = Math.max(MIN_CHUNKS, visible.length + 12);
-    for (const [cx, cy] of visible) {
-      const ch = getChunk(cx, cy);
-      if (ch && !ch.empty) g.drawImage(ch.cvs, ch.wx0, ch.wy0, ch.ww, ch.wh);
+    maxChunks = Math.max(MIN_CHUNKS, coords.length + 16);
+    const out = [];
+    for (let i = 0; i < coords.length; i++) {
+      const ch = getChunk(coords[i][0], coords[i][1]);
+      if (ch && !ch.empty) out.push(ch);
     }
+    return out;
+  }
 
+  function drawTerrain(g, camX, camY, vw, vh) {
+    if (!lastTerrain) return;
+    const prevS = g.imageSmoothingEnabled;
+    g.imageSmoothingEnabled = true;
+    const visible = getVisibleChunks(camX, camY, vw, vh);
+    for (let i = 0; i < visible.length; i++) {
+      const ch = visible[i];
+      g.drawImage(ch.cvs, ch.wx0, ch.wy0, ch.ww, ch.wh);
+    }
     g.imageSmoothingEnabled = prevS;
   }
 
@@ -600,11 +682,11 @@ window.ART = (() => {
   function invalidateArea(gx0, gy0, gx1, gy1) {
     const cx0 = Math.max(0, Math.floor((gx0 - 4) / CHUNK_TILES));
     const cy0 = Math.max(0, Math.floor((gy0 - 4) / CHUNK_TILES));
-    const cx1 = Math.floor((gx1 + 6) / CHUNK_TILES);
-    const cy1 = Math.floor((gy1 + 6) / CHUNK_TILES);
+    const cx1 = Math.floor((gx1 + 8) / CHUNK_TILES);
+    const cy1 = Math.floor((gy1 + 8) / CHUNK_TILES);
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       const key = `${cx}_${cy}`, hit = chunkCache.get(key);
-      if (hit?.cvs && onDropCanvas) onDropCanvas(hit.cvs);
+      dropChunkTextures(hit);
       chunkCache.delete(key);
     }
   }
@@ -904,7 +986,7 @@ window.ART = (() => {
     g.imageSmoothingEnabled = prevS;
   }
 
-  const BLDG_CARD_SCALE = 0.88; // size of structure art on cards
+  const BLDG_CARD_SCALE = 0.88;
   function paintCardArt(cEl, c) {
     const g = cEl.getContext('2d'), W = cEl.width, H = cEl.height;
     g.imageSmoothingEnabled = true;
@@ -965,10 +1047,10 @@ window.ART = (() => {
   }
 
   return {
-    ISO_W, ISO_H, ELEV_PX, hasFreezeCube: true, getIcon, setTextureDropper,
+    ISO_W, ISO_H, ELEV_PX, hasFreezeCube: true, getIcon, getSpriteVer, setTextureDropper,
     setGrid, getWorldSize, setLocalOwner, setHeights, registerSprites,
     spriteAspect: k => hasImg(k) ? IMG[k].naturalHeight / IMG[k].naturalWidth : null,
-    gridToIso, isoToGrid, buildProps, drawProp, buildTerrain, drawTerrain, drawElevBlock,
+    gridToIso, isoToGrid, buildProps, drawProp, buildTerrain, drawTerrain, drawElevBlock, drawElevSlot, getVisibleChunks,
     drawIsoPoly, drawIsoEllipse, drawMapTower, drawPortal, drawChest, drawBuilding, drawUnit, paintCardArt, invalidateArea
   };
 })();

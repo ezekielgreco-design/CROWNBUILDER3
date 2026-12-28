@@ -1,4 +1,4 @@
-// game.js — Entry Point, Defense Mode Default, Card Buff UI, Topbar Tooltips, Input & Main Loop
+// game.js — Entry Point, Cached Card Art, Edge Motes on High Foils, Throttled Tooltip Picking & Main Loop
 import { createGLContext } from './glcanvas.js';
 import { TILE, SOFT_HAND, DRAW_INT, RES_INFO, PROP_DEFS, loadGameData } from './data.js';
 import {
@@ -12,7 +12,6 @@ import { castGem, moveGem, bldgRates } from './sim.js';
 import { isoToGridH, draw } from './render.js';
 
 const cvs = document.getElementById('game'), ctx = createGLContext(cvs) || cvs.getContext('2d');
-// V cycles the retro dither: off, light, medium, heavy (needs WebGL)
 let ditherMode = 0;
 try { ditherMode = Number(localStorage.getItem('dither')) || 0; } catch {}
 ctx.setDither?.(ditherMode);
@@ -28,7 +27,6 @@ let lastErr = '';
 let rotateHintCount = 0, unitHoverHintCount = 0, hoveredFriendly = false, showUnitHoverHint = false;
 let selectedBldgId = null;
 
-// Resource labels in the top bar become assets/<name>.png when that file exists
 for (const el of document.querySelectorAll('#topbar [data-icon], #b-shop [data-icon]')) {
   const img = new Image();
   img.className = 'res-icon'; img.alt = el.textContent;
@@ -36,7 +34,6 @@ for (const el of document.querySelectorAll('#topbar [data-icon], #b-shop [data-i
   img.src = `assets/${el.dataset.icon}.png`;
 }
 
-// Each card type gets assets/cardframe-<type>.png laid over it when that file exists
 for (const type of ['building', 'unit', 'spell']) {
   const img = new Image();
   img.onload = () => document.documentElement.classList.add(`frame-${type}`);
@@ -58,8 +55,7 @@ function resizeCanvas() {
   needResize = false;
   updateTopInset();
   const wrap = document.getElementById('wrap');
-  const dpr = 1; // pixel art: draw at standard resolution and let the browser scale it up
-  // hard-edged scaling on 2x screens; fractional ratios like 1.5 would give uneven pixels, so those stay smooth
+  const dpr = 1;
   cvs.style.imageRendering = Number.isInteger(window.devicePixelRatio) ? 'pixelated' : 'auto';
   viewW = wrap.clientWidth || 1200; viewH = wrap.clientHeight || 600;
   const pw = Math.round(viewW * dpr), ph = Math.round(viewH * dpr);
@@ -110,7 +106,6 @@ function flyDrawAnim(cid) {
   const c = data?.CARDS[cid]; if (!c || !state) return;
   const side = document.getElementById('hud-side').getBoundingClientRect();
   const rowEl = document.getElementById('hand-row').getBoundingClientRect();
-  // fly to the outer end of whichever side just received the card
   const ps = state.p[state.myId], left = ps.hl || 0, right = ps.hand.length - left;
   const mid = window.innerWidth / 2, toLeft = left >= right;
   const tx = Math.max(6, Math.min(window.innerWidth - 150, toLeft ? mid - left * 150 : mid + (right - 1) * 150));
@@ -136,7 +131,13 @@ function openChestModal(choices) {
     const tag = document.createElement('div'); tag.className = 'ctag';
     tag.innerHTML = `<span>${c.kind === 'building' ? 'structure' : c.kind}</span>${rarityTag(c)}`;
     const desc = document.createElement('div'); desc.className = 'cdesc'; desc.textContent = c.desc;
-    div.append(art, tag, desc);
+    const scan = document.createElement('div'); scan.className = 'crt-scan';
+    if (MOTE_RARITIES.has(rarityKey(c))) {
+      const motes = document.createElement('div'); motes.className = 'card-motes';
+      div.append(art, tag, desc, scan, motes);
+    } else {
+      div.append(art, tag, desc, scan);
+    }
     div.onclick = () => {
       sfxUI('buy');
       if (state.pvpMode === 'guest') window.NET.send({ type:'CHEST_PICK', id }); else giveCardToHand(data, state, ui, 1, id);
@@ -183,7 +184,6 @@ const ui = {
   }
 };
 
-// Skirmish AI difficulty, remembered between visits when the browser allows it
 const SKIRMISH_DIFFS = ['easy', 'normal', 'hard'];
 let skirmishDiff = 'normal';
 try { const v = localStorage.getItem('skirmish-diff'); if (SKIRMISH_DIFFS.includes(v)) skirmishDiff = v; } catch {}
@@ -195,7 +195,6 @@ function setSkirmishDiff(v) {
 function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   curGameMode = mode && gameMode !== 'defense' ? 'skirmish' : gameMode;
   const isChill = curGameMode === 'chill';
-  // PvP and Endless always run on the normal profile
   const diff = isChill ? 'chill' : (!mode && curGameMode === 'skirmish' ? skirmishDiff : 'normal');
   dragCard = null; shopOpen = false; chestOpen = false; paused = false; speedMult = 1;
   hoveredFriendly = false; showUnitHoverHint = false;
@@ -212,7 +211,6 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   document.getElementById('b-chill').classList.toggle('selected', isChill);
   document.getElementById('b-share').style.display = mode ? 'none' : '';
   document.getElementById('share-modal').style.display = 'none';
-  // Exactly one mode button is lit (PvP runs on skirmish rules but lights only its own)
   document.getElementById('b-skirmish').classList.toggle('selected', !mode && curGameMode === 'skirmish');
   const diffSel = document.getElementById('s-diff');
   diffSel.value = skirmishDiff;
@@ -227,7 +225,6 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   document.getElementById('b-pvp-leave').style.display = mode ? 'inline-block' : 'none';
   ['ghost','drag-card-float','shop-modal','chest-modal','overlay'].forEach(id => document.getElementById(id).style.display = 'none');
 
-  // Chill is a skirmish vs AI where the AI's units start on the Peaceful stance
   const res = initMatch(data, ui, { mode, diff, seedOverride, gameMode: isChill ? 'skirmish' : curGameMode });
   state = res.state;
   if (isChill) state.peaceful[2] = true;
@@ -241,21 +238,17 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   const p0 = isoPos(anchor.gx + 2, anchor.gy + 2, getHeight(state, anchor.gx + 2, anchor.gy + 2));
   cam.x = p0.x - (viewW / cam.zoom) * (state.myId === 1 ? 0.35 : 0.65);
   cam.y = p0.y - (viewH / cam.zoom) * 0.5;
-  if (state.coop && state.myId === 2) cam.y += 220; // start over your own base
+  if (state.coop && state.myId === 2) cam.y += 220;
   clampCam();
   state.view = { x: cam.x, y: cam.y, w: viewW / cam.zoom, h: viewH / cam.zoom };
   renderHUD();
   showCenterBanner(curGameMode === 'defense');
 }
 
-// starting-deck cards share one color; everything else is colored by kind
-// c- sets the colour, f- picks the PNG frame (starters share the frame of their kind)
 const cardColor = c => `${c.starter ? 'c-starter' : `c-${c.kind}`} f-${c.kind}`;
-
-// rarity text color; anything other than common (or blank) also gets foil
 const rarityKey = c => String(c.rarity || '').trim().toLowerCase();
-// ultra, secret and mythic rares get their own foil on top of the basic one
 const FOIL_STYLES = { 'ultra rare':' foil-ultra', 'secret rare':' foil-secret', 'mythic rare':' foil-mythic' };
+const MOTE_RARITIES = new Set(['ultra rare', 'mythic rare', 'secret rare']);
 const foilClass = c => ['', 'common'].includes(rarityKey(c)) ? '' : ` foil${FOIL_STYLES[rarityKey(c)] || ''}`;
 function rarityTag(c) {
   const k = rarityKey(c);
@@ -264,14 +257,23 @@ function rarityTag(c) {
   return `<span class="crarity"><span class="${tier}">${c.rarity}</span></span>`;
 }
 
+const CARD_ART_CACHE = new Map();
 function makeArt(c) {
+  const sVer = window.ART.getSpriteVer?.() ?? 0;
+  let cached = CARD_ART_CACHE.get(c.id);
+  if (!cached || cached.ver !== sVer) {
+    const src = cached ? cached.cvs : document.createElement('canvas');
+    src.width = 130; src.height = 100;
+    window.ART.paintCardArt(src, c);
+    cached = { cvs: src, ver: sVer };
+    CARD_ART_CACHE.set(c.id, cached);
+  }
   const art = document.createElement('canvas');
   art.className = 'art'; art.width = 130; art.height = 100;
-  window.ART.paintCardArt(art, c);
+  art.getContext('2d').drawImage(cached.cvs, 0, 0);
   return art;
 }
 
-// foil cards tilt and shift their sheen with the mouse
 document.addEventListener('pointermove', e => {
   const card = e.target.closest?.('.card.foil');
   if (!card) return;
@@ -302,21 +304,23 @@ function buildCardEl(c, isShop = false) {
   } else {
     desc.textContent = c.desc;
   }
-  div.append(art, tag, desc);
+  const scan = document.createElement('div'); scan.className = 'crt-scan';
+  if (MOTE_RARITIES.has(rarityKey(c))) {
+    const motes = document.createElement('div'); motes.className = 'card-motes';
+    div.append(art, tag, desc, scan, motes);
+  } else {
+    div.append(art, tag, desc, scan);
+  }
   return div;
 }
 
-// Cards drawn onto the left mid-drag shift every index up, so follow them
 function syncDrag() {
   if (!dragCard) return;
   const la = state.p[state.myId].la || 0, shift = la - dragCard.la;
   dragCard.curIdx += shift; dragCard.origIdx += shift; dragCard.la = la;
 }
 
-// Drawing never shifts the cards already in hand. The hand only re-centres while a card is held
-// out of it, stays centred once that card is gone, or when the camera is panned with the mouse.
 let handAnchor = { state:null, count:0, bias:0 };
-// Width from layout alone: scrollWidth also counts swinging and gliding cards, which reads as overflow
 function handWidth(hr) {
   const shown = [...hr.children].filter(el => !el.classList.contains('out'));
   const css = getComputedStyle(hr), gap = parseFloat(css.columnGap) || 0;
@@ -325,7 +329,6 @@ function handWidth(hr) {
 }
 const handMid = hr => Math.max(0, handWidth(hr) - hr.clientWidth) / 2;
 
-// No visible scrollbar on the hand; the mouse wheel scrolls it when it's too wide
 const handRow = document.getElementById('hand-row');
 handRow.style.scrollbarWidth = 'none';
 handRow.addEventListener('wheel', e => {
@@ -336,47 +339,44 @@ handRow.addEventListener('wheel', e => {
 function layoutHand(recentre = false) {
   const hr = document.getElementById('hand-row'), ps = state.p[state.myId], count = ps.hand.length;
   if (handAnchor.state !== state) handAnchor = { state, count:0, bias:0 };
-  if (count < handAnchor.count) handAnchor.bias = count / 2 - (ps.hl || 0); // a card left: anchor on the new centre
+  if (count < handAnchor.count) handAnchor.bias = count / 2 - (ps.hl || 0);
   handAnchor.count = count;
   const cards = [...hr.children];
   cards.forEach(el => { el.style.marginLeft = el.style.marginRight = ''; });
   if (cards.length && !cards.some(el => el.classList.contains('out'))) {
     const left = (ps.hl || 0) + handAnchor.bias, right = cards.length - left, half = Math.max(left, right);
-    cards[0].style.marginLeft = `${(half - left) * 164}px`; // card width plus gap
+    cards[0].style.marginLeft = `${(half - left) * 164}px`;
     cards[cards.length - 1].style.marginRight = `${(half - right) * 164}px`;
   }
   const over = handWidth(hr) > hr.clientWidth + 1;
-  hr.style.pointerEvents = over ? 'auto' : 'none'; // only catch clicks in gaps when it needs scrolling
-  hr.style.overflow = over ? '' : 'visible'; // so swinging cards aren't clipped
-  if (recentre && over) hr.scrollLeft = handMid(hr); // before the glide, so it slides from the old spot
+  hr.style.pointerEvents = over ? 'auto' : 'none';
+  hr.style.overflow = over ? '' : 'visible';
+  if (recentre && over) hr.scrollLeft = handMid(hr);
   glideHand(hr, cards, ps.hand);
 }
 
-// The mouse is busy panning, so nothing is being clicked: a safe moment to even out the hand
 function recentreHand() {
   if (!state || dragCard) return;
   const ps = state.p[state.myId], hr = document.getElementById('hand-row');
   const bias = ps.hand.length / 2 - (ps.hl || 0);
   const scrolled = Math.abs(hr.scrollLeft - handMid(hr)) > 1;
-  if (handAnchor.bias === bias && !scrolled) return; // already centred; don't restart the glide
+  if (handAnchor.bias === bias && !scrolled) return;
   handAnchor.bias = bias;
   layoutHand(true);
 }
 
-// The hand is rebuilt on every change, so remember where each card was and slide it from there
 const GLIDE_MS = 240;
 let handSpots = [];
 function glideHand(hr, els, ids) {
   const now = performance.now();
   const spots = els.map((el, i) => ({ el, id:ids[i], x:el.offsetLeft - hr.scrollLeft })).filter(s => s.id && !s.el.classList.contains('out'));
-  // pair old and new copies of each card, closest first, so duplicates don't swap places
   const pairs = [];
   for (const s of spots) for (const old of handSpots) if (old.id === s.id) pairs.push({ s, old, d:Math.abs(old.x - s.x) });
   const used = new Set();
   for (const { s, old } of pairs.sort((a, b) => a.d - b.d)) {
     if (used.has(s) || used.has(old)) continue;
     used.add(s); used.add(old);
-    const left = Math.max(0, 1 - (now - old.t0) / GLIDE_MS), dx = old.x + old.dx * left ** 3 - s.x; // include any unfinished slide
+    const left = Math.max(0, 1 - (now - old.t0) / GLIDE_MS), dx = old.x + old.dx * left ** 3 - s.x;
     if (Math.abs(dx) < 1) continue;
     s.dx = dx;
     s.el.getAnimations().forEach(a => { if (a.id === 'glide') a.cancel(); });
@@ -390,7 +390,6 @@ function renderHUD() {
   if (!state) return;
   syncDrag();
   const hr = document.getElementById('hand-row'), sr = document.getElementById('shop-row'), ps = state.p[state.myId];
-  // scroll position is kept relative to the centre so overflowing hands don't jump either
   const fromMid = hr.scrollLeft - handMid(hr);
   hr.innerHTML = ''; sr.innerHTML = '';
   document.getElementById('u-hc').textContent = ps.hand.length;
@@ -420,7 +419,6 @@ function renderHUD() {
     hr.appendChild(div);
   });
   layoutHand();
-  // a re-render mid-drag replaces the card elements, so re-grab the one being held
   if (dragCard?.started && hr.children[dragCard.curIdx]) (dragCard.el = hr.children[dragCard.curIdx]).classList.add('src');
   if (dragCard?.started) dragCard.el.classList.toggle('out', dragCard.mode === 'play');
   hr.scrollLeft = handMid(hr) + fromMid;
@@ -449,13 +447,12 @@ function renderHUD() {
   });
 }
 
-// The held card chases its target, leaning into the motion and wiggling as it goes
 const held = { x:0, y:0, tx:0, ty:0, lean:0, last:0, raf:0 };
 function animateHeld(now) {
   const fl = document.getElementById('drag-card-float');
   if (fl.style.display === 'none') { held.raf = 0; return; }
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const ease = still ? 1 : 1 - Math.exp(-Math.min(0.05, (now - held.last) / 1000) * 14); // lower 14 = trails further
+  const ease = still ? 1 : 1 - Math.exp(-Math.min(0.05, (now - held.last) / 1000) * 14);
   held.last = now;
   held.x += (held.tx - held.x) * ease;
   held.y += (held.ty - held.y) * ease;
@@ -470,7 +467,6 @@ function animateHeld(now) {
 function showFloatingReorderCard(c, cx, cy) {
   const fl = document.getElementById('drag-card-float');
   if (!held.raf || !fl.dataset.cid) {
-    // just picked up: start from the card's place in the hand
     const r = dragCard?.el?.getBoundingClientRect();
     held.x = r ? r.left + r.width / 2 : cx;
     held.y = r ? r.top + r.height * 0.62 : cy;
@@ -490,7 +486,6 @@ function showFloatingReorderCard(c, cx, cy) {
   if (!held.raf) { held.last = performance.now(); held.raf = requestAnimationFrame(animateHeld); }
 }
 
-// While aiming at the map, the card stays by the hand: it slides and leans after the cursor but never rises further
 function tetherCard(c, cx) {
   const hand = document.getElementById('hand-row').getBoundingClientRect();
   const x = Math.max(hand.left, Math.min(hand.right, cx));
@@ -498,7 +493,6 @@ function tetherCard(c, cx) {
   held.lean = Math.max(-8, Math.min(8, (cx - x) / 12 + (cx - (hand.left + hand.right) / 2) / 60));
 }
 
-// Popup over the draw bar when gems turn into charge, at most once a second
 function gemPopup(ps) {
   const used = Math.floor((ps.gemsUsed || 0) + 0.001), spent = used - (state.gemsShown || 0);
   if (spent < 1 || performance.now() - (state.gemPopAt || 0) < 1000) return;
@@ -566,15 +560,10 @@ function rotateHeldBuilding() {
   return true;
 }
 
-// ---- Click targeting ----
-// Every selectable gets a hit shape matching what is drawn (sprites stand well above their tiles).
-// A click on a shape picks the front-most one. A near miss picks the closest one within reach,
-// so roomy hit areas never overlap: each point on the map resolves to at most one target.
-const REACH = { side:30, up:44, down:18 }; // extra reach around a shape, in screen pixels
+const REACH = { side:30, up:44, down:18 };
 const liftAt = (gx, gy) => isoPos(gx, gy, getHeight(state, Math.floor(gx), Math.floor(gy)));
 const spriteH = (key, w, fallback) => { const a = window.ART.spriteAspect?.(key); return a ? w * a : fallback; };
 
-// distance from the cursor to a box: 0 inside, up to 1 at the edge of its reach, Infinity beyond
 function reachTo(x1, x2, top, bottom, scale) {
   const k = scale / cam.zoom;
   const dx = Math.max(x1 - mouse.ix, 0, mouse.ix - x2) / (REACH.side * k);
@@ -583,12 +572,10 @@ function reachTo(x1, x2, top, bottom, scale) {
   return d <= 1 ? d : Infinity;
 }
 
-// returns { type:'unit'|'chest'|'bldg'|'prop', obj, x, y, direct } or null
 function pickTarget({ unit, chest, bldg, prop } = {}) {
   let best = null;
   const offer = (type, obj, x, y, d, depth) => {
     if (d === Infinity) return;
-    // direct hits beat near misses; small things (units, chests) beat the scenery behind them
     const rank = d === 0 ? (type === 'unit' || type === 'chest' ? 0 : 1) : 2;
     if (!best || rank < best.rank || (rank === best.rank && (rank === 2 ? d < best.d : depth > best.depth)))
       best = { type, obj, x, y, d, depth, rank, direct: d === 0 };
@@ -619,7 +606,6 @@ function pickTarget({ unit, chest, bldg, prop } = {}) {
       const mid = isoPos(b.gx + b.w / 2, b.gy + b.h / 2, z), front = isoPos(b.gx + b.w, b.gy + b.h, z);
       const w = (b.w + b.h) * (window.ART.ISO_W / 2);
       const h = spriteH(getStructDef(data, b.cardId)?.sprite || b.cardId, w * 1.04, front.y - mid.y + (b.w >= 4 ? 44 : 30));
-      // your own buildings get less reach, so ordering a move beside your base stays easy
       const d = b === under ? 0 : reachTo(mid.x - w * 0.4, mid.x + w * 0.4, front.y + 2 - h, mid.y, b.owner === state.myId ? 0.4 : 1);
       offer('bldg', b, b.x, b.y, d, front.y);
     }
@@ -726,7 +712,6 @@ function refreshBldgPanel() {
   positionBldgPanel(b);
 }
 
-// Short stat table for a unit or structure card; base values from the data files, before any bonuses
 function cardStatsHtml(c) {
   const sd = c.kind === 'building' ? getStructDef(data, c.structure || c.id) : null;
   const ud = c.kind === 'unit' ? data.UNITS[c.unit] : null;
@@ -737,7 +722,6 @@ function cardStatsHtml(c) {
   if (!sd && !ud) return '';
   const rows = [];
   const add = (label, value) => rows.push(`<tr><td style="color:var(--mut);padding-right:10px">${label}</td><td><b>${value}</b></td></tr>`);
-  // same colours as the tooltip on a placed building
   const addRes = (res, v) => rows.push(`<tr><td style="color:${RES_INFO[res][1]};padding-right:10px">${RES_INFO[res][0]}</td><td><b>+${v}/s</b></td></tr>`);
   if (ud) {
     add('HP', ud.hp); add('DMG', `${ud.dmg}/${ud.cd}s`); add('Armor', ud.armor); add('Spd', ud.spd);
@@ -745,7 +729,7 @@ function cardStatsHtml(c) {
     for (const [t, v] of ud.shards || []) addRes(`${t}shard`, v);
   } else {
     add('HP', sd.hp); add('Size', `${sd.w}×${sd.h}`);
-    if (sd.range > 0) add('DMG', `${sd.dmg || 15}/${sd.cd || 1}s`); // 15 is the sim's default tower damage
+    if (sd.range > 0) add('DMG', `${sd.dmg || 15}/${sd.cd || 1}s`);
     if (sd.buffUnits?.length && sd.buffUnitPct) {
       const names = sd.buffUnits.map(id => data.UNIT_NAMES[id] || id).join(', ');
       add('Aura', `+${sd.buffUnitPct}% ATK/HP (${names})`);
@@ -758,7 +742,6 @@ function cardStatsHtml(c) {
   return `<b>${c.name}</b><table style="border-collapse:collapse;margin-top:3px">${rows.join('')}</table>`;
 }
 
-// what a placed building is producing right now, vein and neighbour bonuses included
 function bldgRatesHtml(b) {
   const c = getStructDef(data, b.cardId); if (!c) return '';
   const r = bldgRates(data, state, b, c);
@@ -768,6 +751,24 @@ function bldgRatesHtml(b) {
     ...Object.entries(r.shRate).map(([t, v]) => [`${t}shard`, v])
   ].filter(([, v]) => v > 0).map(([k, v]) => `<tr><td style="color:${RES_INFO[k][1]};padding-right:10px">${RES_INFO[k][0]}</td><td><b>+${+v.toFixed(2)}/s</b></td></tr>`);
   return rows.length ? `<table style="border-collapse:collapse;margin-top:3px">${rows.join('')}</table>` : '';
+}
+
+let pendingTip = null, tipRaf = 0;
+function scheduleTooltip(e) {
+  if (!state || dragCard || mouse.dragging || rightDrag?.moved || shopOpen || chestOpen) {
+    pendingTip = null;
+    if (tipRaf) { cancelAnimationFrame(tipRaf); tipRaf = 0; }
+    hoveredFriendly = false; showUnitHoverHint = false;
+    document.getElementById('tip').style.display = 'none';
+    return;
+  }
+  pendingTip = { clientX: e.clientX, clientY: e.clientY, target: e.target };
+  if (!tipRaf) {
+    tipRaf = requestAnimationFrame(() => {
+      tipRaf = 0;
+      if (pendingTip) { const ev = pendingTip; pendingTip = null; showTooltip(ev); }
+    });
+  }
 }
 
 function showTooltip(e) {
@@ -780,7 +781,6 @@ function showTooltip(e) {
     tip.innerHTML = html;
     tip.style.display = 'block';
     const r = cardEl.getBoundingClientRect();
-    // above the card if there is room, otherwise below it, and always on screen
     const above = r.top - tip.offsetHeight - 14;
     const top = above >= 8 ? above : Math.min(r.bottom + 8, window.innerHeight - tip.offsetHeight - 8);
     tip.style.left = Math.max(8, Math.min(window.innerWidth - tip.offsetWidth - 8, r.left + r.width / 2 - tip.offsetWidth / 2)) + 'px';
@@ -828,7 +828,6 @@ function showTooltip(e) {
     const dmg = Math.round((hovU.dmg ?? def.dmg) * bns.dmg * faithMult * tMult * (hovU.bannerTimer > 0 ? 1.45 : 1));
     const arm = hovU.armor ?? def.armor;
     const spd = hovU.slowTimer > 0 ? 0 : Math.round(def.spd * bns.move * (hovU.inWater ? 0.5 : (hovU.onRoad ? 1.12 : 1)) * (hovU.bannerTimer > 0 ? 1.5 : 1) * (hovU.rallyTimer > 0 ? 1.15 : 1));
-    // seconds between attacks, after Banner and attack speed bonuses
     const atkEvery = def.cd ? +(def.cd / ((hovU.bannerTimer > 0 ? 1.5 : 1) * (bns.atkSpd || 1))).toFixed(2) : null;
     const tags = [];
     if (def.lifelink > 0) tags.push(`<span style="color:var(--red)">Lifelink ${def.lifelink}%</span>`);
@@ -889,8 +888,9 @@ function showTooltip(e) {
   tip.style.display = 'none';
 }
 
-// a click may remove or drag the hovered card, so drop its stat table
 window.addEventListener('pointerdown', e => {
+  pendingTip = null;
+  if (tipRaf) { cancelAnimationFrame(tipRaf); tipRaf = 0; }
   hoveredFriendly = false; showUnitHoverHint = false;
   document.getElementById('tip').style.display = 'none';
   if (!e.target.closest?.('#bldg-panel')) closeBldgPanel();
@@ -963,7 +963,7 @@ window.addEventListener('mousemove', e => {
     }
   }
   if (mouse.down && mouse.dragStart && Math.hypot(mouse.ix - mouse.dragStart.ix, mouse.iy - mouse.dragStart.iy) > 6 / cam.zoom) mouse.dragging = true;
-  showTooltip(e);
+  scheduleTooltip(e);
 });
 
 cvs.addEventListener('mousedown', e => {
@@ -1034,7 +1034,6 @@ window.addEventListener('mouseup', e => {
   }
 
   if (e.button === 0 && mouse.down) {
-    // a click that slid a few pixels is still a click, not a tiny selection box
     if (mouse.dragging && mouse.dragStart && Math.hypot(mouse.ix - mouse.dragStart.ix, mouse.iy - mouse.dragStart.iy) * cam.zoom < 18) mouse.dragging = false;
     if (mouse.dragging && mouse.dragStart) {
       const x1 = Math.min(mouse.dragStart.ix, mouse.ix), x2 = Math.max(mouse.dragStart.ix, mouse.ix);
@@ -1053,7 +1052,6 @@ window.addEventListener('mouseup', e => {
         const tgt = (type === 'unit' || (type === 'bldg' && !mine)) ? hit.obj : null;
         const patrol = mine ? hit.obj : null;
         const ep = type === 'prop' ? hit.obj : null;
-        // a chest is claimed by touching it, so send units right onto it
         const dest = type === 'chest' ? hit : { x:mouse.wx, y:mouse.wy };
         if (state.pvpMode === 'guest') {
           window.NET.send({ type:'ORDER', ids:[...state.selectedUnits], tgtId:tgt ? tgt.id : null, patrolId:patrol ? patrol.id : null, propId:ep ? ep.id : null, x:Math.round(dest.x), y:Math.round(dest.y) });
@@ -1107,7 +1105,6 @@ if (window.NET) {
 }
 
 const togglePvp = (force) => { const m = document.getElementById('pvp-modal'); m.style.display = (force !== undefined ? force : m.style.display !== 'flex') ? 'flex' : 'none'; };
-// PvP and Co-op have their own buttons; they share one room-code window
 const openRoom = coop => {
   hostCoop = coop;
   document.getElementById('room-title').textContent = coop ? 'Co-op (Room Code)' : '⚔ Friend PvP (Room Code)';
@@ -1117,14 +1114,13 @@ const openRoom = coop => {
 document.getElementById('b-pvp').onclick = () => openRoom(false);
 document.getElementById('b-coop').onclick = () => openRoom(true);
 
-// ---- Settings ----
 const settings = document.getElementById('settings-modal'), speedIn = document.getElementById('set-wasd');
 let camSpeed = 1;
 try { camSpeed = Number(localStorage.getItem('cam-speed')) || 1; } catch {}
 const showSpeed = () => { document.getElementById('set-wasd-val').textContent = `${Math.round(camSpeed * 100)}%`; };
 speedIn.value = camSpeed * 100; showSpeed();
 speedIn.oninput = () => { camSpeed = speedIn.value / 100; showSpeed(); try { localStorage.setItem('cam-speed', camSpeed); } catch {} };
-speedIn.onchange = () => speedIn.blur(); // arrow keys go back to the camera
+speedIn.onchange = () => speedIn.blur();
 document.getElementById('b-settings').onclick = () => { settings.style.display = 'flex'; };
 document.getElementById('b-settings-close').onclick = () => { settings.style.display = 'none'; };
 document.getElementById('b-pvp-close').onclick = () => togglePvp(false);
@@ -1152,7 +1148,7 @@ document.getElementById('b-skirmish').onclick = () => {
 };
 document.getElementById('s-diff').onchange = (e) => {
   setSkirmishDiff(e.target.value);
-  e.target.blur(); // so arrow keys and WASD go back to the camera
+  e.target.blur();
   initGame(null, null, 'skirmish');
 };
 document.getElementById('b-defense').onclick = () => {
@@ -1164,28 +1160,24 @@ document.getElementById('b-chill').onclick = () => {
   initGame(null, null, 'chill');
 };
 let shopPopping = false;
-// the knock plays the instant the button goes down
 document.getElementById('b-shop').onpointerdown = (e) => { if (e.button === 0 && !shopPopping) sfxUI('shopOpen'); };
 document.getElementById('b-shop').onclick = (e) => {
   if (shopPopping) return;
   shopPopping = true;
-  if (e.detail === 0) sfxUI('shopOpen'); // pressed from the keyboard, so there was no pointerdown
+  if (e.detail === 0) sfxUI('shopOpen');
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    // squash down, spring up, settle
     e.currentTarget.animate([
       { transform:'translateY(5px) scale(1.04, 0.88)' },
       { transform:'translateY(-4px) scale(0.97, 1.09)', offset:0.35 },
       { transform:'translateY(1px) scale(1.02, 0.97)', offset:0.65 },
       { transform:'none' }
     ], { duration:280, easing:'ease-out' });
-    // the coin icon hops a beat behind the button
     e.currentTarget.querySelector('.res-icon')?.animate([
       { transform:'none' },
       { transform:'translateY(-7px) rotate(-12deg)', offset:0.45 },
       { transform:'none' }
     ], { duration:260, delay:40, easing:'ease-out' });
   }
-  // open after the pop, so the shop window doesn't hide it
   setTimeout(() => { shopPopping = false; toggleShop(true); }, 150);
 };
 document.getElementById('b-shop-close').onclick = () => toggleShop(false);
@@ -1201,9 +1193,8 @@ for (const [id, key, setter] of [['vol-sfx', 'sfx', 'setSfxVolume'], ['vol-music
   const slider = document.getElementById(id);
   if (window.SFX) slider.value = window.SFX.getVolumes()[key] * 100;
   slider.oninput = () => window.SFX?.[setter](slider.value / 100);
-  slider.onchange = () => slider.blur(); // so keyboard shortcuts keep working
+  slider.onchange = () => slider.blur();
 }
-// click anywhere else to close
 window.addEventListener('pointerdown', e => {
   if (e.target.closest?.('#audio-menu')) return;
   audioPanel.classList.remove('open'); document.getElementById('b-audio').classList.remove('active');
@@ -1245,10 +1236,8 @@ window.addEventListener('blur', () => { keys = {}; });
 document.getElementById('b-reroll').onclick = rerollShop;
 document.getElementById('b-pause').onclick = () => { if (state && !state.pvpMode) { paused = !paused; document.getElementById('b-pause').classList.toggle('active', paused); } };
 document.getElementById('b-guide').onclick = () => { const g = document.getElementById('guide'); g.style.display = g.style.display === 'block' ? 'none' : 'block'; };
-// ---- Save World codes (every single-player mode) ----
 const shareEl = id => document.getElementById(id);
 const shareSay = text => { shareEl('share-status').textContent = text; };
-// keep typing and pasting in the code boxes from firing game hotkeys
 for (const id of ['share-in', 'share-out']) for (const type of ['keydown', 'keyup']) shareEl(id).addEventListener(type, e => e.stopPropagation());
 
 shareEl('b-share').onclick = async () => {
@@ -1309,26 +1298,30 @@ function tickFrame(dt) {
   }
 }
 
-// Panning the camera pushes the cards: they swing and trail on a loose spring, then settle
-const sway = { x:0, y:0, zoom:0, lean:[0, 0], dx:[0, 0], dy:[0, 0] }; // each pair is [position, velocity]
+const sway = { x:0, y:0, zoom:0, lean:[0, 0], dx:[0, 0], dy:[0, 0], sL:'0deg', sX:'0px', sY:'0px' };
 function swayHand(dt) {
   if (dt <= 0) return;
-  const panned = sway.zoom === cam.zoom; // zooming also moves the camera, so ignore those frames
+  const moved = cam.x !== sway.x || cam.y !== sway.y || cam.zoom !== sway.zoom;
+  if (!moved && sway.lean[0] === 0 && sway.lean[1] === 0 && sway.dx[0] === 0 && sway.dx[1] === 0 && sway.dy[0] === 0 && sway.dy[1] === 0) return;
+  const panned = sway.zoom === cam.zoom;
   const vx = panned ? (cam.x - sway.x) * cam.zoom / dt : 0, vy = panned ? (cam.y - sway.y) * cam.zoom / dt : 0;
   sway.x = cam.x; sway.y = cam.y; sway.zoom = cam.zoom;
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const spring = (s, push, max) => {
     const target = still ? 0 : Math.max(-max, Math.min(max, push));
-    s[1] += ((target - s[0]) * 130 - s[1] * 11) * dt; // stiffness, damping
+    s[1] += ((target - s[0]) * 130 - s[1] * 11) * dt;
     s[0] += s[1] * dt;
+    if (target === 0 && Math.abs(s[0]) < 0.02 && Math.abs(s[1]) < 0.08) { s[0] = 0; s[1] = 0; }
     return s[0].toFixed(2);
   };
-  const hr = document.getElementById('hand-row');
-  hr.style.setProperty('--lean', `${spring(sway.lean, vx * 0.014, 10)}deg`);
-  hr.style.setProperty('--drag-x', `${spring(sway.dx, -vx * 0.022, 16)}px`);
-  hr.style.setProperty('--drag-y', `${spring(sway.dy, -vy * 0.018, 10)}px`);
-  const gr = document.getElementById('gem-row');
-  for (const v of ['--lean', '--drag-x', '--drag-y']) gr.style.setProperty(v, hr.style.getPropertyValue(v));
+  const l = `${spring(sway.lean, vx * 0.014, 10)}deg`;
+  const x = `${spring(sway.dx, -vx * 0.022, 16)}px`;
+  const y = `${spring(sway.dy, -vy * 0.018, 10)}px`;
+  if (l === sway.sL && x === sway.sX && y === sway.sY) return;
+  sway.sL = l; sway.sX = x; sway.sY = y;
+  const hr = document.getElementById('hand-row'), gr = document.getElementById('gem-row');
+  hr.style.setProperty('--lean', l); hr.style.setProperty('--drag-x', x); hr.style.setProperty('--drag-y', y);
+  gr.style.setProperty('--lean', l); gr.style.setProperty('--drag-x', x); gr.style.setProperty('--drag-y', y);
 }
 
 function drawFrame() {
@@ -1346,7 +1339,6 @@ function drawFrame() {
   }
 }
 
-// Elemental gems: held beside the hand box, dragged onto the map to cast
 let gemSig = '', gemHeld = null;
 function gemIcon(type) {
   const img = new Image();
@@ -1376,7 +1368,6 @@ function renderGems() {
     return el;
   }));
 }
-// the gems between the two slots slide over, like cards in the hand
 function glideGems(from, to) {
   const els = document.getElementById('gem-row').children;
   const step = from < to ? 1 : -1;
@@ -1407,7 +1398,6 @@ function dragGem(e, type, start) {
     const at = gemHeld;
     gemHeld = null; state.gemDrag = false; gemSig = ''; renderGems();
     if (state.pvpMode === 'guest' && at !== start) window.NET.send({ type:'GEM_ORDER', from:start, to:at });
-    // dropping on the HUD or a menu cancels
     if (ev.type === 'pointercancel' || state.over || document.elementFromPoint(ev.clientX, ev.clientY) !== cvs) return;
     updateCoords(ev);
     if (state.pvpMode === 'guest') window.NET.send({ type:'GEM', gem:type, idx:at, wx:Math.round(mouse.wx), wy:Math.round(mouse.wy) });
@@ -1430,12 +1420,17 @@ function loop(now) {
   if ((uiT += dt) > 0.12) {
     uiT = 0;
     const myId = state.myId, ps = state.p[myId];
+    let topChanged = false;
+    const setShow = (el, show) => {
+      const next = show ? '' : 'none';
+      if (el.style.display !== next) { el.style.display = next; topChanged = true; }
+    };
     document.getElementById('u-g').textContent = Math.floor(state.gold[myId]);
     document.getElementById('u-inc').textContent = `(+${state.income[myId].toFixed(1)}/s)`;
     const wh = state.wheat[myId], whi = state.wheatInc[myId], pwEl = document.getElementById('pill-wheat');
-    if (pwEl) { pwEl.style.display = (wh > 0 || whi > 0) ? '' : 'none'; document.getElementById('u-wh').textContent = Math.floor(wh); document.getElementById('u-wh-inc').textContent = `(+${whi.toFixed(1)}/s)`; }
+    if (pwEl) { setShow(pwEl, wh > 0 || whi > 0); document.getElementById('u-wh').textContent = Math.floor(wh); document.getElementById('u-wh-inc').textContent = `(+${whi.toFixed(1)}/s)`; }
     const st = state.stone[myId], sti = state.stoneInc[myId], psEl = document.getElementById('pill-stone');
-    if (psEl) { psEl.style.display = (st > 0 || sti > 0) ? '' : 'none'; document.getElementById('u-st').textContent = Math.floor(st); document.getElementById('u-st-inc').textContent = `(+${sti.toFixed(1)}/s)`; }
+    if (psEl) { setShow(psEl, st > 0 || sti > 0); document.getElementById('u-st').textContent = Math.floor(st); document.getElementById('u-st-inc').textContent = `(+${sti.toFixed(1)}/s)`; }
     for (const [key, have, rate] of [
       ['food', state.food?.[myId] || 0, state.foodInc?.[myId] || 0],
       ['gem', state.gem?.[myId] || 0, state.gemInc?.[myId] || 0],
@@ -1444,7 +1439,7 @@ function loop(now) {
       ...['fireshard', 'iceshard', 'lightningshard', 'watershard'].map(k => [k, state[k]?.[myId] || 0, state[`${k}Inc`]?.[myId] || 0])
     ]) {
       const el = document.getElementById(`pill-${key}`); if (!el) continue;
-      el.style.display = (have > 0 || rate > 0) ? '' : 'none';
+      setShow(el, have > 0 || rate > 0);
       document.getElementById(`u-${key}`).textContent = Math.floor(have);
       document.getElementById(`u-${key}-inc`).textContent = `(+${rate.toFixed(1)}/s)`;
     }
@@ -1452,7 +1447,7 @@ function loop(now) {
     renderGems();
     const lb = state.lumber[myId], lbi = state.lumberInc?.[myId] || 0, plEl = document.getElementById('pill-lumber');
     if (plEl) {
-      plEl.style.display = (lb > 0 || lbi > 0) ? '' : 'none';
+      setShow(plEl, lb > 0 || lbi > 0);
       document.getElementById('u-lb').textContent = Math.floor(lb);
       const lbiEl = document.getElementById('u-lb-inc');
       if (lbiEl) lbiEl.textContent = `(+${lbi.toFixed(1)}/s)`;
@@ -1477,7 +1472,7 @@ function loop(now) {
       ps.shop.forEach((id, i) => { if (!sc[i] || !data.CARDS[id]) return; const poor = state.gold[myId] < data.CARDS[id].cost; for (const el of sc[i].children) el.classList.toggle('dim', poor); });
     }
     refreshBldgPanel();
-    updateTopInset();
+    if (topChanged) updateTopInset();
   }
 }
 
