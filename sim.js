@@ -60,6 +60,10 @@ export const getHeight = (state, gx, gy) => (state?.heights && gx >= 0 && gx < s
 export const getRerollCost = (ps) => REROLL_BASE + 1 * (ps?.rerollTier || 0);
 export const getTierMult = (tier = 1) => Math.pow(1.08, Math.max(0, tier - 14));
 
+// faithdmg:N in spellEffect = current Faith x N (N is 3 if left off)
+export const getFaithDmg = (state, owner, effs) =>
+  effs.has('faithdmg') ? Math.floor(state.faith?.[owner] || 0) * (effs.get('faithdmg') ?? 3) : 0;
+
 export function getCardBuffs(data, state, owner, cardId) {
   let dmg = 0, rad = 0;
   if (!state || !cardId) return { dmg, rad };
@@ -1706,6 +1710,7 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
   if (c.kind === 'spell') {
     const cb = getCardBuffs(data, state, owner, cardId);
     const effs = parseSpellEffects(c), rad = Math.min(260, (c.radius || 90) + cb.rad);
+    const hurts = effs.has('damage') || effs.has('faithdmg');
     let copyId = null;
     if (effs.has('copy')) {
       const b = getBldgAt(state, Math.floor(wx / TILE), Math.floor(wy / TILE));
@@ -1714,12 +1719,13 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
     }
     const boom = !!c.boom;
     if (boom) {
-      const col = c.boomColor || (c.freeze || effs.has('freeze') ? '#67e8f9' : c.burnDps || effs.has('burn') ? '#fb923c' : effs.has('damage') ? '#fb7185'
+      const col = c.boomColor || (c.freeze || effs.has('freeze') ? '#67e8f9' : c.burnDps || effs.has('burn') ? '#fb923c' : effs.has('faithdmg') ? '#fef08a' : effs.has('damage') ? '#fb7185'
         : effs.has('crater') ? '#d97706' : effs.has('lightning') ? '#67e8f9' : effs.has('raise') ? '#a3e635' : effs.has('flood') ? '#3b82f6' : effs.has('convert') ? '#c084fc' : '#fb923c');
       addExplosion(state, wx, wy, rad / TILE * (c.boomSize ?? 1), col, c.boomShake ?? null, owner);
     }
-    if (effs.has('damage')) {
-      const n = Math.max(1, c.ripples || 1), base = c.dmg !== undefined ? c.dmg : 80;
+    if (hurts) {
+      const n = Math.max(1, c.ripples || 1);
+      const base = (effs.has('damage') ? (c.dmg !== undefined ? c.dmg : 80) : 0) + getFaithDmg(state, owner, effs);
       const r = { id: cardId, x: wx, y: wy, rad, dmg: base + cb.dmg, owner, left: n, t: 0, boom };
       rippleHit(data, state, r);
       if (r.left > 0) (state.ripples ||= []).push(r);
@@ -1727,7 +1733,7 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
     const noTerra = owner === 2 && !state.pvpMode && state.diff === 'chill';
     if (effs.has('crater') && !noTerra) {
       const lv = effs.get('crater') ?? c.craterVal ?? c.levels ?? 1;
-      if (!effs.has('damage')) { if (!boom) addRing(state, wx, wy, rad / TILE, '#d97706', true, '#78350f', 0.35); sfxAt(state, 'boom', wx, wy); }
+      if (!hurts) { if (!boom) addRing(state, wx, wy, rad / TILE, '#d97706', true, '#78350f', 0.35); sfxAt(state, 'boom', wx, wy); }
       applyCrater(data, state, wx, wy, rad, lv, true, owner);
     }
     if (effs.has('raise') && !noTerra) {
@@ -1751,12 +1757,12 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
         triggerChainLightning(data, state, { id:-1, x:wx, y:wy, inWater:true }, false, dmg, owner, 0, c.chainRange || 130, c.chainMult || 0.75, {});
       }
     }
-    if (effs.has('freeze') && !effs.has('damage')) {
+    if (effs.has('freeze') && !hurts) {
       if (!boom) addRing(state, wx, wy, rad / TILE, '#67e8f9', true, '#67e8f9', 0.30); sfxAt(state, 'frost', wx, wy);
       forEachUnitInRadius(state, wx, wy, rad, u => { if (foe(u.owner, owner)) u.slowTimer = Math.max(u.slowTimer, c.freeze || c.dur || 4); });
     }
-    if (effs.has('burn') && !(effs.has('damage') && c.burnDps > 0)) {
-      if (!effs.has('damage')) { if (!boom) addRing(state, wx, wy, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', wx, wy); }
+    if (effs.has('burn') && !(hurts && c.burnDps > 0)) {
+      if (!hurts) { if (!boom) addRing(state, wx, wy, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', wx, wy); }
       forEachUnitInRadius(state, wx, wy, rad, u => { if (foe(u.owner, owner)) applyBurn(state, u, (c.burnDps || 12), c.burnDur || c.dur || 5, owner); });
     }
     if (effs.has('transform') && c.transform) {
@@ -1897,9 +1903,10 @@ function aiTryPlayCard(data, state, ui, cardId, prof) {
   if (c.kind === 'spell') {
     const effs = parseSpellEffects(c);
     if (state.diff === 'chill' && !state.pvpMode && [...effs.keys()].every(k => k === 'crater' || k === 'raise' || k === 'flood')) return false;
-    if (effs.has('damage') || effs.has('burn') || effs.has('convert') || effs.has('freeze') || effs.has('lightning') || effs.has('crater') || effs.has('flood') || effs.has('transform')) {
+    if (effs.has('faithdmg') && !effs.has('damage') && !(state.faith[2] >= 1)) return false;
+    if (effs.has('damage') || effs.has('faithdmg') || effs.has('burn') || effs.has('convert') || effs.has('freeze') || effs.has('lightning') || effs.has('crater') || effs.has('flood') || effs.has('transform')) {
       const pu = state.units.filter(u => u.owner === 1);
-      const tgt = pu.length ? pu[Math.floor(Math.random() * pu.length)] : (effs.has('damage') ? state.buildings.find(b => b.owner === 1) : null);
+      const tgt = pu.length ? pu[Math.floor(Math.random() * pu.length)] : (effs.has('damage') || effs.has('faithdmg') ? state.buildings.find(b => b.owner === 1) : null);
       return tgt ? deployCard(data, state, ui, 2, cardId, tgt.x, tgt.y) : false;
     }
     if (effs.has('raise')) {

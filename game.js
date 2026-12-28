@@ -1,8 +1,8 @@
 // game.js — Entry Point, Cached Card Art, Edge Motes on High Foils, Throttled Tooltip Picking & Main Loop
 import { createGLContext } from './glcanvas.js';
-import { TILE, SOFT_HAND, DRAW_INT, RES_INFO, PROP_DEFS, loadGameData } from './data.js';
+import { TILE, SOFT_HAND, DRAW_INT, RES_INFO, PROP_DEFS, loadGameData, parseSpellEffects } from './data.js';
 import {
-  FAITH_DMG_PER, getStructDef, getCardBuffs, getUnitTotemMult, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein,
+  FAITH_DMG_PER, getStructDef, getCardBuffs, getUnitTotemMult, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein, getFaithDmg,
   findOpenSpot, canPlace, demolishBuilding, initMatch, giveCardToHand, playHandCard, reorderHandCard, removeFromHand,
   burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, addRing, sfxAt, stepSimulation
 } from './sim.js';
@@ -303,6 +303,15 @@ function buildCardEl(c, isShop = false) {
     desc.innerHTML = `<span>${c.desc} <span style="color:var(--grn);font-weight:700">(${parts.join(', ')})</span></span>`;
   } else {
     desc.textContent = c.desc;
+  }
+  const effs = c.kind === 'spell' ? parseSpellEffects(c) : null;
+  if (effs?.has('faithdmg')) { // live damage number, refreshed with the HUD
+    const live = document.createElement('span');
+    live.className = 'faith-dmg';
+    live.dataset.cid = c.id;
+    live.style.cssText = 'color:var(--gold);font-weight:700';
+    live.textContent = state ? `(Faith: ${getFaithDmg(state, state.myId, effs)} dmg)` : '';
+    desc.append(live);
   }
   const scan = document.createElement('div'); scan.className = 'crt-scan';
   if (MOTE_RARITIES.has(rarityKey(c))) {
@@ -755,7 +764,7 @@ function bldgRatesHtml(b) {
 
 let pendingTip = null, tipRaf = 0;
 function scheduleTooltip(e) {
-  if (!state || dragCard || mouse.dragging || rightDrag?.moved || shopOpen || chestOpen) {
+  if (!state || dragCard || mouse.dragging || rightDrag?.moved || chestOpen) {
     pendingTip = null;
     if (tipRaf) { cancelAnimationFrame(tipRaf); tipRaf = 0; }
     hoveredFriendly = false; showUnitHoverHint = false;
@@ -1130,7 +1139,16 @@ document.getElementById('b-pvp-join').onclick = () => window.NET.join(document.g
 document.getElementById('pvp-join-in').onkeydown = (e) => { if (e.key === 'Enter') window.NET.join(e.target.value); };
 document.getElementById('b-pvp-leave').onclick = () => { window.NET.close(); togglePvp(false); initGame(null, null, curGameMode); };
 
-const toggleShop = (force) => { const wasOpen = shopOpen; shopOpen = force !== undefined ? force : !shopOpen; if (wasOpen && !shopOpen) sfxUI('shopClose'); document.getElementById('shop-modal').style.display = shopOpen ? 'flex' : 'none'; if (shopOpen && state) renderHUD(); };
+const toggleShop = (force) => {
+  const wasOpen = shopOpen;
+  shopOpen = force !== undefined ? force : !shopOpen;
+  if (wasOpen && !shopOpen) {
+    sfxUI('shopClose');
+    document.getElementById('tip').style.display = 'none';
+  }
+  document.getElementById('shop-modal').style.display = shopOpen ? 'flex' : 'none';
+  if (shopOpen && state) renderHUD();
+};
 const toggleMute = () => { if (!window.SFX) return; window.SFX.toggleMute(); document.getElementById('vol-sfx').value = window.SFX.getVolumes().sfx * 100; };
 
 function rerollShop() {
@@ -1138,6 +1156,7 @@ function rerollShop() {
   const rCost = getRerollCost(state.p[state.myId]);
   if (state.gold[state.myId] < rCost) return;
   sfxUI('reroll');
+  document.getElementById('tip').style.display = 'none';
   if (state.pvpMode === 'guest') window.NET.send({ type:'REROLL' });
   else rerollShopCards(data, state, ui, state.myId);
 }
@@ -1442,6 +1461,10 @@ function loop(now) {
       setShow(el, have > 0 || rate > 0);
       document.getElementById(`u-${key}`).textContent = Math.floor(have);
       document.getElementById(`u-${key}-inc`).textContent = `(+${rate.toFixed(1)}/s)`;
+    }
+    for (const el of document.querySelectorAll('.faith-dmg')) {
+      const c = data.CARDS[el.dataset.cid];
+      if (c) el.textContent = `(Faith: ${getFaithDmg(state, myId, parseSpellEffects(c))} dmg)`;
     }
     gemPopup(ps);
     renderGems();
