@@ -71,7 +71,7 @@ masspoly,Mass Polymorph,spell,spell,110,,,,150,,,,,transform,0,0,0,0,0,0,1,1,mas
 manaweave,Mana Weave,spell,spell,55,manaweave,,,,,,,1,gain+draw,0,0,0,0,1,0,2,1,manaweave,Gain 2 of each shard. Draw 1 card.,,,Ultra Rare,,,,,,fireshard:2|iceshard:2|lightningshard:2|watershard:2,,,,,
 copybuilding,Conjured Castle,spell,spell,150,copybuilding,,,40,,,,,copy,0,0,1,0,0,0,7,1,copybuilding,Copy a building you control. Exhaust.,,,Ultra Rare,,,,,,,,,,,
 goblincamp,Goblin Camp,building,barracks,200,,,,,,,,,,0,0,0,0,0,0,7,0,goblincamp,Summons goblins.,,,Common,,,,,,,,,,,
-goblinwatch,Goblin Watchtower,building,support,35,,,,,,,,,,0,0,0,0,0,0,1,0,goblinwatch,Defensive turret.,,,Common,,,,,,,,,,,
+goblinwatch,Goblin Watchtower,building,support,35,,,,,,,,,,0,0,0,0,0,0,1,0,goblinwatch,Defensive turret. 3 Goblins work here.,,,Common,,,,,,,,,,,
 goblinraider,Goblin Raider,unit,titan,200,goblinraider,1,,,,,,,,0,0,0,0,1,0,1,0,goblinraider,Lead your army into battle.,,,Ultra Rare,,,,,,,,,,,
 mountedknight,Mounted Knight,unit,titan,200,mountedknight,1,,,,,,,,0,0,0,0,1,0,0,0,mountedknight,Lead your army into battle.,,,Ultra Rare,,,,,,,,,,,
 watergem,Water Gem,spell,spell,35,,,30,55,,,,,damage+flood,0,0,0,1,1,0,0,0,watergem,,,,Common,1,0.7,#8EF3F2,1,,,,,,,

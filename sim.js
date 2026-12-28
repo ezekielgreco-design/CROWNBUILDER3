@@ -1043,7 +1043,7 @@ function startDefenseWave(data, state, ui, isInitial = false) {
   let removedAny = false;
   for (let i = state.units.length - 1; i >= 0; i--) {
     const u = state.units[i];
-    if (u.isWave) {
+    if (u.isWave && !(u.campWorker && state.buildings.some(b => b.id === u.homeId))) {
       addRing(state, u.x, u.y, 0.9, '#c084fc');
       state.selectedUnits.delete(u.id);
       state.units.splice(i, 1);
@@ -1147,6 +1147,16 @@ function spawnWaveStructure(data, state, portal, forcedId = null, maxRadius = 15
     const b = state.buildings[state.buildings.length - 1];
     b.isWave = true;
     b.hp = b.maxHp = Math.round(b.maxHp * getTierMult(tier));
+    // workers that came with the structure belong to the wave, not the neutral wildlife
+    for (const u of state.units) if (u.homeId === b.id) {
+      const def = data.UNITS[u.unitId], mult = getTierMult(tier);
+      u.isWave = true;
+      u.campWorker = !!def.worker; // stays at its structure, so it doesn't hold up the wave
+      u.hp = u.maxHp = u.baseMaxHp = Math.round(def.hp * mult);
+      u.dmg = Math.round(def.dmg * mult);
+      u.totemHpMult = 1; u._totemVer = -1;
+      syncUnitTotemHp(data, state, u);
+    }
     addRing(state, b.x, b.y, 2.8, '#fb7185');
     addText(state, b.x, b.y, `${data.STRUCTURES[id].name}!`, '#fb7185');
     return true;
@@ -1290,7 +1300,7 @@ function updateDefense(data, state, ui, dt) {
       td.antiStuckTick = 0;
     }
   } else if (td.phase === 'cleanup') {
-    const waveMobs = state.units.filter(u => u.isWave);
+    const waveMobs = state.units.filter(u => u.isWave && !u.campWorker);
     if (waveMobs.length === 0) {
       td.phase = 'rest';
       td.phaseTimer = 7.0;

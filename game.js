@@ -1486,7 +1486,7 @@ function loop(now) {
     if (state.gameMode === 'defense' && state.td) {
       const td = state.td, waveEl = document.getElementById('u-wave');
       if (td.phase === 'active') waveEl.textContent = `Wave ${td.wave} • ${Math.ceil(td.phaseTimer)}s`;
-      else if (td.phase === 'cleanup') waveEl.textContent = `Wave ${td.wave} • Clear (${state.units.filter(u => u.isWave).length} mobs)`;
+      else if (td.phase === 'cleanup') waveEl.textContent = `Wave ${td.wave} • Clear (${state.units.filter(u => u.isWave && !u.campWorker).length} mobs)`;
       else if (td.phase === 'retreat') waveEl.textContent = `Wave ${td.wave} • Retreat ${Math.ceil(td.phaseTimer)}s`;
       else waveEl.textContent = `Wave ${td.wave} Clear • Rest ${Math.ceil(td.phaseTimer)}s`;
     }
