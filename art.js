@@ -1,4 +1,4 @@
-// art.js — 3D Cubed Height Terrain, Pre-Baked Elevated Block Atlases, Sparse Sparkle Lists & Chunked Cache
+// art.js — 3D Cubed Height Terrain, Pre-Baked Elevated Block Atlases, Shared Sprite Atlases & Chunked Cache
 window.ART = (() => {
   const ISO_W = 28, ISO_H = 14, ELEV_PX = 19;
   let COLS = 370, ROWS = 244, OX = ROWS * (ISO_W / 2), OY = 70;
@@ -20,12 +20,48 @@ window.ART = (() => {
   ];
 
   const IMG = {}, MASK_CACHE = {}, OUTLINE_CACHE = {}, MIP_CACHE = {};
-  const chunkCache = new Map();
-  const CHUNK_TILES = 20, CHUNK_SCALE = 2, CHUNK_PAD = 72, MIN_CHUNKS = 96;
+  const chunkCache = new Map(), staleChunks = new Map();
+  const CHUNK_TILES = 20, CHUNK_SCALE = 2, CHUNK_PAD = 72, MIN_CHUNKS = 220;
   const EDGE_DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
   let maxChunks = MIN_CHUNKS;
   let lastTerrain = null, curHeights = null, curDepths = null, rebuildTimer = null;
   let terrainLoadVer = 0, spriteVer = 0, poolVer = -1, cachedPools = null, onDropCanvas = null, SHADOW_CVS = null;
+
+  function makeAtlas(size = 2048, smooth = true) {
+    const cvs = document.createElement('canvas');
+    cvs.width = size; cvs.height = size;
+    cvs._v = 1; cvs._pin = true;
+    const g = cvs.getContext('2d');
+    g.imageSmoothingEnabled = smooth;
+    if (smooth) g.imageSmoothingQuality = 'high';
+    return { cvs, g, size, smooth, x: 2, y: 2, rowH: 0, entries: new Map(), full: false };
+  }
+
+  const UNIT_ATLAS = makeAtlas(2048, false);
+  const SMOOTH_ATLAS = makeAtlas(2048, true);
+
+  function packAtlas(atlas, key, src, w, h, pad = 2) {
+    const hit = atlas.entries.get(key);
+    if (hit) return hit;
+    if (atlas.full || w <= 0 || h <= 0 || w + pad * 2 > atlas.size || h + pad * 2 > atlas.size) return null;
+    if (atlas.x + w + pad > atlas.size) {
+      atlas.x = pad;
+      atlas.y += atlas.rowH + pad;
+      atlas.rowH = 0;
+    }
+    if (atlas.y + h + pad > atlas.size) {
+      atlas.full = true;
+      return null;
+    }
+    const sx = atlas.x, sy = atlas.y;
+    atlas.g.drawImage(src, 0, 0, src.naturalWidth || src.width, src.naturalHeight || src.height, sx, sy, w, h);
+    atlas.cvs._v++;
+    const slot = { cvs: atlas.cvs, sx, sy, sw: w, sh: h };
+    atlas.entries.set(key, slot);
+    atlas.x += w + pad;
+    if (h > atlas.rowH) atlas.rowH = h;
+    return slot;
+  }
 
   function setTextureDropper(fn) { onDropCanvas = fn; }
 
@@ -38,6 +74,8 @@ window.ART = (() => {
   function clearChunks() {
     for (const ch of chunkCache.values()) dropChunkTextures(ch);
     chunkCache.clear();
+    for (const ch of staleChunks.values()) dropChunkTextures(ch);
+    staleChunks.clear();
   }
 
   function scheduleRebuild() {
@@ -97,6 +135,10 @@ window.ART = (() => {
     return c;
   }
 
+  function getShadowSlot() {
+    return packAtlas(SMOOTH_ATLAS, '_shadow_', getShadowSprite(), 48, 24, 2);
+  }
+
   function setLocalOwner(id) { LOCAL_OWNER = id; }
   function setHeights(heights, depths = null) { curHeights = heights; curDepths = depths; }
 
@@ -118,14 +160,20 @@ window.ART = (() => {
     return c;
   }
 
-  function getBakedUnit(key, im, owner, isWave, dw, dh) {
-    if (dw < 1 || dh < 1) return im;
+  function getBakedUnitSlot(key, im, owner, isWave, dw, dh) {
+    if (dw < 1 || dh < 1) return null;
     const side = (owner === 1 || owner === 2 || (owner === 3 && isWave)) ? (owner === LOCAL_OWNER || (window.CO_OP && owner < 3) ? 1 : 2) : 0;
-    if (!side) return im;
+    if (!side) {
+      const ck = `${key}_0`;
+      const packed = packAtlas(UNIT_ATLAS, ck, im, im.naturalWidth, im.naturalHeight, 1);
+      return packed ? { slot: packed, padded: false } : null;
+    }
     const ck = `${key}_${side}_${dw}x${dh}`;
-    if (OUTLINE_CACHE[ck]) return OUTLINE_CACHE[ck];
+    const atlasHit = UNIT_ATLAS.entries.get(ck);
+    if (atlasHit) return { slot: atlasHit, padded: true };
+    if (OUTLINE_CACHE[ck]) return { slot: OUTLINE_CACHE[ck], padded: true };
     const mask = getGlowMask(key, owner, isWave);
-    if (!mask) return im;
+    if (!mask) return null;
     const pad = 2, S = 2;
     const c = document.createElement('canvas');
     c.width = (dw + pad * 2) * S;
@@ -139,13 +187,16 @@ window.ART = (() => {
     for (const [ox, oy] of [[-0.6,0],[0.6,0],[0,-0.6],[0,0.6]]) mg.drawImage(mask, pad + ox, pad + oy, dw, dh);
     mg.globalAlpha = 1;
     mg.drawImage(im, pad, pad, dw, dh);
-    OUTLINE_CACHE[ck] = c;
-    return c;
+    const packed = packAtlas(UNIT_ATLAS, ck, c, c.width, c.height, 1);
+    if (packed) return { slot: packed, padded: true };
+    const fallback = { cvs: c, sx: 0, sy: 0, sw: c.width, sh: c.height };
+    OUTLINE_CACHE[ck] = fallback;
+    return { slot: fallback, padded: true };
   }
 
   function getMipSrc(key, im, targetPxW) {
-    if (!key || im.naturalWidth <= targetPxW * 2.1) return im;
-    let src = im, level = 0;
+    if (!key || im.naturalWidth <= targetPxW * 2.1) return { src: im, mipKey: key };
+    let src = im, level = 0, mipKey = key;
     while (src.width > targetPxW * 2.1 && src.width >= 32 && level < 4) {
       level++;
       const ck = `${key}_m${level}`;
@@ -160,8 +211,9 @@ window.ART = (() => {
         MIP_CACHE[ck] = c;
       }
       src = MIP_CACHE[ck];
+      mipKey = ck;
     }
-    return src;
+    return { src, mipKey };
   }
 
   function setGrid(cols, rows) { COLS = cols; ROWS = rows; OX = rows * (ISO_W / 2); OY = 70; }
@@ -209,8 +261,22 @@ window.ART = (() => {
     if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); }
   }
 
-  function drawImgResampled(g, im, dx, dy, dw, dh, key = null, ctxScale = 1) {
-    const src = getMipSrc(key, im, dw * ctxScale);
+  function drawImgResampled(g, im, dx, dy, dw, dh, key = null, ctxScale = 1, useAtlas = false) {
+    const { src, mipKey } = getMipSrc(key, im, dw * ctxScale);
+    if (useAtlas && mipKey) {
+      const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+      const slot = packAtlas(SMOOTH_ATLAS, mipKey, src, sw, sh, 2);
+      if (slot) {
+        if (!g.imageSmoothingEnabled) {
+          g.imageSmoothingEnabled = true;
+          g.drawImage(slot.cvs, slot.sx, slot.sy, slot.sw, slot.sh, dx, dy, dw, dh);
+          g.imageSmoothingEnabled = false;
+        } else {
+          g.drawImage(slot.cvs, slot.sx, slot.sy, slot.sw, slot.sh, dx, dy, dw, dh);
+        }
+        return;
+      }
+    }
     if (!g.imageSmoothingEnabled) {
       g.imageSmoothingEnabled = true;
       g.drawImage(src, dx, dy, dw, dh);
@@ -224,7 +290,7 @@ window.ART = (() => {
     const im = IMG[key];
     const nPt = gridToIso(gx, gy), p = gridToIso(gx + span / 2, gy + span / 2);
     const w = span * ISO_W + 0.8, h = w * (im.naturalHeight / im.naturalWidth);
-    drawImgResampled(g, im, p.x - w / 2, nPt.y + yOff, w, h, key, ctxScale);
+    drawImgResampled(g, im, p.x - w / 2, nPt.y + yOff, w, h, key, ctxScale, false);
   }
 
   const PROP_WEIGHTS = ['rock1','rock1','rock2','rock2','tree1','tree1','tree2','ruin1','ruin2'];
@@ -249,7 +315,7 @@ window.ART = (() => {
     if (hasImg(pr.pk)) {
       const im = IMG[pr.pk];
       const w = 2 * ISO_W * 1.12, h = w * (im.naturalHeight / im.naturalWidth);
-      drawImgResampled(g, im, pr.ix - w / 2, pr.sy - h + 3, w, h, pr.pk, zoom);
+      drawImgResampled(g, im, pr.ix - w / 2, pr.sy - h + 3, w, h, pr.pk, zoom, true);
     } else if (pr.pk && pr.pk.startsWith('tree')) {
       drawIsoBox(g, pr.col + 0.65, pr.r + 0.65, 0.7, 0.7, 10, '#78350f', '#451a03', '#5c280a', '#290f02');
       drawIsoBox(g, pr.col + 0.25, pr.r + 0.25, 1.5, 1.5, 14, '#22c55e', '#15803d', '#166534', '#052e16');
@@ -481,6 +547,11 @@ window.ART = (() => {
       return hit;
     }
     if (!lastTerrain) return null;
+    if (staleChunks.has(key)) {
+      dropChunkTextures(staleChunks.get(key));
+      staleChunks.delete(key);
+    }
+
     const { cols, rows, land, water, veins } = lastTerrain;
     const cStart = cx * CHUNK_TILES, cEnd = Math.min(cols, cStart + CHUNK_TILES);
     const rStart = cy * CHUNK_TILES, rEnd = Math.min(rows, rStart + CHUNK_TILES);
@@ -540,11 +611,25 @@ window.ART = (() => {
           continue;
         }
         const z = curHeights?.[r]?.[col] ?? 0;
-        let needDyn = z >= 3;
-        if (!needDyn && land[r]?.[col]) {
-          for (let dy = 0; dy <= 6 && !needDyn; dy += 2) {
-            for (let dx = 0; dx <= 6; dx += 2) {
-              if ((dx === 0 && dy === 0) || dx + dy > 10) continue;
+        let needDyn = false;
+        if (z >= 3) {
+          if (r + 2 >= rows || !land[r + 2]?.[col] || col + 2 >= cols || !land[r]?.[col + 2]) {
+            needDyn = true;
+          } else {
+            for (let dy = 0; dy <= 6 && !needDyn; dy += 2) {
+              for (let dx = 0; dx <= 6; dx += 2) {
+                if (dx === 0 && dy === 0) continue;
+                const rx = col - dx, ry = r - dy;
+                if (rx < 0 || ry < 0 || !land[ry]?.[rx] || (curHeights?.[ry]?.[rx] ?? 0) < z) {
+                  needDyn = true; break;
+                }
+              }
+            }
+          }
+        } else if (land[r]?.[col]) {
+          for (let dy = 0; dy <= 4 && !needDyn; dy += 2) {
+            for (let dx = 0; dx <= 4; dx += 2) {
+              if ((dx === 0 && dy === 0) || dx + dy > 6) continue;
               const rx = col - dx, ry = r - dy;
               if (rx >= 0 && ry >= 0 && land[ry]?.[rx] && (curHeights?.[ry]?.[rx] ?? 0) >= 3) {
                 if (!land[ry + 2]?.[rx] || !land[ry]?.[rx + 2]) { needDyn = true; break; }
@@ -566,7 +651,7 @@ window.ART = (() => {
           const bww = 62, bwh = Math.ceil(sIsoY + yOff + Math.max(wallMax + 6, 28) - wy);
           dynBlocks.push({ col, r, z, wx, wy, ww: bww, wh: bwh, sx: 0, sy: 0, sw: bww * CHUNK_SCALE, sh: bwh * CHUNK_SCALE });
         }
-        if (z >= 3) continue;
+        if (z >= 3 && needDyn) continue;
         drawSideFacesForBlock(g, lastTerrain, col, r, z, 20);
         paintBlockSurface(g, lastTerrain, col, r, 2, CHUNK_SCALE, -z * ELEV_PX);
       }
@@ -580,7 +665,7 @@ window.ART = (() => {
         if (!v.covered && hasImg('goldvein')) {
           const im = IMG.goldvein, p = gridToIso(v.gx + v.w / 2, v.gy + v.h / 2), front = gridToIso(v.gx + 2.4, v.gy + 2.2);
           const w = (v.w + v.h) * (ISO_W / 4), h = w * (im.naturalHeight / im.naturalWidth);
-          drawImgResampled(g, im, p.x - w / 2, front.y - h, w, h, 'goldvein', CHUNK_SCALE);
+          drawImgResampled(g, im, p.x - w / 2, front.y - h, w, h, 'goldvein', CHUNK_SCALE, false);
         } else if (!v.covered) {
           drawIsoBox(g, v.gx + 0.6, v.gy + 0.6, 1.1, 1.1, 8, '#fde047', '#b45309', '#f5c451', '#451a03');
           drawIsoBox(g, v.gx + 1.5, v.gy + 1.3, 0.9, 0.9, 6, '#f5c451', '#92400e', '#d97706', '#451a03');
@@ -649,8 +734,21 @@ window.ART = (() => {
     }
     maxChunks = Math.max(MIN_CHUNKS, coords.length + 16);
     const out = [];
+    let rebuilt = 0;
     for (let i = 0; i < coords.length; i++) {
-      const ch = getChunk(coords[i][0], coords[i][1]);
+      const cx = coords[i][0], cy = coords[i][1], key = `${cx}_${cy}`;
+      let ch = chunkCache.get(key);
+      if (!ch) {
+        if (staleChunks.has(key) && rebuilt >= 2) {
+          ch = staleChunks.get(key);
+        } else {
+          ch = getChunk(cx, cy);
+          rebuilt++;
+        }
+      } else {
+        chunkCache.delete(key);
+        chunkCache.set(key, ch);
+      }
       if (ch && !ch.empty) out.push(ch);
     }
     return out;
@@ -686,8 +784,11 @@ window.ART = (() => {
     const cy1 = Math.floor((gy1 + 8) / CHUNK_TILES);
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       const key = `${cx}_${cy}`, hit = chunkCache.get(key);
-      dropChunkTextures(hit);
-      chunkCache.delete(key);
+      if (hit) {
+        chunkCache.delete(key);
+        if (!hit.empty && !staleChunks.has(key)) staleChunks.set(key, hit);
+        else dropChunkTextures(hit);
+      }
     }
   }
 
@@ -703,7 +804,7 @@ window.ART = (() => {
     if (hasImg('maptower')) {
       const im = IMG.maptower, sPt = gridToIso(mt.gx + mt.w, mt.gy + mt.h);
       const w = (mt.w + mt.h) * (ISO_W / 2) * 1.04, h = w * (im.naturalHeight / im.naturalWidth);
-      drawImgResampled(g, im, p.x - w / 2, sPt.y - h + 2, w, h, 'maptower', zoom);
+      drawImgResampled(g, im, p.x - w / 2, sPt.y - h + 2, w, h, 'maptower', zoom, true);
       return;
     }
     drawIsoBox(g, mt.gx + 0.7, mt.gy + 0.7, mt.w - 1.4, mt.h - 1.4, 48, '#647d99', '#314257', '#445973', '#1d2836');
@@ -721,7 +822,7 @@ window.ART = (() => {
     if (hasImg('portal')) {
       const im = IMG.portal, sPt = gridToIso(pt.gx + 4, pt.gy + 4);
       const w = 4 * ISO_W * 1.12, h = w * (im.naturalHeight / im.naturalWidth);
-      drawImgResampled(g, im, p.x - w / 2, sPt.y - h + 2 + Math.sin(t * 3 + pt.id) * 1.5, w, h, 'portal', zoom);
+      drawImgResampled(g, im, p.x - w / 2, sPt.y - h + 2 + Math.sin(t * 3 + pt.id) * 1.5, w, h, 'portal', zoom, true);
       return;
     }
     drawIsoEllipse(g, cx, cy, 1.8 * pulse, pt.warn > 0 ? 'rgba(251,113,133,0.30)' : 'rgba(168,85,247,0.35)', '#f43f5e');
@@ -736,7 +837,7 @@ window.ART = (() => {
     if (hasImg('chest')) {
       const im = IMG.chest, scale = 28 / im.naturalHeight;
       const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
-      drawImgResampled(g, im, p.x - w / 2, p.y - h + 4 + bob, w, h, 'chest', zoom);
+      drawImgResampled(g, im, p.x - w / 2, p.y - h + 4 + bob, w, h, 'chest', zoom, true);
       return;
     }
     g.fillStyle = '#78350f'; g.fillRect(Math.round(p.x - 9), Math.round(p.y - 12 + bob), 18, 12);
@@ -757,10 +858,10 @@ window.ART = (() => {
         g.save();
         g.translate(p.x, 0);
         g.scale(-1, 1);
-        drawImgResampled(g, im, -imgW / 2, sPt.y - imgH + 2, imgW, imgH, spriteKey, zoom);
+        drawImgResampled(g, im, -imgW / 2, sPt.y - imgH + 2, imgW, imgH, spriteKey, zoom, true);
         g.restore();
       } else {
-        drawImgResampled(g, im, p.x - imgW / 2, sPt.y - imgH + 2, imgW, imgH, spriteKey, zoom);
+        drawImgResampled(g, im, p.x - imgW / 2, sPt.y - imgH + 2, imgW, imgH, spriteKey, zoom, true);
       }
       return;
     }
@@ -859,9 +960,12 @@ window.ART = (() => {
       g.beginPath(); g.ellipse(ix, shadowY + 2, def.r * 0.75, def.r * 0.38, 0, 0, Math.PI * 2); g.stroke();
     } else {
       const rx = def.r * (isAir ? 0.85 : 0.65), ry = def.r * (isAir ? 0.42 : 0.32);
+      const shSlot = getShadowSlot();
+      g.imageSmoothingEnabled = true;
       g.save();
       g.globalAlpha = isAir ? 0.32 : 0.45;
-      g.drawImage(getShadowSprite(), Math.round(ix - rx), Math.round(shadowY + 2 - ry), Math.round(rx * 2), Math.round(ry * 2));
+      if (shSlot) g.drawImage(shSlot.cvs, shSlot.sx, shSlot.sy, shSlot.sw, shSlot.sh, Math.round(ix - rx), Math.round(shadowY + 2 - ry), Math.round(rx * 2), Math.round(ry * 2));
+      else g.drawImage(getShadowSprite(), Math.round(ix - rx), Math.round(shadowY + 2 - ry), Math.round(rx * 2), Math.round(ry * 2));
       g.restore();
     }
 
@@ -874,13 +978,18 @@ window.ART = (() => {
       const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
       const lift = isAir ? 7 : 0;
       const dx = Math.round(-w / 2), dy = Math.round(-h + 3 - lift), dw = Math.round(w), dh = Math.round(h);
-      const baked = getBakedUnit(spriteKey, im, u.owner, isWave, dw, dh);
+      const baked = getBakedUnitSlot(spriteKey, im, u.owner, isWave, dw, dh);
 
       g.save();
       g.translate(Math.round(ix), Math.round(iy + bob));
       g.scale(u.facing, 1);
-      if (baked !== im) g.drawImage(baked, dx - 2, dy - 2, dw + 4, dh + 4);
-      else g.drawImage(im, dx, dy, dw, dh);
+      if (baked) {
+        const s = baked.slot;
+        if (baked.padded) g.drawImage(s.cvs, s.sx, s.sy, s.sw, s.sh, dx - 2, dy - 2, dw + 4, dh + 4);
+        else g.drawImage(s.cvs, s.sx, s.sy, s.sw, s.sh, dx, dy, dw, dh);
+      } else {
+        g.drawImage(im, dx, dy, dw, dh);
+      }
       g.restore();
       drawUnitOverlays(g, u, def, ix, iy, bob);
       g.imageSmoothingEnabled = prevS;
@@ -991,17 +1100,18 @@ window.ART = (() => {
     const g = cEl.getContext('2d'), W = cEl.width, H = cEl.height;
     g.imageSmoothingEnabled = true;
     g.imageSmoothingQuality = 'high';
-    const sky = { econ:'#1c3329', barracks:'#162c3d', support:'#173330', unit:'#142b3b', titan:'#29183d', spell:'#3b1822' }[c.bType] || '#1a2836';
     const bg = g.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, sky); bg.addColorStop(1, '#0d151b');
-    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    bg.addColorStop(0, '#387588');
+    bg.addColorStop(1, '#123757');
+    g.fillStyle = bg;
+    g.fillRect(0, 0, W, H);
 
     const key = c.sprite || (c.kind === 'building' ? c.id : (c.kind === 'unit' ? c.unit : c.id));
     if (hasImg(key)) {
       if (c.kind !== 'unit' && c.kind !== 'building') {
         const im = IMG[key], s = Math.max(W / im.naturalWidth, H / im.naturalHeight) * 1.06;
         const w = im.naturalWidth * s, h = im.naturalHeight * s;
-        drawImgResampled(g, im, (W - w) / 2, (H - h) / 2, w, h, key, 1);
+        drawImgResampled(g, im, (W - w) / 2, (H - h) / 2, w, h, key, 1, false);
         return;
       }
       const im = IMG[key], s = Math.min((W - 14) / im.naturalWidth, (H - 8) / im.naturalHeight) * (c.kind === 'building' ? BLDG_CARD_SCALE : (c.titan || c.bType === 'titan' ? 1 : 0.5));
@@ -1010,7 +1120,7 @@ window.ART = (() => {
         g.imageSmoothingEnabled = false;
         g.drawImage(im, Math.round((W - w) / 2), Math.round((H - h) / 2), Math.round(w), Math.round(h));
       } else {
-        drawImgResampled(g, im, (W - w) / 2, H - h - 4, w, h, key, 1);
+        drawImgResampled(g, im, (W - w) / 2, H - h - 4, w, h, key, 1, false);
       }
       return;
     }

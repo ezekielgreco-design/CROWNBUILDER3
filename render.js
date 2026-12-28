@@ -1,4 +1,4 @@
-// render.js — Isometric World Renderer, Baked Elevated Blocks, Sparse Sparkles, Glyph Atlas & Offscreen Alerts
+// render.js — Isometric World Renderer, Pruned Topological Sort, Sparse Sparkles, Glyph Atlas & Offscreen Alerts
 import { TILE, MAX_HEIGHT } from './data.js';
 import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
 
@@ -138,60 +138,80 @@ function drawOverhealthBars(ctx, x, baseY, w, oh, step) {
   }
 }
 
+let isoVis = new Uint8Array(0);
+let isoBoxPos = new Int32Array(0);
+const isoOut = [];
+
 function isoSort(items) {
   const n = items.length;
+  if (n === 0) return items;
   for (let i = 0; i < n; i++) {
     const it = items[i];
     it.d = it.cx + it.cy + it.cz * 0.25;
     it.isBox = it.kind !== 'u' && it.kind !== 'ch';
+    it.uMin = it.x1 - it.y2 - 2.5;
+    it.uMax = it.x2 - it.y1 + 2.5;
   }
   items.sort((a, b) => {
     const da = a.d - b.d;
     return Math.abs(da) > 0.01 ? da : (a.cy - a.cx) - (b.cy - b.cx);
   });
 
-  const boxIdx = [], boxPos = new Int32Array(n);
+  if (isoBoxPos.length < n) isoBoxPos = new Int32Array(Math.max(n, 256));
+  const boxIdx = [];
   for (let i = 0; i < n; i++) {
-    boxPos[i] = boxIdx.length;
+    isoBoxPos[i] = boxIdx.length;
     if (items[i].isBox) boxIdx.push(i);
   }
   const nb = boxIdx.length;
   if (nb === 0) return items;
 
-  const vis = new Uint8Array(n), out = [];
+  if (isoVis.length < n) isoVis = new Uint8Array(Math.max(n, 256));
+  else isoVis.fill(0, 0, n);
+  isoOut.length = 0;
+
   const isBehind = (b, a) =>
     (b.x2 <= a.x1 + 0.02 && b.y1 < a.y2 - 0.02 && b.z1 < a.z2 - 0.02) ||
     (b.y2 <= a.y1 + 0.02 && b.x1 < a.x2 - 0.02 && b.z1 < a.z2 - 0.02) ||
     (b.z2 <= a.z1 + 0.02 && b.x1 < a.x2 - 0.02 && b.y1 < a.y2 - 0.02);
 
-  function visit(i) {
-    if (vis[i]) return;
-    vis[i] = 1;
+  function visit(i, depth) {
+    if (isoVis[i]) return;
+    isoVis[i] = 1;
     const a = items[i], ad = a.d, isEb = a.kind === 'eb';
+    const auMin = a.uMin, auMax = a.uMax;
     if (!a.isBox) {
-      const bp = boxPos[i];
-      for (let k = bp - 1; k >= 0; k--) {
-        const j = boxIdx[k];
-        if (ad - items[j].d > 14) break;
-        if (!vis[j] && isBehind(items[j], a)) visit(j);
+      const bp = isoBoxPos[i];
+      if (depth > 0) {
+        for (let k = bp - 1; k >= 0; k--) {
+          const j = boxIdx[k], b = items[j];
+          if (ad - b.d > 14) break;
+          if (!isoVis[j] && b.uMax >= auMin && b.uMin <= auMax && isBehind(b, a)) visit(j, depth + 1);
+        }
       }
       for (let k = bp; k < nb; k++) {
-        const j = boxIdx[k];
-        if (items[j].d - ad > 14) break;
-        if (!vis[j] && isBehind(items[j], a)) visit(j);
+        const j = boxIdx[k], b = items[j];
+        if (b.d - ad > 14) break;
+        if (!isoVis[j] && b.uMax >= auMin && b.uMin <= auMax && isBehind(b, a)) visit(j, depth + 1);
       }
     } else {
-      for (let j = i - 1; j >= 0 && ad - items[j].d <= 14; j--) {
-        if ((!isEb || items[j].kind !== 'eb') && !vis[j] && isBehind(items[j], a)) visit(j);
+      if (depth > 0) {
+        for (let j = i - 1; j >= 0; j--) {
+          const b = items[j];
+          if (ad - b.d > 14) break;
+          if (!isoVis[j] && (!isEb || b.kind !== 'eb') && b.uMax >= auMin && b.uMin <= auMax && isBehind(b, a)) visit(j, depth + 1);
+        }
       }
-      for (let j = i + 1; j < n && items[j].d - ad <= 14; j++) {
-        if ((!isEb || items[j].kind !== 'eb') && !vis[j] && isBehind(items[j], a)) visit(j);
+      for (let j = i + 1; j < n; j++) {
+        const b = items[j];
+        if (b.d - ad > 14) break;
+        if (!isoVis[j] && (!isEb || b.kind !== 'eb') && b.uMax >= auMin && b.uMin <= auMax && isBehind(b, a)) visit(j, depth + 1);
       }
     }
-    out.push(a);
+    isoOut.push(a);
   }
-  for (let i = 0; i < n; i++) visit(i);
-  return out;
+  for (let i = 0; i < n; i++) if (!isoVis[i]) visit(i, 0);
+  return isoOut;
 }
 
 const PX_CHARS = '0123456789-+';
@@ -479,7 +499,9 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     }
   }
 
-  for (const it of isoSort(items)) {
+  const sorted = isoSort(items);
+  for (let i = 0; i < sorted.length; i++) {
+    const it = sorted[i];
     if (it.kind === 'eb') {
       ART.drawElevSlot(ctx, it.ch, it.b);
     } else if (it.kind === 'pr') {
@@ -556,7 +578,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       ctx.restore();
     } else {
       const u = it.obj, rawDef = data.UNITS[u.unitId] || { r:9, sz:22 }, p = it.pt;
-      const def = u.isBoss ? { ...rawDef, sz: rawDef.sz * 3, r: Math.min(26, rawDef.r * 1.6) } : rawDef;
+      const def = u.isBoss ? (rawDef._bossDef ||= { ...rawDef, sz: rawDef.sz * 3, r: Math.min(26, rawDef.r * 1.6) }) : rawDef;
       const dropping = u.dropT !== undefined && u.dropT < u.dropDur;
       if (state.selectedUnits.has(u.id)) {
         ctx.strokeStyle = u.order?.type === 'patrol' ? '#38bdf8' : '#4ade80'; ctx.lineWidth = 1.8;

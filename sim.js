@@ -17,7 +17,7 @@ function getSC(state) {
       byOwn: { 1: [], 2: [], 3: [] }, bOwnVer: -1,
       tauntBldgs: [], tauntVer: -1,
       flatVer: -1, walk: null, height: null,
-      radii: [], flies: []
+      radii: [], flies: [], wetUnits: [], wetDirty: true
     };
     STATE_CACHE.set(state, sc);
   }
@@ -100,6 +100,9 @@ export function getUnitTotemMult(data, state, owner, unitId) {
 
 function syncUnitTotemHp(data, state, u) {
   if (u.hp <= 0) return;
+  const bVer = state.bldgVer || 0;
+  if (u._totemVer === bVer) return;
+  u._totemVer = bVer;
   if (!u.baseMaxHp) u.baseMaxHp = u.maxHp / (u.totemHpMult || 1);
   const mult = getUnitTotemMult(data, state, u.owner, u.unitId);
   if (mult === (u.totemHpMult || 1)) return;
@@ -723,21 +726,21 @@ function buildSpatialGrid(state) {
   else for (let i = 0; i < total; i++) sh.buckets[i].length = 0;
   for (let i = 0; i < state.units.length; i++) {
     const u = state.units[i];
+    u._shIdx = i;
     const cx = Math.max(0, Math.min(sh.cols - 1, (u.x / SH_CELL) | 0));
     const cy = Math.max(0, Math.min(sh.rows - 1, (u.y / SH_CELL) | 0));
-    sh.buckets[cy * sh.cols + cx].push(i);
+    sh.buckets[cy * sh.cols + cx].push(u);
   }
   sh.dirty = false;
 }
 
-function insertUnitInGrid(state, idx) {
+function insertUnitInGrid(state, u) {
   const sh = state.sh;
-  if (!sh.cols || sh.dirty) return;
-  const u = state.units[idx];
-  if (!u) return;
+  if (!sh.cols || sh.dirty || !u) return;
+  u._shIdx = state.units.length - 1;
   const cx = Math.max(0, Math.min(sh.cols - 1, (u.x / SH_CELL) | 0));
   const cy = Math.max(0, Math.min(sh.rows - 1, (u.y / SH_CELL) | 0));
-  sh.buckets[cy * sh.cols + cx].push(idx);
+  sh.buckets[cy * sh.cols + cx].push(u);
 }
 
 function forEachUnitInRadius(state, x, y, rad, fn) {
@@ -752,8 +755,8 @@ function forEachUnitInRadius(state, x, y, rad, fn) {
     for (let cx = cx0; cx <= cx1; cx++) {
       const bkt = sh.buckets[rowOff + cx];
       for (let k = 0; k < bkt.length; k++) {
-        const u = state.units[bkt[k]];
-        if (!u) continue;
+        const u = bkt[k];
+        if (!u || u.hp <= 0) continue;
         const dx = u.x - x, dy = u.y - y;
         if (dx * dx + dy * dy <= r2) fn(u);
       }
@@ -773,8 +776,8 @@ function findNearestEnemyUnit(state, x, y, maxR, myOwner, skipWild = true) {
     for (let cx = cx0; cx <= cx1; cx++) {
       const bkt = sh.buckets[rowOff + cx];
       for (let k = 0; k < bkt.length; k++) {
-        const e = state.units[bkt[k]];
-        if (!e || !foe(e.owner, myOwner) || (skipWild && e.owner === 3 && !e.isWave)) continue;
+        const e = bkt[k];
+        if (!e || e.hp <= 0 || !foe(e.owner, myOwner) || (skipWild && e.owner === 3 && !e.isWave)) continue;
         const dx = e.x - x, dy = e.y - y, d2 = dx * dx + dy * dy;
         if (d2 <= bestD2) { bestD2 = d2; best = e; }
       }
@@ -865,7 +868,7 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
     spentSteel = true;
   }
   const u = {
-    id: state.nextId++, owner, unitId, x: ux, y: uy, hp: maxHp, maxHp, baseMaxHp: maxHp, totemHpMult: 1,
+    id: state.nextId++, owner, unitId, x: ux, y: uy, hp: maxHp, maxHp, baseMaxHp: maxHp, totemHpMult: 1, _totemVer: -1,
     oh,
     dmg: Math.round(def.dmg * bonus.dmgMult), armor: def.armor + bonus.armor + (def.worker ? 0 : bns.armor),
     atkCd: Math.random() * 0.2, bannerTimer: 0, slowTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0, burnOwner: 0,
@@ -879,7 +882,7 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
   if (def.rally > 0) u.rallyPending = true;
   syncUnitTotemHp(data, state, u);
   state.units.push(u);
-  insertUnitInGrid(state, state.units.length - 1);
+  insertUnitInGrid(state, u);
   if (spentSteel) addResText(state, ux, uy, '-3 Steel', '#94a3b8', owner, 0);
   return u;
 }
@@ -905,6 +908,7 @@ function transformUnit(data, state, u, to) {
   });
   u.baseMaxHp = def.hp;
   u.totemHpMult = 1;
+  u._totemVer = -1;
   syncUnitTotemHp(data, state, u);
   state.selectedUnits.delete(u.id);
   addRing(state, u.x, u.y, 1.2, '#4ade80');
@@ -917,16 +921,17 @@ function spawnWildlife(data, state, kind) {
     const gx = 12 + Math.floor(Math.random() * Math.max(10, state.cols - 24)), gy = 12 + Math.floor(Math.random() * Math.max(10, state.rows - 24));
     if (state.land[gy]?.[gx] && !state.rocks[gy][gx] && !state.water[gy][gx] && !getBldgAt(state, gx, gy) && !getTowerAt(state, gx, gy)) {
       const wx = (gx + 0.5) * TILE, wy = (gy + 0.5) * TILE;
-      state.units.push({
+      const wu = {
         id: state.nextId++, owner: 3, unitId: kind, x: wx, y: wy, homeX: wx, homeY: wy,
-        hp: def.hp, maxHp: def.hp, baseMaxHp: def.hp, totemHpMult: 1, oh: 0, dmg: def.dmg, armor: def.armor,
+        hp: def.hp, maxHp: def.hp, baseMaxHp: def.hp, totemHpMult: 1, _totemVer: -1, oh: 0, dmg: def.dmg, armor: def.armor,
         atkCd: 0, bannerTimer: 0, slowTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0, burnOwner: 0,
         charmTimer: 0, charmOrigOwner: 0, inWater: false, onRoad: false,
         facing: Math.random() < 0.5 ? 1 : -1, walkPhase: Math.random() * 6, order: null,
         fleeTimer: 0, aggroId: null, wanderTimer: Math.random() * 3, dropT: 1, dropDur: 0.28, landed: true,
         isWave: false, isBoss: false, retreating: false, combatIdleT: 0
-      });
-      insertUnitInGrid(state, state.units.length - 1);
+      };
+      state.units.push(wu);
+      insertUnitInGrid(state, wu);
       return;
     }
   }
@@ -1109,6 +1114,7 @@ function spawnWaveMob(data, state, portal, asBoss = false) {
   u.dmg = Math.round(def.dmg * tierMult * bossDmgMult);
   u.baseMaxHp = u.maxHp;
   u.totemHpMult = 1;
+  u._totemVer = -1;
   syncUnitTotemHp(data, state, u);
   u.facing = -1;
   if (asBoss) {
@@ -1156,6 +1162,7 @@ function stepWaveStructure(data, state, b, c, dt) {
       u.dmg = Math.round(data.UNITS[c.unit].dmg * mult);
       u.baseMaxHp = u.maxHp;
       u.totemHpMult = 1;
+      u._totemVer = -1;
       syncUnitTotemHp(data, state, u);
     }
     sfxAt(state, 'spawn', b.x, b.y);
@@ -1445,12 +1452,14 @@ function applyDmg(data, state, t, raw, ap, isB, attOwner = 0, playSfx = true, at
 
 function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwner, chains = 2, range = 130, mult = 0.75, fx = null, attUnit = null) {
   if (!state.sh.cols || state.sh.dirty) buildSpatialGrid(state);
-  const sh = state.sh, hitIds = new Set([startTgt.id]);
+  const sh = state.sh, sc = getSC(state), hitIds = new Set([startTgt.id]);
   const shockWater = (src) => {
     if (!src || !src.inWater) return;
+    const pool = sc.wetDirty ? state.units : sc.wetUnits;
     let bolts = 0;
-    for (const e of state.units) {
-      if (!foe(e.owner, attOwner) || (e.owner === 3 && !e.isWave) || !e.inWater || data.UNITS[e.unitId]?.flying || hitIds.has(e.id)) continue;
+    for (let wi = 0; wi < pool.length; wi++) {
+      const e = pool[wi];
+      if (!e || e.hp <= 0 || !foe(e.owner, attOwner) || (e.owner === 3 && !e.isWave) || !e.inWater || data.UNITS[e.unitId]?.flying || hitIds.has(e.id)) continue;
       hitIds.add(e.id);
       applyDmg(data, state, e, baseDmg * mult, true, false, attOwner, false, attUnit, fx?.burnDps || 0, fx?.burnDur || 0);
       applyFreeze(e, fx?.freeze);
@@ -1467,8 +1476,9 @@ function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwne
     const cy0 = Math.max(0, ((cur.y - pad) / SH_CELL) | 0), cy1 = Math.min(sh.rows - 1, ((cur.y + pad) / SH_CELL) | 0);
     let next = null, bestD2 = range * range;
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
-      for (const ui of sh.buckets[cy * sh.cols + cx]) {
-        const e = state.units[ui];
+      const bkt = sh.buckets[cy * sh.cols + cx];
+      for (let bi = 0; bi < bkt.length; bi++) {
+        const e = bkt[bi];
         if (!e || !foe(e.owner, attOwner) || (e.owner === 3 && !e.isWave) || e.hp <= 0 || hitIds.has(e.id)) continue;
         const dx = e.x - cur.x, dy = e.y - cur.y, d2 = dx * dx + dy * dy;
         if (d2 <= bestD2) { bestD2 = d2; next = e; }
@@ -1537,6 +1547,7 @@ export function applyFlood(data, state, wx, wy, rad, netEv = true) {
   if (!changed) return;
   window.ART?.invalidateArea?.(gx0 - 2, gy0 - 2, gx1 + 2, gy1 + 2);
   markTerrainDirty(state, false);
+  getSC(state).wetDirty = true;
   forEachUnitInRadius(state, wx, wy, rad + TILE * 2, u => {
     if (!data.UNITS[u.unitId]?.flying) u.inWater = isWater(state, Math.floor(u.x / TILE), Math.floor(u.y / TILE));
   });
@@ -2138,7 +2149,6 @@ function unstick(u, prevX, prevY, speed, dt) {
     if ((u.stuckT = (u.stuckT || 0) + dt) > 0.5) { u.nudgeT = 0.4; u.stuckT = 0; }
   } else u.stuckT = 0;
 }
-
 export function stepSimulation(data, state, ui, rawDt, speedMult) {
   if (state.pvpMode === 'guest') {
     for (const b of state.buildings) {
@@ -2476,6 +2486,9 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   };
   const isResting = state.gameMode === 'defense' && state.td?.phase === 'rest' && byOwn[3].length === 0;
 
+  sc.wetUnits.length = 0;
+  sc.wetDirty = false;
+
   for (const u of state.units) {
     const def = data.UNITS[u.unitId]; if (!def) continue;
     const effR = unitRadius(data, u);
@@ -2527,6 +2540,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
     const ugx = Math.floor(u.x / TILE), ugy = Math.floor(u.y / TILE);
     u.inWater = !def.flying && isWater(state, ugx, ugy);
+    if (u.inWater && u.hp > 0) sc.wetUnits.push(u);
     u.onRoad = !def.flying && !u.inWater && isRoad(state, ugx, ugy);
 
     if (u.burnTimer > 0) {
@@ -2794,6 +2808,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
             let bestPr = null, bestD2 = 1200 * 1200;
             for (const pr of state.props) {
               if (pr.kind !== harvest || pr.hp <= 0) continue;
+              if (Math.abs(pr.x - u.x) >= 1200 || Math.abs(pr.y - u.y) >= 1200) continue;
               if (u.skipProps && (u.skipProps.get(pr.id) || 0) > state.time) continue;
               const dx = pr.x - u.x, dy = pr.y - u.y, d2 = dx * dx + dy * dy;
               if (d2 < bestD2 && canWalkToProp(state, u.x, u.y, pr)) { bestD2 = d2; bestPr = pr; }
@@ -2933,6 +2948,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   }
 
   const push = (state.pushTick = ((state.pushTick || 0) + 1) % PUSH_EVERY) === 0;
+  let markGridDirty = !push;
   if (push) {
     buildSpatialGrid(state);
     const sh = state.sh, uLen = state.units.length, radii = sc.radii, flies = sc.flies;
@@ -2953,8 +2969,9 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         for (let cx = cx0; cx <= cx1; cx++) {
           const bkt = sh.buckets[rowOff + cx];
           for (let k = 0; k < bkt.length; k++) {
-            const j = bkt[k]; if (j <= i) continue;
-            const b = state.units[j], rB = radii[j], m = rA + rB + 1;
+            const b = bkt[k], j = b._shIdx;
+            if (j <= i) continue;
+            const rB = radii[j], m = rA + rB + 1;
             if (flies[i] !== flies[j] || Math.abs(b.x - a.x) >= m || Math.abs(b.y - a.y) >= m) continue;
             const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
             if (d2 > 0 && d2 < m * m) { const d = Math.sqrt(d2), p = (m - d) * 0.35, nx = dx / d, ny = dy / d; a.x -= nx * p; a.y -= ny * p; b.x += nx * p; b.y += ny * p; }
@@ -2965,7 +2982,6 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       a.x = Math.max(TILE, Math.min(state.ww - TILE, a.x)); a.y = Math.max(TILE, Math.min(state.wh - TILE, a.y));
     }
   } else {
-    state.sh.dirty = true;
     for (let i = 0; i < state.units.length; i++) {
       const a = state.units[i], defA = data.UNITS[a.unitId] || { r:9 }, rA = unitRadius(data, a);
       const maxStepA = (defA.titan || a.isBoss) ? 3 : 1;
@@ -3010,7 +3026,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     }
     if (!dead.length) break;
     state.units.length = write;
-    state.sh.dirty = true;
+    markGridDirty = true;
     for (const u of dead) {
       if (u.graveCard) {
         const gc = u.graveCard, gps = state.p[gc.owner];
@@ -3096,6 +3112,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       }
     }
   }
+  if (markGridDirty) state.sh.dirty = true;
 
   let crystalsLost = 0;
   for (let i = state.buildings.length - 1; i >= 0; i--) if (state.buildings[i].hp <= 0) {
@@ -3168,3 +3185,4 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     }
   }
 }
+

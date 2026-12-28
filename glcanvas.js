@@ -1,4 +1,4 @@
-// glcanvas.js — Batched WebGL2 2D Context Subset with Ring-Buffered VBO, Pooled State Stack & 9-Arg drawImage
+// glcanvas.js — Batched WebGL2 2D Context Subset with Pinned Atlases, LRU Slot Eviction, Pooled Paths & Text Cache
 export function createGLContext(cvs) {
   const gl = cvs.getContext('webgl2', { alpha: false, antialias: true });
   if (!gl) return null;
@@ -10,12 +10,15 @@ export function createGLContext(cvs) {
   let prog, res, vbo, vboOffset = 0, lost = gl.isContextLost();
   const DITHER = [{ block:1, levels:256, crt:1 }];
   let dither = 0, post = null;
-  let holding = false, held = [];
+  let holding = false;
+  const heldPool = [];
+  let heldLen = 0;
   const cache = new Map();
-  let n = 0, frame = 0, slots = [];
+  let n = 0, frame = 0, texSeq = 0, slots = [];
   const WHITE_COL = [1, 1, 1, 1];
 
   const white = document.createElement('canvas'); white.width = white.height = 1;
+  white._pin = true;
   const wg = white.getContext('2d'); wg.fillStyle = '#fff'; wg.fillRect(0, 0, 1, 1);
 
   function initGL() {
@@ -57,6 +60,13 @@ export function createGLContext(cvs) {
     lost = !initGL();
   });
 
+  function restoreSlot0() {
+    if (slots[0]) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, slots[0].tex);
+    }
+  }
+
   function initPost() {
     const p = gl.createProgram();
     gl.attachShader(p, sh(gl.VERTEX_SHADER, `void main(){ gl_Position=vec4(gl_VertexID==1?3.0:-1.0, gl_VertexID==2?3.0:-1.0, 0, 1); }`));
@@ -68,7 +78,7 @@ export function createGLContext(cvs) {
         vec2 uv=(cell+0.5)*block/size;
         vec3 c=texture(scene, uv).rgb;
         float line = crt > 0.5 && mod(floor(gl_FragCoord.y), 3.0) < 1.0 ? 0.85 : 1.0;
-        if (distance(c, vec3(9,17,22)/255.0) < 0.012) { o=vec4(c*line,1.0); return; }
+        if (levels >= 255.0 || distance(c, vec3(9,17,22)/255.0) < 0.012) { o=vec4(c*line,1.0); return; }
         o=vec4(floor(c*(levels-1.0) + 0.5 + (bayer4(cell)-0.47)*0.7)/(levels-1.0), 1.0);
         o.rgb*=line;
       }`));
@@ -88,6 +98,7 @@ export function createGLContext(cvs) {
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, post.tex, 0);
       gl.bindTexture(gl.TEXTURE_2D, null);
+      restoreSlot0();
     }
   }
 
@@ -104,29 +115,13 @@ export function createGLContext(cvs) {
     gl.uniform1f(post.crt, d.crt || 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindTexture(gl.TEXTURE_2D, null);
+    restoreSlot0();
     gl.useProgram(prog);
     gl.enable(gl.BLEND);
   }
 
-  function drawHeld() {
-    if (!held.length) return;
-    const savedM = st.m.slice(), savedA = st.globalAlpha;
-    holding = false;
-    for (let i = 0; i < held.length; i++) {
-      const h = held[i];
-      st.m[0] = h[12][0]; st.m[1] = h[12][1]; st.m[2] = h[12][2];
-      st.m[3] = h[12][3]; st.m[4] = h[12][4]; st.m[5] = h[12][5];
-      st.globalAlpha = h[13];
-      quadUV(h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9], h[10], h[11]);
-    }
-    held.length = 0;
-    for (let i = 0; i < 6; i++) st.m[i] = savedM[i];
-    st.globalAlpha = savedA;
-    flush();
-  }
-
-  const flush = () => {
-    if (lost) { n = 0; slots = []; return; }
+  const flushKeepSlots = () => {
+    if (lost) { n = 0; return; }
     if (n) {
       if (vboOffset + n > VBO_VERTS) {
         gl.bufferData(gl.ARRAY_BUFFER, VBO_VERTS * F * 4, gl.STREAM_DRAW);
@@ -137,14 +132,37 @@ export function createGLContext(cvs) {
       vboOffset += n;
       window.drawCalls = (window.drawCalls || 0) + 1;
     }
-    n = 0; slots = [];
+    n = 0;
   };
+
+  function drawHeld() {
+    if (!heldLen) return;
+    const sm = st.m, saved0 = sm[0], saved1 = sm[1], saved2 = sm[2], saved3 = sm[3], saved4 = sm[4], saved5 = sm[5];
+    const savedA = st.globalAlpha;
+    holding = false;
+    for (let i = 0; i < heldLen; i++) {
+      const h = heldPool[i], hm = h.m;
+      sm[0] = hm[0]; sm[1] = hm[1]; sm[2] = hm[2];
+      sm[3] = hm[3]; sm[4] = hm[4]; sm[5] = hm[5];
+      st.globalAlpha = h.a;
+      quadUV(h.src, h.x, h.y, h.w, h.h, h.u0, h.v0, h.u1, h.v1, h.col, h.smooth, h.mip);
+    }
+    heldLen = 0;
+    sm[0] = saved0; sm[1] = saved1; sm[2] = saved2;
+    sm[3] = saved3; sm[4] = saved4; sm[5] = saved5;
+    st.globalAlpha = savedA;
+    flushKeepSlots();
+  }
 
   function dropTexture(src) {
     const e = cache.get(src);
     if (!e) return;
     if (!lost) {
-      if (slots.includes(e)) flush();
+      if (e.slot >= 0) {
+        flushKeepSlots();
+        slots[e.slot] = null;
+        e.slot = -1;
+      }
       gl.deleteTexture(e.tex);
     }
     cache.delete(src);
@@ -154,27 +172,75 @@ export function createGLContext(cvs) {
     if (lost) return 0;
     let e = cache.get(src);
     const ver = src._v || 0;
-    if (!e || e.ver !== ver || (mip && !e.mip)) {
-      flush();
-      if (!e) cache.set(src, e = { tex: gl.createTexture() });
+    const needsCreate = !e;
+    if (needsCreate) {
+      e = { tex: gl.createTexture(), slot: -1, lastHit: 0, pin: !!src._pin, ver: -1, smooth: null, mip: false, used: 0 };
+      cache.set(src, e);
+    } else if (src._pin) {
+      e.pin = true;
+    }
+
+    const needsUpload = e.ver !== ver || (mip && !e.mip);
+    let i = e.slot;
+
+    if (i < 0) {
+      i = slots.indexOf(null);
+      if (i < 0) {
+        if (slots.length < UNITS) {
+          i = slots.length;
+          slots.push(null);
+        } else {
+          flushKeepSlots();
+          let best = -1, bestHit = Infinity;
+          for (let k = 0; k < slots.length; k++) {
+            const s = slots[k];
+            if (!s) { best = k; break; }
+            if (!s.pin && s.lastHit < bestHit) { bestHit = s.lastHit; best = k; }
+          }
+          if (best < 0) {
+            for (let k = 0; k < slots.length; k++) {
+              if (slots[k].lastHit < bestHit) { bestHit = slots[k].lastHit; best = k; }
+            }
+            if (best < 0) best = 0;
+          }
+          if (slots[best]) slots[best].slot = -1;
+          i = best;
+        }
+      }
+      slots[i] = e;
+      e.slot = i;
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, e.tex);
+      if (needsUpload) {
+        e.ver = ver; e.smooth = null; e.mip = mip;
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+        if (mip) gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      }
+    } else if (needsUpload) {
+      flushKeepSlots();
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, e.tex);
       e.ver = ver; e.smooth = null; e.mip = mip;
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, e.tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
       if (mip) gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    } else if (e.smooth !== smooth) {
+      flushKeepSlots();
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, e.tex);
     }
+
+    if (e.smooth !== smooth) {
+      e.smooth = smooth;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, smooth ? (e.mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR) : gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, smooth ? gl.LINEAR : gl.NEAREST);
+    }
+
     e.used = frame;
-    let i = slots.indexOf(e);
-    if (i < 0 || e.smooth !== smooth) {
-      if (i < 0) { if (slots.length === UNITS) flush(); i = slots.push(e) - 1; } else { flush(); i = slots.push(e) - 1; }
-      gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, e.tex);
-      if (e.smooth !== smooth) {
-        e.smooth = smooth;
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, smooth ? (e.mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR) : gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, smooth ? gl.LINEAR : gl.NEAREST);
-      }
-    }
+    e.lastHit = ++texSeq;
     return i;
   }
 
@@ -196,12 +262,14 @@ export function createGLContext(cvs) {
   const stackPool = [];
   let stackTop = 0;
   const initial = { ...st };
-  let paths = [], cur = null;
-  const tp = (x, y) => { const m = st.m; return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; };
+
+  const pathPool = [];
+  let pathCount = 0, curPath = null;
+  const earBuf = [];
 
   function tri(ax, ay, bx, by, cx, cy, au, av, bu, bv, cu, cv, col, slot) {
     if (lost) return;
-    if (n + 3 > MAX) { const keep = slots; flush(); slots = keep; }
+    if (n + 3 > MAX) flushKeepSlots();
     const a = col[3] * st.globalAlpha, r = col[0] * a, g = col[1] * a, b = col[2] * a;
     let o = n * F;
     buf[o] = ax; buf[o + 1] = ay; buf[o + 2] = au; buf[o + 3] = av; buf[o + 4] = r; buf[o + 5] = g; buf[o + 6] = b; buf[o + 7] = a; buf[o + 8] = slot;
@@ -216,7 +284,17 @@ export function createGLContext(cvs) {
 
   function quadUV(src, x, y, w, h, u0, v0, u1, v1, col, smooth, mip = true) {
     if (lost) return;
-    if (holding && post) { held.push([src, x, y, w, h, u0, v0, u1, v1, col, smooth, mip, st.m.slice(), st.globalAlpha]); return; }
+    if (holding && post) {
+      let rec = heldPool[heldLen];
+      if (!rec) rec = heldPool[heldLen] = { src:null, x:0, y:0, w:0, h:0, u0:0, v0:0, u1:0, v1:0, col:null, smooth:true, mip:false, m:new Float32Array(6), a:1 };
+      rec.src = src; rec.x = x; rec.y = y; rec.w = w; rec.h = h;
+      rec.u0 = u0; rec.v0 = v0; rec.u1 = u1; rec.v1 = v1; rec.col = col; rec.smooth = smooth; rec.mip = mip;
+      const sm = st.m, rm = rec.m;
+      rm[0] = sm[0]; rm[1] = sm[1]; rm[2] = sm[2]; rm[3] = sm[3]; rm[4] = sm[4]; rm[5] = sm[5];
+      rec.a = st.globalAlpha;
+      heldLen++;
+      return;
+    }
     const slot = texture(src, smooth, mip);
     const m = st.m, m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5];
     const x1 = x + w, y1 = y + h;
@@ -229,50 +307,76 @@ export function createGLContext(cvs) {
   }
   const quad = (src, x, y, w, h, col, smooth, mip = true) => quadUV(src, x, y, w, h, 0, 0, 1, 1, col, smooth, mip);
 
-  function fillPoly(pts, col) {
-    const len = pts.length;
+  function fillPoly(pts, len, col) {
     if (len < 3) return;
     if (len === 3) {
-      solid(pts[0][0], pts[0][1], pts[1][0], pts[1][1], pts[2][0], pts[2][1], col);
+      solid(pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], col);
       return;
     }
-    const first = pts[0], last = pts[len - 1];
-    const count = Math.abs(first[0] - last[0]) < 0.01 && Math.abs(first[1] - last[1]) < 0.01 ? len - 1 : len;
+    const firstX = pts[0], firstY = pts[1], lastX = pts[(len - 1) * 2], lastY = pts[(len - 1) * 2 + 1];
+    const count = Math.abs(firstX - lastX) < 0.01 && Math.abs(firstY - lastY) < 0.01 ? len - 1 : len;
+    if (count < 3) return;
     let pos = false, neg = false;
     for (let i = 0; i < count; i++) {
-      const a = pts[i], b = pts[(i + 1) % count], c = pts[(i + 2) % count];
-      const turn = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      const i0 = i * 2, i1 = ((i + 1) % count) * 2, i2 = ((i + 2) % count) * 2;
+      const ax = pts[i0], ay = pts[i0 + 1], bx = pts[i1], by = pts[i1 + 1], cx = pts[i2], cy = pts[i2 + 1];
+      const turn = (bx - ax) * (cy - by) - (by - ay) * (cx - bx);
       if (turn > 0) pos = true; else if (turn < 0) neg = true;
     }
     if (!(pos && neg)) {
-      for (let i = 1; i < count - 1; i++) solid(first[0], first[1], pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], col);
+      for (let i = 1; i < count - 1; i++) {
+        const i0 = i * 2, i1 = (i + 1) * 2;
+        solid(firstX, firstY, pts[i0], pts[i0 + 1], pts[i1], pts[i1 + 1], col);
+      }
       return;
     }
-    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    const p = pts.slice(), area = p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0);
-    for (let guard = p.length * 2; p.length > 2 && guard > 0; guard--) {
+    const cross = (ia, ib, ic) => {
+      const ax = pts[ia * 2], ay = pts[ia * 2 + 1], bx = pts[ib * 2], by = pts[ib * 2 + 1], cx = pts[ic * 2], cy = pts[ic * 2 + 1];
+      return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    };
+    earBuf.length = count;
+    let area = 0;
+    for (let i = 0; i < count; i++) {
+      earBuf[i] = i;
+      const j = (i + 1) % count;
+      area += pts[i * 2] * pts[j * 2 + 1] - pts[j * 2] * pts[i * 2 + 1];
+    }
+    for (let guard = earBuf.length * 2; earBuf.length > 2 && guard > 0; guard--) {
+      const elen = earBuf.length;
       let i = 0;
-      for (; i < p.length; i++) {
-        const a = p[(i + p.length - 1) % p.length], b = p[i], c = p[(i + 1) % p.length];
-        if (cross(a, b, c) * area > 0 && !p.some(q => q !== a && q !== b && q !== c && cross(a, b, q) * area >= 0 && cross(b, c, q) * area >= 0 && cross(c, a, q) * area >= 0)) break;
+      for (; i < elen; i++) {
+        const ia = earBuf[(i + elen - 1) % elen], ib = earBuf[i], ic = earBuf[(i + 1) % elen];
+        if (cross(ia, ib, ic) * area <= 0) continue;
+        let hasInside = false;
+        for (let k = 0; k < elen; k++) {
+          const iq = earBuf[k];
+          if (iq !== ia && iq !== ib && iq !== ic && cross(ia, ib, iq) * area >= 0 && cross(ib, ic, iq) * area >= 0 && cross(ic, ia, iq) * area >= 0) {
+            hasInside = true; break;
+          }
+        }
+        if (!hasInside) break;
       }
-      if (i === p.length) i = 0;
-      const a = p[(i + p.length - 1) % p.length], b = p[i], c = p[(i + 1) % p.length];
-      solid(a[0], a[1], b[0], b[1], c[0], c[1], col);
-      p.splice(i, 1);
+      if (i === elen) i = 0;
+      const ia = earBuf[(i + elen - 1) % elen], ib = earBuf[i], ic = earBuf[(i + 1) % elen];
+      solid(pts[ia * 2], pts[ia * 2 + 1], pts[ib * 2], pts[ib * 2 + 1], pts[ic * 2], pts[ic * 2 + 1], col);
+      earBuf.splice(i, 1);
     }
   }
 
-  function strokePath(pts, closed) {
+  function strokePath(pts, len, closed) {
+    if (len < 2) return;
     const col = rgba(st.strokeStyle), hw = st.lineWidth * Math.hypot(st.m[0], st.m[1]) / 2;
-    for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
-      const a = pts[i], b = pts[(i + 1) % pts.length], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
+    const segs = len - (closed ? 0 : 1);
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % len;
+      const ax = pts[i * 2], ay = pts[i * 2 + 1], bx = pts[j * 2], by = pts[j * 2 + 1];
+      const dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy);
       if (!l) continue;
       const ux = dx / l * hw, uy = dy / l * hw;
-      const px = a[0] - ux / 2 - uy, py = a[1] - uy / 2 + ux;
-      const qx = b[0] + ux / 2 - uy, qy = b[1] + uy / 2 + ux;
-      const rx = b[0] + ux / 2 + uy, ry = b[1] + uy / 2 - ux;
-      const sx = a[0] - ux / 2 + uy, sy = a[1] - uy / 2 - ux;
+      const px = ax - ux / 2 - uy, py = ay - uy / 2 + ux;
+      const qx = bx + ux / 2 - uy, qy = by + uy / 2 + ux;
+      const rx = bx + ux / 2 + uy, ry = by + uy / 2 - ux;
+      const sx = ax - ux / 2 + uy, sy = ay - uy / 2 - ux;
       solid(px, py, qx, qy, rx, ry, col);
       solid(px, py, rx, ry, sx, sy, col);
     }
@@ -307,6 +411,8 @@ export function createGLContext(cvs) {
     holding = was;
   }
 
+  const rectPts = new Float64Array(8);
+
   const api = {
     save() {
       let f = stackPool[stackTop];
@@ -328,7 +434,16 @@ export function createGLContext(cvs) {
     translate(x, y) { const m = st.m; m[4] = m[0] * x + m[2] * y + m[4]; m[5] = m[1] * x + m[3] * y + m[5]; },
     scale(x, y) { const m = st.m; m[0] *= x; m[1] *= x; m[2] *= y; m[3] *= y; },
     fillRect(x, y, w, h) { if (!lost) quad(white, x, y, w, h, rgba(st.fillStyle), false, false); },
-    strokeRect(x, y, w, h) { if (!lost) strokePath([tp(x, y), tp(x + w, y), tp(x + w, y + h), tp(x, y + h)], true); },
+    strokeRect(x, y, w, h) {
+      if (lost) return;
+      const m = st.m, m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5];
+      const x1 = x + w, y1 = y + h;
+      rectPts[0] = m0 * x + m2 * y + m4; rectPts[1] = m1 * x + m3 * y + m5;
+      rectPts[2] = m0 * x1 + m2 * y + m4; rectPts[3] = m1 * x1 + m3 * y + m5;
+      rectPts[4] = m0 * x1 + m2 * y1 + m4; rectPts[5] = m1 * x1 + m3 * y1 + m5;
+      rectPts[6] = m0 * x + m2 * y1 + m4; rectPts[7] = m1 * x + m3 * y1 + m5;
+      strokePath(rectPts, 4, true);
+    },
     drawImage(im, a, b, c, d, e, f, g, h) {
       if (lost || !im.width || !im.height) return;
       if (arguments.length >= 9) {
@@ -338,13 +453,29 @@ export function createGLContext(cvs) {
         quad(im, a, b, c === undefined ? im.width : c, d === undefined ? im.height : d, WHITE_COL, st.imageSmoothingEnabled, true);
       }
     },
-    beginPath() { paths = []; cur = null; },
-    moveTo(x, y) { const m = st.m; paths.push(cur = { pts: [[m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]], closed: false }); },
+    beginPath() { pathCount = 0; curPath = null; },
+    moveTo(x, y) {
+      const m = st.m;
+      let p = pathPool[pathCount];
+      if (!p) p = pathPool[pathCount] = { pts: [], len: 0, closed: false };
+      p.pts[0] = m[0] * x + m[2] * y + m[4];
+      p.pts[1] = m[1] * x + m[3] * y + m[5];
+      p.len = 1; p.closed = false;
+      curPath = p; pathCount++;
+    },
     lineTo(x, y) {
       const m = st.m, px = m[0] * x + m[2] * y + m[4], py = m[1] * x + m[3] * y + m[5];
-      if (cur) cur.pts.push([px, py]); else paths.push(cur = { pts: [[px, py]], closed: false });
+      if (!curPath) {
+        let p = pathPool[pathCount];
+        if (!p) p = pathPool[pathCount] = { pts: [], len: 0, closed: false };
+        p.len = 0; p.closed = false;
+        curPath = p; pathCount++;
+      }
+      const o = curPath.len * 2;
+      curPath.pts[o] = px; curPath.pts[o + 1] = py;
+      curPath.len++;
     },
-    closePath() { if (cur) cur.closed = true; },
+    closePath() { if (curPath) curPath.closed = true; },
     ellipse(x, y, rx, ry, rot, a0, a1, ccw) {
       let d = a1 - a0;
       if (Math.abs(d) < Math.PI * 2) { if (!ccw && d < 0) d += Math.PI * 2; if (ccw && d > 0) d -= Math.PI * 2; }
@@ -355,8 +486,21 @@ export function createGLContext(cvs) {
       }
     },
     arc(x, y, r, a0, a1, ccw) { api.ellipse(x, y, r, r, 0, a0, a1, ccw); },
-    fill() { if (lost) return; const col = rgba(st.fillStyle); for (const p of paths) fillPoly(p.pts, col); },
-    stroke() { if (lost) return; for (const p of paths) strokePath(p.pts, p.closed); },
+    fill() {
+      if (lost) return;
+      const col = rgba(st.fillStyle);
+      for (let i = 0; i < pathCount; i++) {
+        const p = pathPool[i];
+        fillPoly(p.pts, p.len, col);
+      }
+    },
+    stroke() {
+      if (lost) return;
+      for (let i = 0; i < pathCount; i++) {
+        const p = pathPool[i];
+        strokePath(p.pts, p.len, p.closed);
+      }
+    },
     fillText(str, x, y) { text(str, x, y, false); },
     strokeText(str, x, y) { text(str, x, y, true); },
     measureText(s) { parser.font = st.font; return parser.measureText(s); },
@@ -369,7 +513,7 @@ export function createGLContext(cvs) {
       for (let i = 0; i < 6; i++) st.m[i] = initial.m[i];
       st.globalAlpha = initial.globalAlpha; st.fillStyle = initial.fillStyle; st.strokeStyle = initial.strokeStyle;
       st.lineWidth = initial.lineWidth; st.lineJoin = initial.lineJoin; st.font = initial.font; st.textAlign = initial.textAlign; st.imageSmoothingEnabled = initial.imageSmoothingEnabled;
-      paths = []; cur = null; held.length = 0; holding = false;
+      pathCount = 0; curPath = null; heldLen = 0; holding = false;
       if (gl.isContextLost()) { lost = true; return; }
       if (lost) return;
       bindTarget();
@@ -378,10 +522,13 @@ export function createGLContext(cvs) {
     },
     flush() {
       if (lost || gl.isContextLost()) { n = 0; slots = []; return; }
-      flush(); present(); drawHeld(); frame++;
+      flushKeepSlots(); present(); drawHeld(); frame++;
       if (frame % 60 === 0) {
         window.drawCalls = 0;
-        for (const [k, e] of cache) if (frame - e.used > 180) { gl.deleteTexture(e.tex); cache.delete(k); }
+        for (const [k, e] of cache) if (!e.pin && frame - e.used > 180) {
+          if (e.slot >= 0) { slots[e.slot] = null; e.slot = -1; }
+          gl.deleteTexture(e.tex); cache.delete(k);
+        }
       }
     }
   };
