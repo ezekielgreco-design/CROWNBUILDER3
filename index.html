@@ -78,9 +78,9 @@
   #center-banner {
     display:none; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
     pointer-events:none; z-index:30; text-align:center; width:max-content; max-width:90%;
-    background:rgba(14,23,29,0.92); border:3px solid #38bdf8; padding:14px 34px;
-    font-family:'Silkscreen', var(--px-head); font-size:clamp(20px, 4vw, 34px); letter-spacing:0.04em; color:#e0f2fe;
-    box-shadow:6px 6px 0 rgba(0,0,0,0.8);
+    background:rgba(14,23,29,0.92); border:3px solid #38bdf8; padding:7px 20px;
+    font-family:'Silkscreen', var(--px-head); font-size:16px; letter-spacing:0.04em; color:#e0f2fe;
+    box-shadow:4px 4px 0 rgba(0,0,0,0.8);
   }
   #unit-hint {
     display:none; text-align:center; max-width:540px;
@@ -329,6 +329,66 @@
   .card.foil.foil {
     box-shadow:inset 2px 2px 0 rgba(255,255,255,0.28), inset -2px -2px 0 rgba(0,0,0,0.42), 0 0 4px 5px rgba(125,211,252,1), 4px 4px 0 rgba(0,0,0,0.4);
   }
+  /* secret rare, the top foil: cycling prism, twinkling stars, glitter and a colour-changing glow */
+  @property --sg { syntax:'<color>'; inherits:true; initial-value:#ff4fd8; }
+  .r-secret { background:linear-gradient(90deg, #ff5fd2, #ffe66b, #6bffb0, #5ecbff, #c58bff, #ff5fd2); background-size:200% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:secret-text 1.6s linear infinite; }
+  @keyframes secret-text { to { background-position:200% 0; } }
+  .card.foil.foil-secret { animation:secret-glow 3s linear infinite; }
+  .card.foil.foil-secret .cdesc { position:relative; z-index:5; }
+  .card.foil.foil-secret .cname { text-shadow:1px 1px 0 #000, 0 0 6px var(--sg), 0 0 12px var(--sg); }
+  @keyframes secret-glow { 0%, 100% { --sg:#ff4fd8; } 20% { --sg:#ffd93d; } 40% { --sg:#4dffa6; } 60% { --sg:#38d6ff; } 80% { --sg:#a472ff; } }
+  .card.foil.foil-secret::after {
+    background:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-16 -20 52 60'%3E%3Cpath fill='white' fill-opacity='1' d='M10 0 11.6 8.4 20 10 11.6 11.6 10 20 8.4 11.6 0 10 8.4 8.4Z'/%3E%3C/svg%3E"),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-16 -20 52 60'%3E%3Cpath fill='white' fill-opacity='0.8' d='M10 0 11.6 8.4 20 10 11.6 11.6 10 20 8.4 11.6 0 10 8.4 8.4Z'/%3E%3C/svg%3E"),
+      radial-gradient(circle, #fff 0 0.8px, transparent 1.6px),
+      linear-gradient(105deg, transparent 42%, rgba(255,255,255,0.9) 50%, transparent 58%),
+      radial-gradient(circle at var(--mx) var(--my), rgba(255,255,255,0.7), transparent 40%),
+      repeating-linear-gradient(60deg, #ff2bd6 0, #ffe600 14px, #00ff95 28px, #00c8ff 42px, #8a4bff 56px, #ff2bd6 70px);
+    background-size:47px 61px, 31px 43px, 17px 19px, 300% 100%, 100% 100%, 200% 200%;
+    mix-blend-mode:screen; opacity:0.3;
+    animation:secret-shine 3.2s linear infinite, secret-hue 4s linear infinite;
+  }
+  @keyframes secret-shine {
+    from { background-position:0 0, 9px 17px, 0 0, 100% 0, 0 0, 0% 0%; }
+    to   { background-position:47px 122px, -53px 103px, -34px 38px, 0% 0, 0 0, 100% 100%; }
+  }
+  @keyframes secret-hue { to { filter:hue-rotate(360deg); } }
+  /* mythic rare: molten red and gold with a bright band sweeping across */
+  .r-mythic { background:linear-gradient(90deg, #ff4d2e, #ffb020, #fff0a0, #ff4d2e); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .card.foil.foil-mythic::after {
+    background:
+      linear-gradient(105deg, transparent 40%, rgba(255,244,200,0.95) 50%, transparent 60%),
+      radial-gradient(circle at var(--mx) var(--my), rgba(255,220,140,0.6), transparent 45%),
+      linear-gradient(135deg, #7a0019, #ff3d2e, #ffb020, #ff2d75, #7a0019);
+    background-size:300% 100%, 100% 100%, 300% 300%;
+    opacity:0.34; animation:foil-sweep 2.8s ease-in-out infinite;
+  }
+  @keyframes foil-sweep {
+    0%        { background-position:100% 0, 0 0, var(--mx) var(--my); }
+    60%, 100% { background-position:0% 0, 0 0, var(--mx) var(--my); }
+  }
+  .card.foil.foil-mythic:hover::after { opacity:0.55; }
+  .card.foil.foil-secret:hover::after { opacity:0.5; }
+  /* matching outer glows, for plain and framed cards */
+  .card.foil.foil-secret { box-shadow:inset 2px 2px 0 rgba(255,255,255,0.28), inset -2px -2px 0 rgba(0,0,0,0.42), 0 0 0 2px #fff, 0 0 10px 6px var(--sg), 0 0 26px 10px var(--sg), 4px 4px 0 rgba(0,0,0,0.4); }
+  .card.foil.foil-mythic { box-shadow:inset 2px 2px 0 rgba(255,255,255,0.28), inset -2px -2px 0 rgba(0,0,0,0.42), 0 0 8px 6px #ff5a1f, 4px 4px 0 rgba(0,0,0,0.4); }
+  .frame-building .card.f-building.f-building.foil.foil-secret:not(:hover), .frame-unit .card.f-unit.f-unit.foil.foil-secret:not(:hover), .frame-spell .card.f-spell.f-spell.foil.foil-secret:not(:hover) { filter:drop-shadow(0 0 4px #fff) drop-shadow(0 0 10px var(--sg)); }
+  .frame-building .card.f-building.f-building.foil.foil-mythic:not(:hover), .frame-unit .card.f-unit.f-unit.foil.foil-mythic:not(:hover), .frame-spell .card.f-spell.f-spell.foil.foil-mythic:not(:hover) { filter:drop-shadow(0 0 7px #ff5a1f); }
+  /* ultra rare: the basic foil plus a streak of light every few seconds */
+  .card.foil.foil-ultra::after {
+    background:
+      linear-gradient(105deg, transparent 42%, rgba(255,255,255,0.95) 50%, transparent 58%),
+      radial-gradient(circle at var(--mx) var(--my), rgba(255,255,255,0.55), transparent 45%),
+      linear-gradient(115deg, #ff5f6d, #ffc371, #47e891, #38bdf8, #a78bfa, #ff5f6d);
+    background-size:300% 100%, 100% 100%, 300% 300%;
+    opacity:0.26; animation:ultra-streak 4.5s ease-in-out infinite;
+  }
+  @keyframes ultra-streak {
+    0%        { background-position:100% 0, 0 0, var(--mx) var(--my); }
+    30%, 100% { background-position:0% 0, 0 0, var(--mx) var(--my); }
+  }
+  .card.foil.foil-ultra:hover::after { opacity:0.42; }
   /* camera-pan sway; rotate/translate stack with the hover and foil tilt transforms */
   #hand-row .card { rotate:calc(var(--lean, 0deg) * var(--give, 1)); translate:var(--drag-x, 0px) var(--drag-y, 0px); transform-origin:50% 40%; }
   #hand-row .card:nth-child(odd) { --give:0.82; }
@@ -353,20 +413,22 @@
     <div class="pill" id="pill-fireshard" style="display:none" data-tip="Fire Shards: 10 turn into a Fire Gem."><span data-icon="fireshard">Fire Shards:</span> <span id="u-fireshard" style="color:#fb923c">0</span> <span id="u-fireshard-inc" style="color:var(--mut);font-size:10px"></span></div>
     <div class="pill" id="pill-iceshard" style="display:none" data-tip="Ice Shards: 10 turn into a Ice Gem."><span data-icon="iceshard">Ice Shards:</span> <span id="u-iceshard" style="color:#67e8f9">0</span> <span id="u-iceshard-inc" style="color:var(--mut);font-size:10px"></span></div>
     <div class="pill" id="pill-lightningshard" style="display:none" data-tip="Lightning Shards: 10 turn into a Lightning Gem."><span data-icon="lightningshard">Lightning Shards:</span> <span id="u-lightningshard" style="color:#facc15">0</span> <span id="u-lightningshard-inc" style="color:var(--mut);font-size:10px"></span></div>
+    <div class="pill" id="pill-watershard" style="display:none" data-tip="Water Shards: 10 turn into a Water Gem."><span data-icon="watershard">Water Shards:</span> <span id="u-watershard" style="color:#3b82f6">0</span> <span id="u-watershard-inc" style="color:var(--mut);font-size:10px"></span></div>
     <div class="pill" data-tip="Your total units, including workers and vehicles.">Population: <span id="u-pop" style="color:var(--blue)">0</span></div>
     <div class="pill" id="pill-wave" style="display:none;border-color:var(--red)" data-tip="Current Endless wave and timer."><span id="u-wave" style="color:var(--red)">Wave 1</span></div>
     <div class="pill" data-tip="Neutral Map Monuments you are currently tapping.">Monuments: <span id="u-tw" style="color:var(--cyn)">0/12</span></div>
   </div>
   <div class="grp">
-    <button class="btn mode" id="b-chill">🕊 Peaceful</button>
+    <button class="btn mode selected" id="b-defense">🛡 Endless</button>
+    <button class="btn mode" id="b-coop">Co-op</button>
+    <button class="btn mode" id="b-pvp">⚔ PvP</button>
     <button class="btn mode" id="b-skirmish">⚔ Skirmish</button>
     <select class="btn" id="s-diff" aria-label="Skirmish AI difficulty" title="AI difficulty (changing it starts a new match)" style="display:none">
       <option value="easy">Easy AI</option>
       <option value="normal">Normal AI</option>
       <option value="hard">Hard AI</option>
     </select>
-    <button class="btn mode selected" id="b-defense">🛡 Endless</button>
-    <button class="btn mode" id="b-pvp">⚔ PvP</button>
+    <button class="btn mode" id="b-chill">🕊 Peaceful</button>
     <div id="audio-menu">
       <button class="btn" id="b-audio">🔊 Audio ▾</button>
       <div id="audio-panel">
@@ -375,10 +437,9 @@
       </div>
     </div>
     <button class="btn" id="b-share">💾 Save</button>
+    <button class="btn" id="b-settings" title="Settings" aria-label="Settings">⚙</button>
     <button class="btn" id="b-guide">Guide</button>
     <button class="btn" id="b-pause">Pause</button>
-    <button class="btn active" id="b-1x">1x</button>
-    <button class="btn" id="b-2x">2x</button>
     <button class="btn" id="b-reset">New</button>
   </div>
 </div>
@@ -460,7 +521,7 @@
 <div class="modal" id="pvp-modal">
   <div class="mbox" style="max-width:460px">
     <div style="display:flex;justify-content:space-between;align-items:center">
-      <h2 style="margin:0;color:var(--gold);font-size:24px">⚔ Friend PvP (Room Code)</h2>
+      <h2 id="room-title" style="margin:0;color:var(--gold);font-size:24px">⚔ Friend PvP (Room Code)</h2>
       <button class="btn" id="b-pvp-close">Close</button>
     </div>
     <p style="color:var(--mut);font-size:12px;margin:10px 0 14px">Host creates a 4-digit code. Send it to a friend to connect directly.</p>
@@ -477,6 +538,18 @@
       <button class="btn" id="b-pvp-join" style="padding:6px 14px">Join Match</button>
     </div>
     <div id="pvp-status" style="margin-top:12px;font-size:12px;color:var(--cyn);min-height:18px"></div>
+  </div>
+</div>
+
+<div class="modal" id="settings-modal">
+  <div class="mbox" style="max-width:380px">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:0;color:var(--gold);font-size:24px">⚙ Settings</h2>
+      <button class="btn" id="b-settings-close">Close</button>
+    </div>
+    <label style="display:flex;gap:10px;align-items:center;justify-content:center;margin-top:16px">WASD speed
+      <input type="range" id="set-wasd" min="50" max="300" step="10" value="100"> <span id="set-wasd-val">100%</span>
+    </label>
   </div>
 </div>
 
@@ -503,6 +576,23 @@
 <script>
   // phones and tablets: the main pointer is a finger. Touchscreen laptops don't match.
   if (matchMedia('(hover: none) and (pointer: coarse)').matches) document.getElementById('mobile-warn').style.display = 'flex';
+</script>
+<script>
+// See-through lines for the HTML cards, to match the map shader
+(() => {
+  const tile = (w, h, paint) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); paint(g); return c.toDataURL();
+  };
+  const lines = tile(1, 3, g => { g.fillStyle = 'rgba(0,0,0,0.15)'; g.fillRect(0, 0, 1, 1); });
+  const img = (href, w, h, name) => `<feImage href="${href}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none"/><feTile result="${name}"/>`;
+  document.body.insertAdjacentHTML('beforeend', `<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="card-crt" x="-15%" y="-25%" width="130%" height="150%" color-interpolation-filters="sRGB">
+      
+      ${img(lines, 1, 3, 'lines')}
+      <feComposite in="lines" in2="SourceGraphic" operator="atop"/>
+    </filter></svg><style>#hand-row, #shop-row, #chest-modal .mbox { filter:url(#card-crt); }</style>`);
+})();
 </script>
 </body>
 </html>

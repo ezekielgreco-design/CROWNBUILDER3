@@ -7,10 +7,10 @@ export const MAX_HEIGHT = 8;
 export const REROLL_BASE = 1;
 
 export const FAITH_MAX = 100;
-export const RES_INFO = { gold:['Gold','#f5c451'], wheat:['Wheat','#fde047'], stone:['Stone','#cbd5e1'], lumber:['Lumber','#a3e635'], food:['Apples','#f87171'], gem:['Gems','#e879f9'], faith:['Faith','#fef08a'], steel:['Steel','#94a3b8'], fireshard:['Fire Shards','#fb923c'], iceshard:['Ice Shards','#67e8f9'], lightningshard:['Lightning Shards','#facc15'] };
-export const SHARDS = ['fire', 'ice', 'lightning'];
+export const RES_INFO = { gold:['Gold','#f5c451'], wheat:['Wheat','#fde047'], stone:['Stone','#cbd5e1'], lumber:['Lumber','#a3e635'], food:['Apples','#f87171'], gem:['Gems','#e879f9'], faith:['Faith','#fef08a'], steel:['Steel','#94a3b8'], fireshard:['Fire Shards','#fb923c'], iceshard:['Ice Shards','#67e8f9'], lightningshard:['Lightning Shards','#facc15'], watershard:['Water Shards','#3b82f6'] };
+export const SHARDS = ['fire', 'ice', 'lightning', 'water'];
 const shardIncome = r => Object.fromEntries(SHARDS.map(t => [`${t}shardIncome`, numVal(colVal(r, `${t}shard`, `${t}Shard`, `${t[0].toUpperCase()}${t.slice(1)}Shard`, `${t}shardIncome`), 0)]));
-const RES_ALIAS = { wood:'lumber', apple:'food', apples:'food', gems:'gem', fireshards:'fireshard', iceshards:'iceshard', lightningshards:'lightningshard' };
+const RES_ALIAS = { wood:'lumber', apple:'food', apples:'food', gems:'gem', fireshards:'fireshard', iceshards:'iceshard', lightningshards:'lightningshard', watershards:'watershard' };
 // "gold:50|wood:10" -> { gold:50, lumber:10 }
 function parseGain(v) {
   const out = {};
@@ -145,6 +145,9 @@ export async function loadGameData() {
     const spCard = r.spawnCard || '';
     const cIv = hasVal(r.cardInterval) ? Math.max(0.5, numVal(r.cardInterval, 10))
       : (spCard ? (hasVal(r.interval) && !r.unit ? Math.max(0.5, numVal(r.interval, 10)) : 12) : 0);
+    const rawBuffUnits = String(colVal(r, 'buffUnits', 'buffUnit') || '').toLowerCase().split(/[+|,\s]+/).map(s => s.trim()).filter(Boolean);
+    const rawBuffUnitPct = numVal(colVal(r, 'buffUnitPct', 'buffUnitMult'), 0);
+    const isGT = r.id === 'goblin_totem' || r.id === 'goblintotem';
     STRUCTURES[r.id] = {
       // Endless wave structures, same columns as units.csv
       mobTier: numVal(r.mobTier, 0), mobWeight: numVal(r.mobWeight, 10),
@@ -161,6 +164,8 @@ export async function loadGameData() {
       spawnCard: spCard, cardCount: Math.max(1, Math.floor(numVal(r.cardCount, 1))), cardInterval: cIv,
       cardBurner: boolVal(r.cardBurner),
       buffCard: r.buffCard || '', buffCardDmg: numVal(r.buffCardDmg, 0), buffCardRad: numVal(r.buffCardRad, 0),
+      buffUnits: rawBuffUnits.length ? rawBuffUnits : (isGT ? ['goblin', 'goblinking', 'goblinraider'] : []),
+      buffUnitPct: rawBuffUnitPct || (isGT ? 3 : 0),
       range: numVal(r.range, 0), dmg: numVal(r.dmg, 0), cd: Math.max(0.1, numVal(r.cd, 1.0)), splash: numVal(r.splash, 0), splashDmg: r.splashDmg ? numVal(r.splashDmg, null) : null,
       healPerSec: numVal(r.healPerSec, 0), healRadius: numVal(r.healRadius, 120),
       adjGold: numVal(r.adjGold, 0), adjDmg: numVal(r.adjDmg, 0), adjArmor: numVal(r.adjArmor, 0), adjSpawn: numVal(r.adjSpawn, 0),
@@ -193,6 +198,15 @@ export async function loadGameData() {
     if (hasVal(r.buffCard)) card.buffCard = r.buffCard; else if (sDef && sDef.buffCard) card.buffCard = sDef.buffCard;
     if (hasVal(r.buffCardDmg)) card.buffCardDmg = numVal(r.buffCardDmg, 0); else if (sDef && sDef.buffCardDmg) card.buffCardDmg = sDef.buffCardDmg;
     if (hasVal(r.buffCardRad)) card.buffCardRad = numVal(r.buffCardRad, 0); else if (sDef && sDef.buffCardRad) card.buffCardRad = sDef.buffCardRad;
+    const rawBuffUnits = String(colVal(r, 'buffUnits', 'buffUnit') || '').toLowerCase().split(/[+|,\s]+/).map(s => s.trim()).filter(Boolean);
+    const rawBuffUnitPct = numVal(colVal(r, 'buffUnitPct', 'buffUnitMult'), 0);
+    const isGT = structId === 'goblin_totem' || structId === 'goblintotem';
+    if (rawBuffUnits.length) card.buffUnits = rawBuffUnits;
+    else if (sDef?.buffUnits?.length) card.buffUnits = sDef.buffUnits;
+    else if (isGT) card.buffUnits = ['goblin', 'goblinking', 'goblinraider'];
+    if (rawBuffUnitPct) card.buffUnitPct = rawBuffUnitPct;
+    else if (sDef?.buffUnitPct) card.buffUnitPct = sDef.buffUnitPct;
+    else if (isGT) card.buffUnitPct = 3;
     if (hasVal(r.range)) card.range = numVal(r.range, 0); else if (sDef && sDef.range) card.range = sDef.range;
     if (hasVal(r.dmg)) card.dmg = numVal(r.dmg, 0); else if (sDef && sDef.dmg) card.dmg = sDef.dmg;
     if (hasVal(r.cd)) card.cd = Math.max(0.1, numVal(r.cd, 1.0)); else if (sDef && sDef.range) card.cd = sDef.cd;
@@ -250,6 +264,7 @@ export async function loadGameData() {
         unit: card.unit || '', count: card.count || 1, interval: card.interval || 0,
         spawnCard: sc, cardCount: card.cardCount || 1, cardInterval: scIv, cardBurner: !!card.cardBurner,
         buffCard: card.buffCard || '', buffCardDmg: card.buffCardDmg || 0, buffCardRad: card.buffCardRad || 0,
+        buffUnits: card.buffUnits || [], buffUnitPct: card.buffUnitPct || 0,
         range: card.range || 0, dmg: card.dmg || 0, cd: card.cd || 1.0, splash: card.splash || 0,
         healPerSec: structId === 'sanctum' ? 20 : (structId === 'shrine' ? 11 : 0),
         healRadius: structId === 'sanctum' ? 155 : 120,
@@ -281,7 +296,7 @@ export async function loadGameData() {
       income:0, wheatIncome:0, stoneIncome:0, foodIncome:0, gemIncome:0, faithIncome:0, steelIncome:0, lumberIncome:0,
       drawSpd:0, opDrawSlow:0,
       unit:'', count:1, interval:0, spawnCard:'', cardCount:1, cardInterval:0, cardBurner:false,
-      buffCard:'', buffCardDmg:0, buffCardRad:0,
+      buffCard:'', buffCardDmg:0, buffCardRad:0, buffUnits:[], buffUnitPct:0,
       range:0, dmg:0, cd:1, splash:0, healPerSec:0, healRadius:0,
       adjGold:0, adjDmg:0, adjArmor:0, adjSpawn:0, tauntRadius:0, veinHalf:false,
       workerUnit:'', workerCount:0, sprite:'crystal', projColor:'', projSize:0, projSpd:0,

@@ -79,7 +79,7 @@ export function isoToGridH(state, ix, iy) {
 }
 
 // Econ popups ("+3 Gold", "-2 Wheat", "+45g!") swap the word for assets/<name>.png when it has loaded
-const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Gems|Faith|Steel|Fire Shards|Ice Shards|Lightning Shards)|(g)!)$/;
+const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Gems|Faith|Steel|Fire Shards|Ice Shards|Lightning Shards|Water Shards)|(g)!)$/;
 function econIcon(text) {
   const m = ECON_RE.exec(text);
   const img = m && window.ART.getIcon?.(m[3] ? 'gold' : m[2].toLowerCase().replace(/ /g, '').replace(/s$/, ''));
@@ -227,6 +227,176 @@ function drawPixelNum(g, str, cx, cy, sz, col) {
   }
 }
 
+// ---- Deep space behind the islands: pixel nebula and stars, painted once and then tiled ----
+const SKY = 384, SKY_PX = 3;
+let sky = null;
+const rnd = (x, y) => { const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return v - Math.floor(v); };
+function noise(x, y, cells, seed) { // wraps at the tile edge, so there are no seams
+  const fx = x / SKY * cells, fy = y / SKY * cells, ix = Math.floor(fx), iy = Math.floor(fy);
+  const sx = (fx - ix) ** 2 * (3 - 2 * (fx - ix)), sy = (fy - iy) ** 2 * (3 - 2 * (fy - iy));
+  const at = (a, b) => rnd(a % cells + seed, b % cells + seed);
+  return (at(ix, iy) * (1 - sx) + at(ix + 1, iy) * sx) * (1 - sy) + (at(ix, iy + 1) * (1 - sx) + at(ix + 1, iy + 1) * sx) * sy;
+}
+function makeSky() {
+  const dust = document.createElement('canvas'); dust.width = dust.height = SKY;
+  const g = dust.getContext('2d');
+  const near = d => Math.abs(d) > SKY / 2 ? SKY - Math.abs(d) : Math.abs(d); // wraps, so tiles join
+  // faint clumps of dust: [x, y, radius, colour]
+  const clumps = [[30,110,60,'176,92,140'], [55,200,48,'52,124,184'], [300,215,55,'52,124,184'], [285,280,72,'176,92,140'], [240,320,52,'160,88,132']];
+  for (let y = 0; y < SKY; y += 2) for (let x = 0; x < SKY; x += 2) {
+    const n = noise(x, y, 16, 11) * 0.65 + noise(x, y, 48, 47) * 0.35;
+    for (const [cx, cy, r, rgb] of clumps) {
+      const glow = 1 - Math.hypot(near(x - cx), near(y - cy)) / r + (n - 0.5) * 1.5;
+      if (glow < 0.2) continue;
+      g.fillStyle = `rgba(${rgb},${Math.min(3, Math.ceil((glow - 0.2) * 4)) * 0.13})`; g.fillRect(x, y, 2, 2);
+    }
+  }
+  const tints = ['#4a7ee0', '#8fb4f8', '#d8649c', '#f2a6cc', '#6f9bd0', '#eef4ff', '#a9d4ff', '#ffd0e4'];
+  const dot = (x, y, i) => {
+    g.fillStyle = tints[Math.floor(rnd(i, 4) * tints.length)]; g.globalAlpha = 0.35 + rnd(i, 3) * 0.65;
+    g.fillRect((Math.floor(x) + SKY) % SKY, (Math.floor(y) + SKY) % SKY, 1, 1);
+  };
+  for (let i = 0; i < 70; i++) dot(rnd(i, 1) * SKY, rnd(i, 2) * SKY, i); // loose dots
+  for (let i = 70; i < 230; i++) { // dots gathered in the dust
+    const [cx, cy, r] = clumps[i % clumps.length], a = rnd(i, 5) * Math.PI * 2, d = rnd(i, 6) * r * 0.8;
+    dot(cx + Math.cos(a) * d, cy + Math.sin(a) * d, i);
+  }
+  return { dust };
+}
+// cross-shaped stars: [x, y, arm length, glow colour], in tile pixels
+const BRIGHT = [[250,100,17,'#4a7ee0'], [128,44,9,'#4a7ee0'], [196,190,6,'#7fc4f0'], [316,176,5,'#4a7ee0'], [96,226,4,'#d8649c'],
+  [293,268,4,'#f2a6cc'], [271,316,3,'#d8649c'], [80,62,3,'#4a7ee0'], [344,346,4,'#a84878'], [40,330,2,'#4a7ee0']];
+function drawSpace(ctx, cam, viewW, viewH) {
+  sky ||= makeSky();
+  const U = SKY_PX, size = SKY * U, smooth = ctx.imageSmoothingEnabled, t = performance.now() / 1000;
+  const wrap = v => ((Math.round(v) % size) + size) % size;
+  ctx.imageSmoothingEnabled = false;
+  const ox = wrap(-cam.x * cam.zoom * 0.06), oy = wrap(-cam.y * cam.zoom * 0.06);
+  for (let x = ox - size; x < viewW; x += size) for (let y = oy - size; y < viewH; y += size) {
+    ctx.drawImage(sky.dust, x, y, size, size);
+    BRIGHT.forEach(([sx, sy, arm, col], i) => {
+      const px = x + sx * U, py = y + sy * U, reach = arm * U;
+      if (px < -reach || px > viewW + reach || py < -reach || py > viewH + reach) return;
+      const pulse = 0.75 + 0.25 * Math.sin(t * (0.8 + rnd(i, 9)) + i * 2.1);
+      ctx.fillStyle = col;
+      for (let k = 1; k <= arm; k++) { // arms fade toward their tips; upright ones are longer
+        ctx.globalAlpha = pulse * (1 - (k - 1) / arm);
+        ctx.fillRect(px, py - k * U, U, U); ctx.fillRect(px, py + k * U, U, U);
+        if (k <= arm * 0.65) { ctx.fillRect(px - k * U, py, U, U); ctx.fillRect(px + k * U, py, U, U); }
+      }
+      ctx.globalAlpha = pulse;
+      if (arm > 8) { // the big one gets a fatter core and a pale blue ring
+        ctx.fillStyle = '#a9d4ff';
+        ctx.fillRect(px - 3 * U, py, 7 * U, U); ctx.fillRect(px, py - 3 * U, U, 7 * U);
+        ctx.fillStyle = '#eef4ff';
+        ctx.fillRect(px - 2 * U, py, 5 * U, U); ctx.fillRect(px, py - 2 * U, U, 5 * U); ctx.fillRect(px - U, py - U, 3 * U, 3 * U);
+      } else {
+        ctx.fillStyle = '#eef4ff'; ctx.fillRect(px, py, U, U);
+      }
+    });
+  }
+  ctx.globalAlpha = 1;
+  ctx.imageSmoothingEnabled = smooth;
+}
+
+// ---- Glints that blink on water ----
+// water twinkles often; dry ground gets a much rarer one (share of tiles, cycles per second, lit part of a cycle)
+const TWINKLE = { water: [0.16, 0.6, 0.3], land: [0.02, 0.12, 0.4] };
+
+function drawTwinkle(ctx, state, col, r, t) {
+  if (!state.land[r]?.[col]) return;
+  const [share, speed, lit] = state.water[r][col] ? TWINKLE.water : TWINKLE.land;
+  const h = rnd(col, r);
+  if (h > share) return;
+  const phase = (t * speed + h * 37) % 1;
+  if (phase > lit) return;
+  const p = isoPos(col + 0.5, r + 0.5, getHeight(state, col, r)), k = phase / lit;
+  ctx.fillStyle = '#e0fbff';
+  if (state.water[r][col]) {
+    ctx.globalAlpha = Math.sin(k * Math.PI);
+    ctx.fillRect(p.x - 1, p.y - 0.5, 2, 1);
+    if (k > 0.33 && k < 0.66) ctx.fillRect(p.x - 0.5, p.y - 2, 1, 4); // brief cross at its brightest
+  } else {
+    // like a star: eases in, lingers while wavering a little, eases out
+    const glow = Math.min(1, Math.min(k, 1 - k) * 4) * (0.75 + 0.25 * Math.sin(t * 7 + h * 500));
+    ctx.globalAlpha = glow;
+    ctx.fillRect(p.x - 1, p.y - 0.5, 2, 1);
+    ctx.globalAlpha = glow * 0.45; // faint arms that stay with it
+    ctx.fillRect(p.x - 0.5, p.y - 2, 1, 4);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// edges over the void: extra glints on the white line, and motes that drift off it
+const EDGES = [ // neighbour, the side's two corners, outward direction on screen
+  [0, -1, 0, 0, 1, 0, 0.45, -0.89], [1, 0, 1, 0, 1, 1, 0.45, 0.89],
+  [0, 1, 0, 1, 1, 1, -0.45, 0.89], [-1, 0, 0, 0, 0, 1, -0.45, -0.89]
+];
+
+function drawVoidSparks(ctx, state, elevPx, col, r, t) {
+  if (!state.land[r]?.[col]) return;
+  for (let i = 0; i < 4; i++) {
+    const [nx, ny, ax, ay, bx, by, ox, oy] = EDGES[i];
+    if (state.land[r + ny]?.[col + nx]) continue;
+    const z = getHeight(state, col, r);
+    // the two front sides have walls, so their edge is at the foot of the wall
+    const drop = i === 1 || i === 2 ? Math.max(z < 3 ? 20 : 14, z * elevPx) : 0;
+    const a = isoPos(col + ax, r + ay, z), b = isoPos(col + bx, r + by, z);
+    drawGlints(ctx, t, col * 4 + i, r, a, b, drop, ox, oy);
+    drawMotes(ctx, t, col * 4 + i, r, a, b, drop, ox, oy);
+  }
+}
+
+const chance = n => { const v = Math.sin(n) * 43758.5453; return v - Math.floor(v); };
+
+// glints land anywhere in a loose band around the edge, somewhere new each time
+function drawGlints(ctx, t, ex, ey, a, b, drop, ox, oy) {
+  const edge = ex * 269.5 + ey * 183.3, count = Math.floor(chance(edge) * 3); // 0 to 2 per side
+  for (let n = 0; n < count; n++) {
+    const own = edge + n * 61.3;
+    const clock = t * (0.15 + chance(own + 1) * 0.2) + chance(own + 2), trip = Math.floor(clock), phase = (clock - trip) / 0.45;
+    if (phase > 1) continue;
+    const roll = k => chance(own + (trip % 997) * 23.17 + k);
+    const u = roll(3), out = (roll(4) - 0.4) * 24; // from a little inside the edge to well outside it
+    const x = a.x + (b.x - a.x) * u + ox * out + (roll(5) - 0.5) * 8;
+    const y = a.y + (b.y - a.y) * u + drop + oy * out + (roll(6) - 0.5) * 8;
+    const arm = 0.8 + roll(7);
+    ctx.globalAlpha = Math.sin(phase * Math.PI) * (0.5 + roll(8) * 0.5);
+    ctx.fillRect(x - arm, y - 0.5, arm * 2, 1);
+    ctx.fillRect(x - 0.5, y - arm, 1, arm * 2);
+  }
+}
+
+// each mote re-rolls its start, reach, size and drift every time it respawns, so no two trips match
+function drawMotes(ctx, t, ex, ey, a, b, drop, ox, oy) {
+  const edge = ex * 127.1 + ey * 311.7, count = Math.floor(chance(edge) * 4); // 0 to 3 per side
+  for (let n = 0; n < count; n++) {
+    const own = edge + n * 74.7;
+    const clock = t * (0.08 + chance(own + 1) * 0.22) + chance(own + 2), trip = Math.floor(clock), life = clock - trip;
+    const roll = k => chance(own + (trip % 997) * 19.19 + k);
+    const u = roll(3), far = life * (8 + roll(4) ** 2 * 34); // mostly short hops, a few long ones
+    const sway = Math.sin(life * (3 + roll(5) * 8) + roll(6) * 6.28) * (0.5 + roll(7) * 3.5) * life;
+    const size = 0.8 + roll(8) ** 2 * 1.7;
+    const out = far + (roll(11) - 0.5) * 12; // not every mote starts right on the line
+    const x = a.x + (b.x - a.x) * u + ox * out - oy * sway;
+    const y = a.y + (b.y - a.y) * u + drop + oy * out + ox * sway - life * life * roll(9) * 9; // some float upward
+    ctx.globalAlpha = Math.sin(life * Math.PI) * (0.35 + roll(10) * 0.6);
+    ctx.fillRect(x - size / 2, y - size / 2, size, size);
+  }
+}
+
+function drawSparkles(ctx, state, ART, x0, y0, x1, y1) {
+  const c = [ART.isoToGrid(x0, y0), ART.isoToGrid(x1, y0), ART.isoToGrid(x0, y1 + 40), ART.isoToGrid(x1, y1 + 40)];
+  const range = (k, max) => [Math.max(0, Math.floor(Math.min(...c.map(p => p[k])))), Math.min(max - 1, Math.ceil(Math.max(...c.map(p => p[k]))))];
+  const [gx0, gx1] = range('gx', state.cols), [gy0, gy1] = range('gy', state.rows), t = performance.now() / 1000;
+  for (let r = gy0; r <= gy1; r++) for (let col = gx0; col <= gx1; col++) {
+    drawTwinkle(ctx, state, col, r, t);
+    ctx.fillStyle = '#e0fbff';
+    drawVoidSparks(ctx, state, ART.ELEV_PX || 7, col, r, t);
+  }
+  ctx.globalAlpha = 1;
+}
+
 export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, paused, lastErr }) {
   const ART = window.ART, ELEV_PX = ART.ELEV_PX || 7;
   const dpr = 1; // keep in step with resizeCanvas in game.js
@@ -235,7 +405,8 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-  ctx.fillStyle = '#091116'; ctx.fillRect(0, 0, viewW, viewH);
+  ctx.fillStyle = '#123757'; ctx.fillRect(0, 0, viewW, viewH);
+  drawSpace(ctx, cam, viewW, viewH);
 
   let rotHintPos = null;
   ctx.save();
@@ -371,7 +542,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
         ART.drawBuilding(ctx, b, c, effZoom);
         const top = ART.gridToIso(b.gx + b.w / 2, b.gy + b.h / 2), zOff = b.w >= 7 ? 56 : (b.w >= 5 ? 46 : (b.w >= 4 ? 36 : 28)), bw = b.cardId === 'crystal' ? 48 : 34;
         ctx.fillStyle = '#090d14'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw, 3.5);
-        ctx.fillStyle = b.cardId === 'crystal' ? '#38bdf8' : (b.owner === state.myId ? '#4ade80' : '#fb7185');
+        ctx.fillStyle = b.cardId === 'crystal' ? '#38bdf8' : (b.owner === state.myId ? '#4ade80' : (state.coop && b.owner < 3 ? '#a78bfa' : '#fb7185'));
         ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw * Math.max(0, b.hp / b.maxHp), 3.5);
         if (b.oh > 0) drawOverhealthBars(ctx, top.x - bw / 2, top.y - zOff - 9, bw, b.oh, 50);
         const hasUnitSpawn = c && c.bType === 'barracks' && c.unit;
@@ -406,7 +577,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
           const w = u.isBoss ? 52 : (def.r * 2 + 2);
           const hpY = p.y - (u.unitId === 'airship' ? def.sz * 1.06 : def.sz * (u.isBoss ? 0.72 : 0.95));
           ctx.fillStyle = '#090d14'; ctx.fillRect(p.x - w / 2, hpY, w, u.isBoss ? 4.5 : 3);
-          ctx.fillStyle = u.owner === 3 ? (u.isWave ? '#fb7185' : '#f5c451') : (u.owner === state.myId ? '#4ade80' : '#fb7185');
+          ctx.fillStyle = u.owner === 3 ? (u.isWave ? '#fb7185' : '#f5c451') : (u.owner === state.myId ? '#4ade80' : (state.coop && u.owner < 3 ? '#a78bfa' : '#fb7185'));
           ctx.fillRect(p.x - w / 2, hpY, w * Math.max(0, u.hp / u.maxHp), u.isBoss ? 4.5 : 3);
           if (u.isBoss) { ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 1; ctx.strokeRect(p.x - w / 2, hpY, w, 4.5); }
           if (u.oh > 0) drawOverhealthBars(ctx, p.x - w / 2, hpY - 2.5, w, u.oh, 25);
@@ -414,6 +585,8 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       }
     }
   }
+  // twinkles go over the finished scene: ground, walls, trees, buildings and units
+  drawSparkles(ctx, state, ART, cam.x, cam.y, cam.x + vw, cam.y + vh);
 
   if (dragCard && dragCard.mode === 'play' && data.CARDS[dragCard.id] && mouse.gx >= 0 && mouse.gx < state.cols && mouse.gy >= 0 && mouse.gy < state.rows) {
     const c = data.CARDS[dragCard.id];
@@ -543,13 +716,17 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     } else if (ef.type === 'dust') {
       ctx.fillStyle = '#94a3b8'; ctx.beginPath(); ctx.arc(pt.x + ef.vx * ef.t, pt.y + ef.vy * ef.t, ef.r * (0.6 + p * 0.9), 0, Math.PI * 2); ctx.fill();
     } else if (ef.type === 'dmg') {
+      ctx.holdText?.(true);
       drawPixelNum(ctx, ef.text, pt.x + ef.vx * ef.t + ((ef.scary && ef.big) ? Math.sin(ef.t * 60) * 1.1 : 0), pt.y - ef.z - (Math.sin(p * Math.PI) * 14 + p * 8), ef.big ? (ef.scary ? 1.55 : 1.45) : (ef.scary ? 1.25 : 1.1), ef.color);
+      ctx.holdText?.(false);
     } else if (isEcon) {
       // random offset picked once per popup, so it doesn't shake while rising
       ef._jx ??= (Math.random() - 0.5) * 20;
       ef._jy ??= (Math.random() - 0.5) * 6;
       const lift = ef.type === 'rtxt' ? 26 + (ef.oy || 0) + ef.t * 18 : 28 + ef.t * 20;
+      ctx.holdText?.(true);
       drawEconPopup(ctx, ef.text, ef.color, Math.round(pt.x + ef._jx), Math.round(pt.y - lift + ef._jy));
+      ctx.holdText?.(false);
     } else {
       const tx = Math.round(pt.x), ty = Math.round(pt.y - 24 - ef.t * 20);
       ctx.font = '11px "Silkscreen", monospace';
@@ -626,6 +803,8 @@ if (state.time < 10 && !state.towerBonus?.[state.myId] && state.mapTowers?.lengt
     }
   }
 
+  drawCrystalAlerts(ctx, state, cam, viewW, viewH);
+
   if (paused) {
     ctx.fillStyle = 'rgba(10,17,22,0.82)'; const py = 18 + (window.TOP_INSET || 0);
     ctx.fillRect(viewW / 2 - 90, py, 180, 34);
@@ -635,5 +814,42 @@ if (state.time < 10 && !state.towerBonus?.[state.myId] && state.mapTowers?.lengt
   if (lastErr) {
     ctx.fillStyle = 'rgba(127,29,29,0.9)'; ctx.fillRect(16, 16 + (window.TOP_INSET || 0), 540, 28);
     ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left'; ctx.fillText('ERR: ' + lastErr, 24, 34 + (window.TOP_INSET || 0));
+  }
+}
+// ---- Endless: point at off-screen Crystals that are taking damage ----
+const ALERT_MS = 3000;
+let alertState = null;
+const crystalHp = new Map(); // id -> { hp, until }
+
+function drawCrystalAlerts(ctx, state, cam, viewW, viewH) {
+  if (state.gameMode !== 'defense') return;
+  if (alertState !== state) { alertState = state; crystalHp.clear(); }
+  const now = performance.now(), top = (window.TOP_INSET || 0) + 48, bottom = viewH - (viewH > 500 ? 190 : 80);
+  const cx = viewW / 2, cy = (top + bottom) / 2;
+  for (const b of state.buildings) {
+    if (b.cardId !== 'crystal') continue;
+    const hp = b.hp + (b.oh || 0), seen = crystalHp.get(b.id) || { hp, until:0 };
+    if (hp < seen.hp - 0.5) seen.until = now + ALERT_MS;
+    seen.hp = hp; crystalHp.set(b.id, seen);
+    if (now > seen.until) continue;
+    const gx = b.gx + b.w / 2, gy = b.gy + b.h / 2, pt = isoPos(gx, gy, getHeight(state, Math.floor(gx), Math.floor(gy)));
+    const sx = (pt.x - cam.x) * cam.zoom, sy = (pt.y - cam.y) * cam.zoom;
+    if (sx >= 0 && sx <= viewW && sy >= 0 && sy <= viewH) continue; // on screen already
+    // slide the badge from the middle toward the Crystal until it meets the margin
+    const dx = sx - cx, dy = sy - cy;
+    const k = Math.min((cx - 48) / Math.max(1, Math.abs(dx)), (bottom - top) / 2 / Math.max(1, Math.abs(dy)));
+    const x = cx + dx * k, y = cy + dy * k, a = Math.atan2(dy, dx), pulse = 1 + Math.sin(now / 130) * 0.08;
+    const at = (ang, r) => [x + Math.cos(ang) * r * pulse, y + Math.sin(ang) * r * pulse];
+    const shape = (pts) => {
+      ctx.beginPath(); pts.forEach(([px, py], i) => i ? ctx.lineTo(px, py) : ctx.moveTo(px, py));
+      ctx.closePath(); ctx.fill();
+    };
+    ctx.save();
+    ctx.fillStyle = '#dc2626';
+    shape(Array.from({ length: 28 }, (_, i) => at(i / 28 * Math.PI * 2, 18)));
+    shape([at(a, 36), at(a - 0.4, 23), at(a + 0.4, 23)]); // the delta
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 24px "Quantico", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText('!', x, y + 8);
+    ctx.restore();
   }
 }

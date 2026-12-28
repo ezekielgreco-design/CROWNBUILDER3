@@ -7,7 +7,8 @@ export const FAITH_DMG_PER = 0.01; // +1% unit damage per Faith
 export const getStructDef = (data, id) => data.STRUCTURES[id] || data.CARDS[id];
 export const getHeight = (state, gx, gy) => (state?.heights && gx >= 0 && gx < state.cols && gy >= 0 && gy < state.rows) ? state.heights[gy][gx] : 0;
 export const getRerollCost = (ps) => REROLL_BASE + 1 * (ps?.rerollTier || 0);
-export const getTierMult = (tier) => tier <= 5 ? 1 : Math.pow(1.5, tier - 5);
+// Endless: from tier 15, enemy HP and damage grow 8% per tier, compounding (on top of Goblin Totems)
+export const getTierMult = (tier = 1) => Math.pow(1.08, Math.max(0, tier - 14));
 
 export function getCardBuffs(data, state, owner, cardId) {
   let dmg = 0, rad = 0;
@@ -17,13 +18,47 @@ export function getCardBuffs(data, state, owner, cardId) {
     if (b.owner !== owner) continue;
     const sd = getStructDef(data, b.cardId);
     if (!sd?.buffCard) continue;
-  const targets = String(sd.buffCard).toLowerCase().split(/[+|]/).map(s => s.trim()).filter(Boolean);
+    const targets = String(sd.buffCard).toLowerCase().split(/[+|]/).map(s => s.trim()).filter(Boolean);
     if (targets.includes('*') || targets.includes(cid)) {
       dmg += sd.buffCardDmg || 0;
       rad += sd.buffCardRad || 0;
     }
   }
   return { dmg, rad };
+}
+
+export function getOwnerUnitMultMap(data, state) {
+  const ver = state.bldgVer || 0;
+  if (state._unitMultVer === ver && state._unitMultMap) return state._unitMultMap;
+  const map = { 1: {}, 2: {}, 3: {} };
+  for (const b of state.buildings) {
+    const sd = getStructDef(data, b.cardId);
+    if (!sd?.buffUnits?.length || !sd.buffUnitPct) continue;
+    const factor = 1 + sd.buffUnitPct / 100;
+    const om = map[b.owner] || (map[b.owner] = {});
+    for (const uid of sd.buffUnits) om[uid] = (om[uid] || 1) * factor;
+  }
+  state._unitMultVer = ver;
+  state._unitMultMap = map;
+  return map;
+}
+
+export function getUnitTotemMult(data, state, owner, unitId) {
+  if (!state || !unitId) return 1;
+  return getOwnerUnitMultMap(data, state)[owner]?.[unitId] || 1;
+}
+
+function syncUnitTotemHp(data, state, u) {
+  if (u.hp <= 0) return;
+  if (!u.baseMaxHp) u.baseMaxHp = u.maxHp / (u.totemHpMult || 1);
+  const mult = getUnitTotemMult(data, state, u.owner, u.unitId);
+  if (mult === (u.totemHpMult || 1)) return;
+  const newMax = Math.max(1, Math.round(u.baseMaxHp * mult));
+  if (newMax !== u.maxHp) {
+    u.hp = Math.max(1, Math.min(newMax, Math.round(u.hp * (newMax / u.maxHp))));
+    u.maxHp = newMax;
+  }
+  u.totemHpMult = mult;
 }
 
 export function isoPos(gx, gy, z = 0) {
@@ -155,6 +190,10 @@ export function rollShop(data, state) {
   return pool[0][0];
 }
 
+// in co-op, players 1 and 2 are allies; 3 is waves and wildlife
+let COOP = false;
+const foe = (a, b) => a !== b && !(COOP && a + b === 3);
+
 function makePlayerState(data) {
   const deck = data.STARTER_DECK.length ? shuffle(data.STARTER_DECK) : Object.keys(data.CARDS).slice(0, 10);
   return {
@@ -188,8 +227,10 @@ export function rerollShopCards(data, state, ui, owner) {
 }
 
 export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride = null, gameMode = 'defense' } = {}) {
-  const activeMode = mode ? 'skirmish' : gameMode;
-  const myId = mode === 'guest' ? 2 : 1, opId = myId === 1 ? 2 : 1;
+  const coop = !!mode && gameMode === 'defense';
+  const activeMode = mode && !coop ? 'skirmish' : gameMode;
+  const myId = mode === 'guest' ? 2 : 1, opId = coop ? 3 : (myId === 1 ? 2 : 1);
+  COOP = window.CO_OP = coop;
   if (window.ART?.setLocalOwner) window.ART.setLocalOwner(myId);
 
   const prof = AI_PROFILES[diff] || AI_PROFILES.chill;
@@ -207,7 +248,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
 
   const state = {
     cols, rows, ww: cols * TILE, wh: rows * TILE,
-    pvpMode: mode, gameMode: activeMode, myId, opId, netEvents: [],
+    pvpMode: mode, coop, gameMode: activeMode, myId, opId, netEvents: [],
     time: 0, over: false, diff, seed, land, rocks, water, roads, heights, depths,
     props, destroyedProps: new Set(), bldgVer: 1,
     gold: { 1: 75, 2: mode ? 75 : prof.startGold },
@@ -243,7 +284,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
   if (mode !== 'guest') {
     for (let i = 0; i < 7; i++) {
       drawCardToHand(data, state, ui, 1, false);
-      if (activeMode !== 'defense') drawCardToHand(data, state, ui, 2, false);
+      if (activeMode !== 'defense' || coop) drawCardToHand(data, state, ui, 2, false);
     }
     const pickBldg = (pref, bType) => data.STRUCTURES[pref] ? pref : Object.keys(data.STRUCTURES).find(k => data.STRUCTURES[k].bType === bType);
     const stB = pickBldg('barracks', 'barracks') || Object.keys(data.STRUCTURES)[0];
@@ -255,6 +296,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
       if (stB) placeNear(data, state, 1, stB, p1Start.gx + 8, p1Start.gy - 2);
       if (stE) placeNear(data, state, 1, stE, p1Start.gx + 10, p1Start.gy - 10);
       if (stT) placeNear(data, state, 1, stT, p1Start.gx + 14, p1Start.gy + 4);
+      if (coop) [[stB, 8, 14], [stE, 10, 22], [stT, 16, 16]].forEach(([id, x, y]) => id && placeNear(data, state, 2, id, p1Start.gx + x, p1Start.gy + y));
     } else {
       if (stB) { placeNear(data, state, 1, stB, p1Start.gx, p1Start.gy); placeNear(data, state, 2, stB, p2Start.gx, p2Start.gy); }
       if (stE) { placeNear(data, state, 1, stE, p1Start.gx - 5, p1Start.gy - 8); placeNear(data, state, 2, stE, p2Start.gx + 5, p2Start.gy - 8); }
@@ -267,7 +309,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
 
   if (window.ART.setHeights) window.ART.setHeights(heights, depths);
   const terrainCvs = window.ART.buildTerrain(cols, rows, land, rocks, water, veins, roads, heights, depths);
-  if (activeMode === 'defense') startDefenseWave(data, state, ui, true);
+  if (activeMode === 'defense' && mode !== 'guest') startDefenseWave(data, state, ui, true);
   if (mode !== 'guest') recomputeFlow(state, data);
   return { state, terrainCvs };
 }
@@ -379,7 +421,7 @@ export function canPlace(data, state, owner, structId, gx, gy, rot = 0) {
     counts[hz] = (counts[hz] || 0) + 1;
   }
   if (maxH - minH > 1) return { ok:false };
-  if (state.buildings.some(b => b.owner !== owner && rectsNear(foot, b, 4))) return { ok:false };
+  if (state.buildings.some(b => foe(b.owner, owner) && rectsNear(foot, b, 4))) return { ok:false };
 
   const targetH = (maxH === minH) ? minH : ((counts[maxH] || 0) > (counts[minH] || 0) ? maxH : minH);
   return { ok:true, needsFlatten: maxH !== minH, targetH };
@@ -477,14 +519,14 @@ function buildFlow(state, targetOwner, maxStep = 1, reuseDist = null) {
   let q = state.flow._q;
   if (!q || q.length !== total) q = state.flow._q = new Int32Array(total);
   let head = 0, tail = 0, seeded = 0;
-  for (const b of state.buildings) if (b.owner === targetOwner || (targetOwner === 2 && b.owner === 3)) {
+  for (const b of state.buildings) if (COOP ? (targetOwner === 2 ? b.owner === 3 : b.owner < 3) : (b.owner === targetOwner || (targetOwner === 2 && b.owner === 3))) {
     for (let y = b.gy; y < b.gy + b.h; y++) for (let x = b.gx; x < b.gx + b.w; x++) {
       const idx = y * COLS + x; if (dist[idx] === -1) { dist[idx] = 0; q[tail++] = idx; seeded++; }
     }
   }
   if (seeded === 0) {
     for (const u of state.units) {
-      const isEnemy = u.owner === targetOwner || (targetOwner === 2 && u.isWave && u.owner === 3);
+      const isEnemy = COOP ? (targetOwner === 2 ? u.owner === 3 && u.isWave : u.owner < 3) : u.owner === targetOwner || (targetOwner === 2 && u.isWave && u.owner === 3);
       if (!isEnemy || u.hp <= 0) continue;
       const ux = Math.max(0, Math.min(COLS - 1, Math.floor(u.x / TILE)));
       const uy = Math.max(0, Math.min(ROWS - 1, Math.floor(u.y / TILE)));
@@ -553,7 +595,7 @@ function getTitanFlowNeeds(state, data) {
     if (u.hp <= 0) continue;
     const def = data?.UNITS?.[u.unitId];
     if (def?.flying || !(def?.titan || u.isBoss)) continue;
-    if (u.owner === 1) needT1 = true;
+    if (u.owner === 1 || (COOP && u.owner === 2)) needT1 = true;
     else if (u.owner === 2 || (u.owner === 3 && u.isWave)) needT2 = true;
     if (needT1 && needT2) break;
   }
@@ -561,6 +603,12 @@ function getTitanFlowNeeds(state, data) {
 }
 
 function runFlowJob(state, job) {
+  if (COOP) {
+    const titan = job[0] === 't', key = titan ? 'flowTitan' : 'flow', step = titan ? 3 : 1;
+    if (job[1] === '1') state[key][1] = state[key][2] = buildFlow(state, 2, step, state[key][1]);
+    else state[key][3] = buildFlow(state, 1, step, state[key][3]);
+    return;
+  }
   if (job === 'f1') {
     state.flow[1] = buildFlow(state, 2, 1, state.flow[1]);
   } else if (job === 'f2') {
@@ -676,7 +724,7 @@ function findNearestEnemyUnit(state, x, y, maxR, myOwner, skipWild = true) {
       const bkt = sh.buckets[rowOff + cx];
       for (let k = 0; k < bkt.length; k++) {
         const e = state.units[bkt[k]];
-        if (!e || e.owner === myOwner || (skipWild && e.owner === 3 && !e.isWave)) continue;
+        if (!e || !foe(e.owner, myOwner) || (skipWild && e.owner === 3 && !e.isWave)) continue;
         const dx = e.x - x, dy = e.y - y, d2 = dx * dx + dy * dy;
         if (d2 <= bestD2) { bestD2 = d2; best = e; }
       }
@@ -691,7 +739,7 @@ const SCAN_INT = 0.77;
 const PUSH_EVERY = 8;
 function scanTarget(state, u, uById, x, y, r, dt) {
   let e = u.scanId ? uById.get(u.scanId) : null;
-  const lost = u.scanId && (!e || e.hp <= 0 || e.owner === u.owner || Math.hypot(e.x - x, e.y - y) > r);
+  const lost = u.scanId && (!e || e.hp <= 0 || !foe(e.owner, u.owner) || Math.hypot(e.x - x, e.y - y) > r);
   if ((u.scanCd = (u.scanCd || 0) - dt) <= 0 || lost) {
     // the first wait is random so units spawned together don't all search on the same frame
     u.scanCd = u.scanId === undefined ? Math.random() * SCAN_INT : SCAN_INT;
@@ -703,9 +751,9 @@ function scanTarget(state, u, uById, x, y, r, dt) {
 
 // no enemy structures, and no enemies left to head for: the unit roams instead of standing still
 function nothingToMarchOn(state, u, def, maxStep) {
-  if (state.buildings.some(b => b.owner !== u.owner)) return false;
+  if (state.buildings.some(b => foe(b.owner, u.owner))) return false;
   if (def.flying) return !(u.owner === 1 && state.td?.portals?.length) &&
-    !state.units.some(e => e.owner !== u.owner && (e.owner !== 3 || e.isWave));
+    !state.units.some(e => foe(e.owner, u.owner) && (e.owner !== 3 || e.isWave));
   const fg = (maxStep > 1 && state.flowTitan?.[u.owner]) || state.flow[u.owner];
   const gx = Math.floor(u.x / TILE), gy = Math.floor(u.y / TILE);
   return !(fg?.[gy * state.cols + gx] > 0);
@@ -751,7 +799,7 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
     spentSteel = true;
   }
   const u = {
-    id: state.nextId++, owner, unitId, x: ux, y: uy, hp: maxHp, maxHp,
+    id: state.nextId++, owner, unitId, x: ux, y: uy, hp: maxHp, maxHp, baseMaxHp: maxHp, totemHpMult: 1,
     oh,
     dmg: Math.round(def.dmg * bonus.dmgMult), armor: def.armor + bonus.armor + (def.worker ? 0 : bns.armor),
     atkCd: Math.random() * 0.2, bannerTimer: 0, slowTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0, burnOwner: 0,
@@ -763,6 +811,7 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
     isWave: false, isBoss: false, retreating: false, combatIdleT: 0, targetPropId: null, minerStallT: 0, minerScanCd: 0
   };
   if (def.rally > 0) u.rallyPending = true; // fires once the unit is on the ground
+  syncUnitTotemHp(data, state, u);
   state.units.push(u);
   insertUnitInGrid(state, state.units.length - 1);
   if (spentSteel) addResText(state, ux, uy, '-3 Steel', '#94a3b8', owner, 0);
@@ -790,6 +839,9 @@ function transformUnit(data, state, u, to) {
     order: null, aggroId: null, scanId: null, targetPropId: null, isWave: false, retreating: false, charmWave: false, charmTimer: 0, charmOrigOwner: 0,
     bannerTimer: 0, homeId: null, homeX: u.x, homeY: u.y, wanderX: u.x, wanderY: u.y
   });
+  u.baseMaxHp = def.hp;
+  u.totemHpMult = 1;
+  syncUnitTotemHp(data, state, u);
   state.selectedUnits.delete(u.id);
   addRing(state, u.x, u.y, 1.2, '#4ade80');
   return true;
@@ -803,7 +855,7 @@ function spawnWildlife(data, state, kind) {
       const wx = (gx + 0.5) * TILE, wy = (gy + 0.5) * TILE;
       state.units.push({
         id: state.nextId++, owner: 3, unitId: kind, x: wx, y: wy, homeX: wx, homeY: wy,
-        hp: def.hp, maxHp: def.hp, oh: 0, dmg: def.dmg, armor: def.armor,
+        hp: def.hp, maxHp: def.hp, baseMaxHp: def.hp, totemHpMult: 1, oh: 0, dmg: def.dmg, armor: def.armor,
         atkCd: 0, bannerTimer: 0, slowTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0, burnOwner: 0,
         charmTimer: 0, charmOrigOwner: 0, inWater: false, onRoad: false,
         facing: Math.random() < 0.5 ? 1 : -1, walkPhase: Math.random() * 6, order: null,
@@ -869,38 +921,49 @@ function spawnChestInView(state) {
   }
 }
 
+// every tile troops can walk to from the anchors, without touching the terrain
+function walkableFrom(state, anchors) {
+  const { cols, rows, land, rocks, heights } = state, reach = new Uint8Array(cols * rows), q = [];
+  const open = (x, y) => x >= 0 && x < cols && y >= 0 && y < rows && land[y][x] && !rocks[y][x];
+  const add = (x, y) => { if (!reach[y * cols + x]) { reach[y * cols + x] = 1; q.push(x, y); } };
+  for (const c of anchors) for (let y = c.gy - 1; y <= c.gy + c.h; y++) for (let x = c.gx - 1; x <= c.gx + c.w; x++) if (open(x, y)) add(x, y);
+  for (let i = 0; i < q.length; i += 2) {
+    const x = q[i], y = q[i + 1];
+    for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]])
+      if (open(nx, ny) && Math.abs(heights[ny][nx] - heights[y][x]) <= 1) add(nx, ny);
+  }
+  return reach;
+}
+
 function pickWavePortals(state, count) {
   const crystals = state.buildings.filter(b => b.cardId === 'crystal');
   const anchors = crystals.length ? crystals : state.buildings.filter(b => b.owner === 1);
   const portals = [];
   const minDist = Math.min(48, Math.floor(state.cols * 0.14));
-  const okSpot = (gx, gy, strictLand) => {
+  const reach = walkableFrom(state, anchors);
+  // a portal needs flat, dry, walkable ground at any height, so nothing has to be reshaped
+  const okSpot = (gx, gy, dist, gap) => {
     if (gx < 10 || gx >= state.cols - 14 || gy < 10 || gy >= state.rows - 14) return false;
-    if (anchors.some(c => Math.hypot((gx + 2) - (c.gx + c.w / 2), (gy + 2) - (c.gy + c.h / 2)) < minDist)) return false;
-    if (portals.some(p => Math.hypot(p.gx - gx, p.gy - gy) < 32)) return false;
+    if (anchors.some(c => Math.hypot((gx + 2) - (c.gx + c.w / 2), (gy + 2) - (c.gy + c.h / 2)) < dist)) return false;
+    if (portals.some(p => Math.hypot(p.gx - gx, p.gy - gy) < gap)) return false;
     for (let y = gy; y < gy + 4; y++) for (let x = gx; x < gx + 4; x++) {
       if (getBldgAt(state, x, y) || getTowerAt(state, x, y) || isVein(state, x, y)) return false;
-      if (strictLand && (!state.land[y]?.[x] || state.rocks[y][x] || state.water[y][x])) return false;
+      if (!reach[y * state.cols + x] || state.water[y][x] || state.heights[y][x] !== state.heights[gy][gx]) return false;
     }
     return true;
   };
   for (let i = 0; i < count; i++) {
-    let picked = null;
-    for (let t = 0; t < 160; t++) {
-      const gx = (12 + Math.floor(Math.random() * (state.cols - 28))) & ~1;
-      const gy = (12 + Math.floor(Math.random() * (state.rows - 28))) & ~1;
-      if (okSpot(gx, gy, true)) { picked = { id: i + 1, gx, gy, x: (gx + 2) * TILE, y: (gy + 2) * TILE, warn: 2.5 }; break; }
-    }
-    if (!picked) {
-      for (let t = 0; t < 120; t++) {
-        const gx = (18 + Math.floor(Math.random() * (state.cols - 40))) & ~1;
-        const gy = (14 + Math.floor(Math.random() * (state.rows - 32))) & ~1;
-        if (okSpot(gx, gy, false)) { picked = { id: i + 1, gx, gy, x: (gx + 2) * TILE, y: (gy + 2) * TILE, warn: 2.5 }; break; }
+    // if the normal spacing can't be met, allow portals closer in
+    for (const [dist, gap] of [[minDist, 32], [minDist / 2, 12]]) {
+      let picked = null;
+      for (let t = 0; t < 600 && !picked; t++) {
+        const gx = (12 + Math.floor(Math.random() * (state.cols - 28))) & ~1;
+        const gy = (12 + Math.floor(Math.random() * (state.rows - 28))) & ~1;
+        if (okSpot(gx, gy, dist, gap)) picked = { id: i + 1, gx, gy, x: (gx + 2) * TILE, y: (gy + 2) * TILE, warn: 2.5 };
       }
+      if (picked) { portals.push(picked); break; }
     }
-    if (picked) portals.push(picked);
   }
-  if (ensurePortalTerrain(state, portals, anchors)) state.flow.timer = 0;
   return portals;
 }
 
@@ -920,7 +983,7 @@ function startDefenseWave(data, state, ui, isInitial = false) {
   }
   if (removedAny) state.sh.dirty = true;
   state.projectiles = state.projectiles.filter(p => !p.attUnit?.isWave);
-  clearWaveStructures(state);
+  // enemy structures left standing carry over, on top of this wave's new ones
 
   const pCount = td.wave <= 2 ? 2 : 3;
   td.waveDur = Math.min(75, 45 + (td.wave - 1) * 5);
@@ -932,11 +995,26 @@ function startDefenseWave(data, state, ui, isInitial = false) {
   td.antiStuckTick = 0;
   td.spawnCd = 2.6;
   td.structSpawned = 0;
-  td.structTarget = td.tier + 3; // 4 at tier 1, one more each tier
+  // 4 and 5 on tiers 1-2, then 20 on tiers 3-4, one more each tier after that
+  td.structTarget = td.tier <= 2 ? td.tier + 3 : 20 + Math.max(0, td.tier - 4);
   td.portals = pickWavePortals(state, pCount);
   td.flowPortal = null;
   td.flowPortalTitan = null;
   for (const pt of td.portals) addRing(state, pt.x, pt.y, 2.5, '#fb7185');
+  const totemId = data.STRUCTURES.goblin_totem ? 'goblin_totem' : (data.STRUCTURES.goblintotem ? 'goblintotem' : null);
+  const totemCount = td.wave >= 5 ? td.wave - 4 : 0; // Round 5: 1, Round 6: 2, Round 7: 3...
+  if (totemId && totemCount > 0 && td.portals.length) {
+    for (let i = 0; i < totemCount; i++) {
+      let placed = false;
+      for (const maxR of [15, 28]) {
+        for (let p = 0; p < td.portals.length && !placed; p++) {
+          const pt = td.portals[(i + p) % td.portals.length];
+          placed = spawnWaveStructure(data, state, pt, totemId, maxR);
+        }
+        if (placed) break;
+      }
+    }
+  }
   state.flow.timer = 0;
   if (!isInitial) ui.onSfxUI?.('waveStart');
 }
@@ -971,6 +1049,9 @@ function spawnWaveMob(data, state, portal, asBoss = false) {
   u.hp = Math.round(def.hp * tierMult * bossHpMult);
   u.maxHp = u.hp;
   u.dmg = Math.round(def.dmg * tierMult * bossDmgMult);
+  u.baseMaxHp = u.maxHp;
+  u.totemHpMult = 1;
+  syncUnitTotemHp(data, state, u);
   u.facing = -1;
   if (asBoss) {
     addRing(state, u.x, u.y, 2.8, '#fb7185');
@@ -981,14 +1062,18 @@ function spawnWaveMob(data, state, portal, asBoss = false) {
 }
 
 // ---- Enemy structures that appear during Endless waves (structures.csv rows with a mobTier) ----
-function spawnWaveStructure(data, state, portal) {
+function spawnWaveStructure(data, state, portal, forcedId = null, maxRadius = 15) {
   const tier = state.td.tier;
-  const pool = Object.entries(data.STRUCTURES).filter(([, s]) => s.mobTier > 0 && s.mobTier <= tier);
-  if (!pool.length) return false;
-  let roll = Math.random() * pool.reduce((sum, [, s]) => sum + Math.max(0.1, s.mobWeight), 0);
-  const [id] = pool.find(([, s]) => (roll -= Math.max(0.1, s.mobWeight)) <= 0) || pool[0];
-  for (let t = 0; t < 120; t++) { // a free spot near the portal
-    const a = Math.random() * Math.PI * 2, r = 5 + Math.random() * 10;
+  let id = forcedId;
+  if (!id) {
+    const pool = Object.entries(data.STRUCTURES).filter(([, s]) => s.mobTier > 0 && s.mobTier <= tier);
+    if (!pool.length) return false;
+    let roll = Math.random() * pool.reduce((sum, [, s]) => sum + Math.max(0.1, s.mobWeight), 0);
+    [id] = pool.find(([, s]) => (roll -= Math.max(0.1, s.mobWeight)) <= 0) || pool[0];
+  }
+  if (!id || !data.STRUCTURES[id]) return false;
+  for (let t = 0; t < 160; t++) { // a free spot near the portal
+    const a = Math.random() * Math.PI * 2, r = 5 + Math.random() * Math.max(5, maxRadius - 5);
     const gx = Math.round(portal.gx + Math.cos(a) * r), gy = Math.round(portal.gy + Math.sin(a) * r);
     // only where troops can walk from the portal, since the wave can't end until it's destroyed
     if (!canPlace(data, state, 3, id, gx, gy).ok || findPath(state, portal.gx + 2, portal.gy + 2, gx, gy, 1).partial) continue;
@@ -1006,7 +1091,7 @@ function spawnWaveStructure(data, state, portal) {
 // towers shoot, healers mend wave mobs, and structures with a unit keep spawning until destroyed
 function stepWaveStructure(data, state, b, c, dt) {
   const mult = getTierMult(state.td?.tier || 1);
-  if (c.unit && data.UNITS[c.unit] && (state.td?.phase === 'active' || state.td?.phase === 'cleanup') && (b.timer += dt) >= (c.interval || 9)) {
+  if (c.unit && data.UNITS[c.unit] && state.td?.phase === 'active' && (b.timer += dt) >= (c.interval || 9)) {
     b.timer = 0;
     for (let i = 0; i < c.count; i++) {
       const u = spawnUnit(data, state, 3, c.unit, b.x, (b.gy + b.h) * TILE + 10, { dmgMult: mult, armor: 0 }, null, true);
@@ -1014,6 +1099,9 @@ function stepWaveStructure(data, state, b, c, dt) {
       u.isWave = true; u.isBoss = false; u.retreating = false; u.combatIdleT = 0;
       u.hp = u.maxHp = Math.round(data.UNITS[c.unit].hp * mult);
       u.dmg = Math.round(data.UNITS[c.unit].dmg * mult);
+      u.baseMaxHp = u.maxHp;
+      u.totemHpMult = 1;
+      syncUnitTotemHp(data, state, u);
     }
     sfxAt(state, 'spawn', b.x, b.y);
   }
@@ -1108,13 +1196,15 @@ function updateDefense(data, state, ui, dt) {
     const anyPortal = () => readyPortals[Math.floor(Math.random() * readyPortals.length)];
     // spread over the first 60% of the wave
     if (readyPortals.length && (td.structSpawned || 0) < (td.structTarget || 0) && prog >= 0.6 * td.structSpawned / td.structTarget) {
-      if (spawnWaveStructure(data, state, anyPortal())) td.structSpawned++;
+      // big waves get a wider area around each portal so they all fit
+      if (spawnWaveStructure(data, state, anyPortal(), null, td.structTarget >= 20 ? 25 : 15)) td.structSpawned++;
     }
 
     if (readyPortals.length && (td.spawnCd -= dt) <= 0) {
       const baseInt = prog < 0.35 ? 2.3 : (prog < 0.75 ? 1.4 : 0.9);
-      const rateScale = Math.max(0.45, 1 - (td.wave - 1) * 0.05);
-      td.spawnCd = baseInt * rateScale * (0.85 + Math.random() * 0.3) / TRASH_RATE;
+      // spawn rate grows with tier: 1x at tier 1, 4x at tier 6, capped at 8x (tier 9)
+      const tierRate = Math.min(8, Math.pow(4, (td.tier - 1) / 5));
+      td.spawnCd = baseInt / tierRate * (0.85 + Math.random() * 0.3) / TRASH_RATE;
       const pt = readyPortals[Math.floor(Math.random() * readyPortals.length)];
       const cnt = prog >= 0.75 ? 2 : 1;
       for (let i = 0; i < cnt; i++) spawnWaveMob(data, state, pt, false);
@@ -1137,13 +1227,12 @@ function updateDefense(data, state, ui, dt) {
     }
   } else if (td.phase === 'cleanup') {
     const waveMobs = state.units.filter(u => u.isWave);
-    const standing = state.buildings.some(b => b.isWave);
-    if (waveMobs.length === 0 && !standing) {
+    if (waveMobs.length === 0) { // structures don't hold up the wave
       td.phase = 'rest';
       td.phaseTimer = 7.0;
       td.portals = [];
       state.flow.timer = 0;
-    } else if (!standing && waveMobs.length < 5) {
+    } else if (waveMobs.length < 5) {
       const nonBoss = waveMobs.filter(u => !u.isBoss);
       if (nonBoss.length > 0 && (td.antiStuckTick += dt) >= 1.2) {
         td.antiStuckTick -= 1.2;
@@ -1228,10 +1317,11 @@ const getUnitFaithMult = (state, attOwner, attUnit) =>
 // splashDmg is in the same units as dmg, so damage buffs scale both; blank = same as dmg
 const splashMult = d => d?.splashDmg == null ? 1 : d.splashDmg / (d.dmg || 15);
 
-function applyPropDmg(state, prop, raw, ap, attOwner = 0, attUnit = null) {
+function applyPropDmg(state, prop, raw, ap, attOwner = 0, attUnit = null, data = null) {
   if (attUnit) attUnit.combatIdleT = 0;
   const bns = state.bonuses[attOwner] || { dmg:1, siege:1 };
-  let d = raw * bns.dmg * getUnitFaithMult(state, attOwner, attUnit);
+  const tMult = (data && attUnit) ? getUnitTotemMult(data, state, attOwner, attUnit.unitId) : 1;
+  let d = raw * bns.dmg * getUnitFaithMult(state, attOwner, attUnit) * tMult;
   if (!ap && prop.armor) d = Math.max(2, d - prop.armor);
   prop.hp -= d;
   if (attOwner === 1 || attOwner === 2) prop.lastHitOwner = attOwner;
@@ -1277,11 +1367,12 @@ function applyDmg(data, state, t, raw, ap, isB, attOwner = 0, playSfx = true, at
   if (!isB) t.combatIdleT = 0;
   const bns = state.bonuses[attOwner] || { dmg:1, siege:1 };
   const fMult = getUnitFaithMult(state, attOwner, attUnit);
+  const tMult = attUnit ? getUnitTotemMult(data, state, attOwner, attUnit.unitId) : 1;
   let d;
   const tDef = isB ? getStructDef(data, t.cardId) : data.UNITS[t.unitId];
-  if (isB) d = raw * bns.dmg * fMult * bns.siege;
-  else { d = raw * bns.dmg * fMult; if (!ap) d = Math.max(2, d - t.armor); }
-if (!isB && tDef?.flying && attUnit && (data.UNITS[attUnit.unitId]?.range || 0) <= 40) d *= 0.5;
+  if (isB) d = raw * bns.dmg * fMult * tMult * bns.siege;
+  else { d = raw * bns.dmg * fMult * tMult; if (!ap) d = Math.max(2, d - t.armor); }
+  if (!isB && tDef?.flying && attUnit && (data.UNITS[attUnit.unitId]?.range || 0) <= 40) d *= 0.5;
   const hpBefore = Math.max(0, t.hp) + Math.max(0, t.oh || 0);
   dealRaw(t, d); addDmgNum(state, t, d, isB);
   if (attUnit) applyLifelink(data, state, attUnit, Math.min(d, hpBefore)); // overkill doesn't heal
@@ -1309,7 +1400,7 @@ function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwne
     if (!src || !src.inWater) return;
     let bolts = 0;
     for (const e of state.units) {
-      if (e.owner === attOwner || (e.owner === 3 && !e.isWave) || !e.inWater || data.UNITS[e.unitId]?.flying || hitIds.has(e.id)) continue;
+      if (!foe(e.owner, attOwner) || (e.owner === 3 && !e.isWave) || !e.inWater || data.UNITS[e.unitId]?.flying || hitIds.has(e.id)) continue;
       hitIds.add(e.id);
       applyDmg(data, state, e, baseDmg * mult, true, false, attOwner, false, attUnit, fx?.burnDps || 0, fx?.burnDur || 0);
       applyFreeze(e, fx?.freeze);
@@ -1328,7 +1419,7 @@ function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwne
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       for (const ui of sh.buckets[cy * sh.cols + cx]) {
         const e = state.units[ui];
-        if (!e || e.owner === attOwner || (e.owner === 3 && !e.isWave) || e.hp <= 0 || hitIds.has(e.id)) continue;
+        if (!e || !foe(e.owner, attOwner) || (e.owner === 3 && !e.isWave) || e.hp <= 0 || hitIds.has(e.id)) continue;
         const dx = e.x - cur.x, dy = e.y - cur.y, d2 = dx * dx + dy * dy;
         if (d2 <= bestD2) { bestD2 = d2; next = e; }
       }
@@ -1382,6 +1473,29 @@ export function applyCrater(data, state, wx, wy, rad, levels = 1, netEv = true, 
   }
 }
 
+// Turns land into permanent water at its current height. Trees, rocks, gold veins,
+// buildings and monuments are left dry.
+export function applyFlood(data, state, wx, wy, rad, netEv = true) {
+  if (netEv && state.pvpMode === 'host') state.netEvents.push({ t:'flood', x:Math.round(wx), y:Math.round(wy), r:Math.round(rad) });
+  const gx0 = Math.max(0, Math.floor((wx - rad) / TILE) & ~1), gx1 = Math.min(state.cols - 1, Math.ceil((wx + rad) / TILE) | 1);
+  const gy0 = Math.max(0, Math.floor((wy - rad) / TILE) & ~1), gy1 = Math.min(state.rows - 1, Math.ceil((wy + rad) / TILE) | 1);
+  let changed = false;
+  for (let y = gy0; y <= gy1; y++) for (let x = gx0; x <= gx1; x++) {
+    if (Math.hypot((x + 0.5) * TILE - wx, (y + 0.5) * TILE - wy) > rad) continue;
+    // trees and rocks sit on rocks[] tiles, so they stay dry along with cliffs
+    if (!state.land[y]?.[x] || state.rocks[y][x] || isVein(state, x, y) || getBldgAt(state, x, y) || getTowerAt(state, x, y)) continue;
+    state.water[y][x] = true; state.roads[y][x] = false;
+    changed = true;
+  }
+  if (!changed) return;
+  window.ART?.invalidateArea?.(gx0 - 2, gy0 - 2, gx1 + 2, gy1 + 2);
+  state.flow.timer = 0;
+  // mark units as wet now, so lightning on the same card already conducts
+  forEachUnitInRadius(state, wx, wy, rad + TILE * 2, u => {
+    if (!data.UNITS[u.unitId]?.flying) u.inWater = isWater(state, Math.floor(u.x / TILE), Math.floor(u.y / TILE));
+  });
+}
+
 export function applyRaise(state, wx, wy, rad, levels = 1, netEv = true) {
   const lv = Math.max(1, Math.round(levels || 1));
   if (netEv && state.pvpMode === 'host') state.netEvents.push({ t:'raise', x:Math.round(wx), y:Math.round(wy), r:Math.round(rad), lv });
@@ -1429,15 +1543,15 @@ function rippleHit(data, state, r) {
   if (c.arrows) { addArrows(state, x, y, rad); sfxAt(state, 'bow', x, y); }
   else { if (!r.boom) addRing(state, x, y, rad / TILE, col, true, col, 0.32); sfxAt(state, c.freeze ? 'frost' : 'boom', x, y); }
   forEachUnitInRadius(state, x, y, rad, u => {
-    if (u.owner === owner) return;
+    if (!foe(u.owner, owner)) return;
     applyDmg(data, state, u, dmg, true, false, owner, false);
     if (c.freeze) u.slowTimer = Math.max(u.slowTimer, c.freeze);
     if (c.burnDps > 0) applyBurn(state, u, c.burnDps, c.burnDur || 4, owner);
   });
-  for (const b of state.buildings) if (b.owner !== owner && distToBldg(b, x, y) <= rad) applyDmg(data, state, b, dmg * 0.5, true, true, owner, false);
+  for (const b of state.buildings) if (foe(b.owner, owner) && distToBldg(b, x, y) <= rad) applyDmg(data, state, b, dmg * 0.5, true, true, owner, false);
   for (let pi = state.props.length - 1; pi >= 0; pi--) {
     const pr = state.props[pi];
-    if (Math.hypot(pr.x - x, pr.y - y) <= rad) applyPropDmg(state, pr, dmg * 0.65, true, owner);
+    if (Math.hypot(pr.x - x, pr.y - y) <= rad) applyPropDmg(state, pr, dmg * 0.65, true, owner, null, data);
   }
 }
 function stepRipples(data, state, dt) {
@@ -1542,13 +1656,13 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
     const boom = !!c.boom;
     if (boom) {
       const col = c.boomColor || (c.freeze || effs.has('freeze') ? '#67e8f9' : c.burnDps || effs.has('burn') ? '#fb923c' : effs.has('damage') ? '#fb7185'
-        : effs.has('crater') ? '#d97706' : effs.has('lightning') ? '#67e8f9' : effs.has('raise') ? '#a3e635' : effs.has('convert') ? '#c084fc' : '#fb923c');
+        : effs.has('crater') ? '#d97706' : effs.has('lightning') ? '#67e8f9' : effs.has('raise') ? '#a3e635' : effs.has('flood') ? '#3b82f6' : effs.has('convert') ? '#c084fc' : '#fb923c');
       addExplosion(state, wx, wy, rad / TILE * (c.boomSize ?? 1), col, c.boomShake ?? null, owner);
     }
     if (effs.has('damage')) {
       const n = Math.max(1, c.ripples || 1), base = c.dmg !== undefined ? c.dmg : 80;
-      // dmg is per ripple; a card damage buff is shared out across the ripples
-      const r = { id: cardId, x: wx, y: wy, rad, dmg: base + cb.dmg / n, owner, left: n, t: 0, boom };
+      // dmg is per ripple, and every ripple gets the full card damage buff
+      const r = { id: cardId, x: wx, y: wy, rad, dmg: base + cb.dmg, owner, left: n, t: 0, boom };
       rippleHit(data, state, r);
       if (r.left > 0) (state.ripples ||= []).push(r);
     }
@@ -1564,6 +1678,10 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
       if (!boom) addRing(state, wx, wy, rad / TILE, '#a3e635', true, '#4ade80', 0.35); sfxAt(state, 'place', wx, wy);
       applyRaise(state, wx, wy, rad, lv, true);
     }
+    if (effs.has('flood') && !noTerra) {
+      if (!boom) addRing(state, wx, wy, rad / TILE, '#3b82f6', true, '#1d4ed8', 0.35); sfxAt(state, 'frost', wx, wy);
+      applyFlood(data, state, wx, wy, rad, true);
+    }
     if (effs.has('lightning')) {
       const tgt = findNearestEnemyUnit(state, wx, wy, rad, owner, true);
       if (!boom) addRing(state, wx, wy, rad / TILE, '#67e8f9'); sfxAt(state, 'frost', wx, wy);
@@ -1578,11 +1696,11 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
     }
     if (effs.has('freeze') && !effs.has('damage')) {
       if (!boom) addRing(state, wx, wy, rad / TILE, '#67e8f9', true, '#67e8f9', 0.30); sfxAt(state, 'frost', wx, wy);
-      forEachUnitInRadius(state, wx, wy, rad, u => { if (u.owner !== owner) u.slowTimer = Math.max(u.slowTimer, c.freeze || c.dur || 4); });
+      forEachUnitInRadius(state, wx, wy, rad, u => { if (foe(u.owner, owner)) u.slowTimer = Math.max(u.slowTimer, c.freeze || c.dur || 4); });
     }
     if (effs.has('burn') && !(effs.has('damage') && c.burnDps > 0)) {
       if (!effs.has('damage')) { if (!boom) addRing(state, wx, wy, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', wx, wy); }
-      forEachUnitInRadius(state, wx, wy, rad, u => { if (u.owner !== owner) applyBurn(state, u, (c.burnDps || 12), c.burnDur || c.dur || 5, owner); });
+      forEachUnitInRadius(state, wx, wy, rad, u => { if (foe(u.owner, owner)) applyBurn(state, u, (c.burnDps || 12), c.burnDur || c.dur || 5, owner); });
     }
     if (effs.has('transform') && c.transform) {
       if (!boom) addRing(state, wx, wy, rad / TILE, '#4ade80'); sfxAt(state, 'levelup', wx, wy);
@@ -1592,7 +1710,7 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
       if (!boom) addRing(state, wx, wy, rad / TILE, '#c084fc'); sfxAt(state, 'levelup', wx, wy);
       let cnt = 0;
       forEachUnitInRadius(state, wx, wy, rad, u => {
-        if (u.owner === owner) return;
+        if (!foe(u.owner, owner)) return;
         if (state.gameMode === 'defense' && u.isWave && !u.isBoss) {
           u.owner = owner; u.isWave = false; u.retreating = false; u.charmTimer = 0; u.charmOrigOwner = 0;
         } else {
@@ -1723,8 +1841,8 @@ function aiTryPlayCard(data, state, ui, cardId, prof) {
   if (c.kind === 'spell') {
     const effs = parseSpellEffects(c);
     // terrain-only spells would do nothing for a Peaceful AI, so it passes on them
-    if (state.diff === 'chill' && !state.pvpMode && [...effs.keys()].every(k => k === 'crater' || k === 'raise')) return false;
-    if (effs.has('damage') || effs.has('burn') || effs.has('convert') || effs.has('freeze') || effs.has('lightning') || effs.has('crater') || effs.has('transform')) {
+    if (state.diff === 'chill' && !state.pvpMode && [...effs.keys()].every(k => k === 'crater' || k === 'raise' || k === 'flood')) return false;
+    if (effs.has('damage') || effs.has('burn') || effs.has('convert') || effs.has('freeze') || effs.has('lightning') || effs.has('crater') || effs.has('flood') || effs.has('transform')) {
       const pu = state.units.filter(u => u.owner === 1);
       const tgt = pu.length ? pu[Math.floor(Math.random() * pu.length)] : (effs.has('damage') ? state.buildings.find(b => b.owner === 1) : null);
       return tgt ? deployCard(data, state, ui, 2, cardId, tgt.x, tgt.y) : false;
@@ -2043,7 +2161,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     }
     const c = getStructDef(data, b.cardId); if (!c) continue;
     if (c.drawSpd) bns[b.owner].drawSpd += c.drawSpd;
-    if (c.opDrawSlow) drawMult[b.owner === 1 ? 2 : 1] *= Math.max(0.1, 1 - c.opDrawSlow);
+    if (c.opDrawSlow && !COOP) drawMult[b.owner === 1 ? 2 : 1] *= Math.max(0.1, 1 - c.opDrawSlow);
     if (c.bType === 'econ' || c.foodIncome || c.gemIncome || c.faithIncome || c.steelIncome || c.lumberIncome || SHARDS.some(t => c[`${t}shardIncome`])) {
       const eco = c.bType === 'econ' ? 1 : 0; // other building types only produce apples/gems/faith/steel/lumber
       const { gBase, wBase, sBase, fBase, mBase, faBase, slBase, lbBase, shRate } = bldgRates(data, state, b, c);
@@ -2224,7 +2342,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       let budget = Math.min(10, Math.floor(state.stone[ow])); // 10 per 0.5s = 20 stone/sec cap
       while (budget >= 1) {
         let tgtB = null, lowPct = 1;
-        for (const b of state.buildings) if (b.owner === ow && b.hp < b.maxHp) { const pct = b.hp / b.maxHp; if (pct < lowPct) { lowPct = pct; tgtB = b; } }
+        for (const b of state.buildings) if ((b.owner === ow || (COOP && b.cardId === 'crystal')) && b.hp < b.maxHp) { const pct = b.hp / b.maxHp; if (pct < lowPct) { lowPct = pct; tgtB = b; } }
         if (!tgtB) break;
         const missing = tgtB.maxHp - tgtB.hp;
         const needed = Math.max(1, Math.ceil(missing / 9));
@@ -2243,7 +2361,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   const uById = new Map(state.units.map(u => [u.id, u]));
   const bById = new Map(state.buildings.map(b => [b.id, b]));
   const propById = new Map(state.props.map(p => [p.id, p]));
-  const isResting = state.gameMode === 'defense' && state.td?.phase === 'rest';
+  // troops only stand down during a rest once no enemy structures are left
+  const isResting = state.gameMode === 'defense' && state.td?.phase === 'rest' && !state.buildings.some(b => b.isWave);
 
   for (const u of state.units) {
     const def = data.UNITS[u.unitId]; if (!def) continue;
@@ -2255,6 +2374,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       u._px = u.x; u._py = u.y;
       continue;
     }
+
+    syncUnitTotemHp(data, state, u);
 
     if (u.rallyPending) {
       delete u.rallyPending;
@@ -2536,7 +2657,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         const scanR = isIdleWorker ? 95 : ((state.peaceful[u.owner] || isResting) ? 150 : 240);
         if (!isIdleWorker && u.dmg > 0 && tauntBldgs.length) {
           let wallBest = Infinity;
-          for (const tb of tauntBldgs) if (tb.b.owner !== u.owner) {
+          for (const tb of tauntBldgs) if (foe(tb.b.owner, u.owner)) {
             const d = Math.hypot(tb.b.x - u.x, tb.b.y - u.y);
             if (d <= tb.tr && d < wallBest) { wallBest = d; tgt = tb.b; isB = true; }
           }
@@ -2544,7 +2665,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         if (!tgt && u.dmg > 0) { tgt = scanTarget(state, u, uById, u.x, u.y, scanR, dt); if (tgt) isB = false; }
         if (!tgt && !isIdleWorker && !state.peaceful[u.owner] && !isResting) {
           let bb = 195;
-          for (const b of state.buildings) if (b.owner !== u.owner) { const d = Math.hypot(b.x - u.x, b.y - u.y); if (d < bb) { bb = d; tgt = b; isB = true; } }
+          for (const b of state.buildings) if (foe(b.owner, u.owner)) { const d = Math.hypot(b.x - u.x, b.y - u.y); if (d < bb) { bb = d; tgt = b; isB = true; } }
         }
         const harvest = harvestKind(u.unitId); // miners seek rocks, lumberjacks seek trees
         if (!tgt && harvest) {
@@ -2582,11 +2703,11 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
                 const pSz = def.projSize || (def.splash ? 7 : 5), pCol = def.projColor || (u.unitId === 'wyvern' ? '#fb923c' : (u.unitId === 'airship' ? '#f5c451' : (def.splash ? '#fb923c' : (u.owner === 1 ? '#67e8f9' : '#fda4af')))), pSpd = def.projSpd || (def.splash ? 245 : 350);
                 state.projectiles.push({ owner:u.owner, x:u.x, y:u.y, target:tgt, tx:tgt.x, ty:tgt.y, isB, isProp, spd:pSpd, dmg, ap:def.ap, splash: isProp ? 0 : def.splash, sm:splashMult(def), color:pCol, pw:pSz, ph:def.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)), attUnit:u, burnDps: def.burnDps || 0, burnDur: def.burnDur || 0, freeze: def.freeze || 0, chain: isProp ? 0 : (def.chain || 0), chainRange: def.chainRange || 130, chainMult: def.chainMult || 0.75 });
               } else if (isProp) {
-                applyPropDmg(state, tgt, dmg, def.ap, u.owner, u);
+                applyPropDmg(state, tgt, dmg, def.ap, u.owner, u, data);
               } else if (def.splash > 0) {
                 addRing(state, tgt.x, tgt.y, def.splash / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', tgt.x, tgt.y);
-                forEachUnitInRadius(state, tgt.x, tgt.y, def.splash, e => { if (e.owner !== u.owner) applyDmg(data, state, e, e === tgt ? dmg : dmg * splashMult(def), def.ap, false, u.owner, false, u); });
-                for (const b of state.buildings) if (b.owner !== u.owner && distToBldg(b, tgt.x, tgt.y) <= def.splash) applyDmg(data, state, b, b === tgt ? dmg : dmg * splashMult(def), def.ap, true, u.owner, false, u);
+                forEachUnitInRadius(state, tgt.x, tgt.y, def.splash, e => { if (foe(e.owner, u.owner)) applyDmg(data, state, e, e === tgt ? dmg : dmg * splashMult(def), def.ap, false, u.owner, false, u); });
+                for (const b of state.buildings) if (foe(b.owner, u.owner) && distToBldg(b, tgt.x, tgt.y) <= def.splash) applyDmg(data, state, b, b === tgt ? dmg : dmg * splashMult(def), def.ap, true, u.owner, false, u);
                 if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75, def, u);
               } else {
                 applyDmg(data, state, tgt, dmg, def.ap, isB, u.owner, true, u);
@@ -2602,16 +2723,16 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           if (d > 4) { walkTo(state, u, def, patrolGoal.x, patrolGoal.y, moveSpd, maxStep, dt); if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * (u.inWater ? 6 : 11); }
         } else if (isIdleWorker || state.peaceful[u.owner] || isResting || nothingToMarchOn(state, u, def, maxStep)
           // the AI roams like it does when peaceful once you have no buildings left
-          || (u.owner === 2 && !state.pvpMode && !state.buildings.some(b => b.owner !== u.owner))) {
+          || (u.owner === 2 && !state.pvpMode && !state.buildings.some(b => foe(b.owner, u.owner)))) {
           const ax = isIdleWorker ? u.homeX : u.wanderX, ay = isIdleWorker ? u.homeY : u.wanderY;
           if ((u.wanderTimer -= dt) <= 0) { u.wanderTimer = 2 + Math.random() * 3; const rSpan = isIdleWorker ? (u.unitId === 'farmer' ? 95 : 240) : 70; u.wanderX = ax + (Math.random() - 0.5) * rSpan; u.wanderY = ay + (Math.random() - 0.5) * rSpan; }
           const dx = u.wanderX - u.x, dy = u.wanderY - u.y, d = Math.hypot(dx, dy);
           if (d > 8) { u.x += (dx / d) * moveSpd * 0.55 * dt; u.y += (dy / d) * moveSpd * 0.55 * dt; if (Math.abs(dx - dy) > 0.5) u.facing = (dx - dy) >= 0 ? 1 : -1; u.walkPhase += dt * 6; }
         } else if (def.flying) {
           let bestT = null, bestD = Infinity;
-          for (const b of state.buildings) if (b.owner !== u.owner) { const d = Math.hypot(b.x - u.x, b.y - u.y); if (d < bestD) { bestD = d; bestT = b; } }
+          for (const b of state.buildings) if (foe(b.owner, u.owner)) { const d = Math.hypot(b.x - u.x, b.y - u.y); if (d < bestD) { bestD = d; bestT = b; } }
           if (!bestT) {
-            for (const e of state.units) if (e.owner !== u.owner && (e.owner !== 3 || e.isWave)) {
+            for (const e of state.units) if (foe(e.owner, u.owner) && (e.owner !== 3 || e.isWave)) {
               const d = Math.hypot(e.x - u.x, e.y - u.y); if (d < bestD) { bestD = d; bestT = e; }
             }
           }
@@ -2713,15 +2834,15 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       if (p.splash > 0) {
         addRing(state, p.tx, p.ty, p.splash / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', p.tx, p.ty);
         forEachUnitInRadius(state, p.tx, p.ty, p.splash, e => {
-          if (e.owner === p.owner) return;
+          if (!foe(e.owner, p.owner)) return;
           applyDmg(data, state, e, e === p.target ? p.dmg : p.dmg * (p.sm ?? 1), p.ap, false, p.owner, false, p.attUnit, p.burnDps || 0, p.burnDur || 0);
           applyFreeze(e, p.freeze);
         });
-        for (const b of state.buildings) if (b.owner !== p.owner && distToBldg(b, p.tx, p.ty) <= p.splash) applyDmg(data, state, b, b === p.target ? p.dmg : p.dmg * (p.sm ?? 1), p.ap, true, p.owner, false, p.attUnit);
+        for (const b of state.buildings) if (foe(b.owner, p.owner) && distToBldg(b, p.tx, p.ty) <= p.splash) applyDmg(data, state, b, b === p.target ? p.dmg : p.dmg * (p.sm ?? 1), p.ap, true, p.owner, false, p.attUnit);
         if (p.chain > 0 && p.target && !p.isProp) triggerChainLightning(data, state, p.target, p.isB, p.dmg, p.owner, p.chain, p.chainRange || 130, p.chainMult || 0.75, p, p.attUnit || null);
       } else if (p.isProp) {
-        if (p.target && p.target.hp > 0) applyPropDmg(state, p.target, p.dmg, p.ap, p.owner, p.attUnit);
-      } else if (p.target && p.target.hp > 0 && p.target.owner !== p.owner) {
+        if (p.target && p.target.hp > 0) applyPropDmg(state, p.target, p.dmg, p.ap, p.owner, p.attUnit, data);
+      } else if (p.target && p.target.hp > 0 && foe(p.target.owner, p.owner)) {
         applyDmg(data, state, p.target, p.dmg, p.ap, p.isB, p.owner, true, p.attUnit, p.burnDps || 0, p.burnDur || 0);
         if (!p.isB) applyFreeze(p.target, p.freeze);
         if (p.chain > 0) triggerChainLightning(data, state, p.target, p.isB, p.dmg, p.owner, p.chain, p.chainRange || 130, p.chainMult || 0.75, p, p.attUnit || null);
@@ -2750,12 +2871,14 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         state.faith[u.owner] = Math.max(0, state.faith[u.owner] - 1);
       }
       if (u.escapedPortal) continue;
- 
-     const def = data.UNITS[u.unitId];
+
+      const def = data.UNITS[u.unitId];
       if (u.isWave) {
-        const g = Math.max(1, Math.round((u.isBoss ? 35 : (def?.titan ? 4 : 1.5)) * (bns[1]?.bounty || 1)));
-        state.gold[1] += g;
-        addResText(state, u.x, u.y, `+${g} Gold`, '#f5c451', 1);
+        const g = Math.max(1, Math.round((u.isBoss ? 35 : (def?.titan ? 4 : 1)) * (bns[1]?.bounty || 1)));
+        for (const ow of COOP ? [1, 2] : [1]) {
+          state.gold[ow] += g;
+          addResText(state, u.x, u.y, `+${g} Gold`, '#f5c451', ow);
+        }
       } else if (u.owner === 3) {
         const killer = u.lastHitOwner || (u.aggroId ? (uById.get(u.aggroId)?.owner || 1) : 1);
         if (killer === 1 || killer === 2) {
@@ -2772,7 +2895,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
           });
           addRing(state, u.x, u.y, rad / TILE, '#4ade80');
         }
-      } else {
+      } else if (!COOP) {
         const k = u.owner === 1 ? 2 : 1;
         const g = Math.max(1, Math.round((def?.titan ? 3.5 : 1) * (bns[k]?.bounty || 1)));
         state.gold[k] += g;
@@ -2782,8 +2905,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       if (od === 'explode') {
         const rad = def.onDeathRad || 85, dmg = def.onDeathVal || 75;
         addRing(state, u.x, u.y, rad / TILE, '#fb923c', true, '#fb923c', 0.30); sfxAt(state, 'boom', u.x, u.y);
-        forEachUnitInRadius(state, u.x, u.y, rad, e => { if (e.owner !== u.owner) applyDmg(data, state, e, dmg, true, false, u.owner, false, null, def.burnDps || 0, def.burnDur || 0); });
-        for (const b of state.buildings) if (b.owner !== u.owner && distToBldg(b, u.x, u.y) <= rad) applyDmg(data, state, b, dmg, true, true, u.owner, false);
+        forEachUnitInRadius(state, u.x, u.y, rad, e => { if (foe(e.owner, u.owner)) applyDmg(data, state, e, dmg, true, false, u.owner, false, null, def.burnDps || 0, def.burnDur || 0); });
+        for (const b of state.buildings) if (foe(b.owner, u.owner) && distToBldg(b, u.x, u.y) <= rad) applyDmg(data, state, b, dmg, true, true, u.owner, false);
       } else if (od === 'heal_allies') {
         const rad = def.onDeathRad || 120, hv = def.onDeathVal || 40;
         addRing(state, u.x, u.y, rad / TILE, '#4ade80'); sfxAt(state, 'heal', u.x, u.y);
@@ -2795,11 +2918,11 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       } else if (od === 'freeze') {
         const rad = def.onDeathRad || 100, dur = def.onDeathVal || 3.5;
         addRing(state, u.x, u.y, rad / TILE, '#67e8f9', true, '#67e8f9', 0.30); sfxAt(state, 'frost', u.x, u.y);
-        forEachUnitInRadius(state, u.x, u.y, rad, e => { if (e.owner !== u.owner) e.slowTimer = Math.max(e.slowTimer, dur); });
+        forEachUnitInRadius(state, u.x, u.y, rad, e => { if (foe(e.owner, u.owner)) e.slowTimer = Math.max(e.slowTimer, dur); });
       } else if (od === 'burn') {
         const rad = def.onDeathRad || 100, dps = def.onDeathVal || def.burnDps || 12, dur = def.burnDur || 4;
         addRing(state, u.x, u.y, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', u.x, u.y);
-        forEachUnitInRadius(state, u.x, u.y, rad, e => { if (e.owner !== u.owner) applyBurn(state, e, dps, dur, u.owner); });
+        forEachUnitInRadius(state, u.x, u.y, rad, e => { if (foe(e.owner, u.owner)) applyBurn(state, e, dps, dur, u.owner); });
       } else if (od === 'transform' && def.transform) {
         const rad = def.onDeathRad || 100;
         addExplosion(state, u.x, u.y, rad / TILE, '#4ade80', 1, u.owner); sfxAt(state, 'levelup', u.x, u.y);
@@ -2808,7 +2931,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         const rad = def.onDeathRad || 100, dur = def.onDeathVal || 5;
         addRing(state, u.x, u.y, rad / TILE, '#c084fc'); sfxAt(state, 'levelup', u.x, u.y);
         forEachUnitInRadius(state, u.x, u.y, rad, e => {
-          if (e.hp <= 0 || e.owner === u.owner) return;
+          if (e.hp <= 0 || !foe(e.owner, u.owner)) return;
           if (!(e.charmTimer > 0)) e.charmOrigOwner = e.owner;
           // monsters only count as targets while flagged as wave units
           if (u.owner === 3 && !e.isWave) { e.isWave = true; e.charmWave = true; }
@@ -2825,7 +2948,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
   let crystalsLost = 0;
   for (let i = state.buildings.length - 1; i >= 0; i--) if (state.buildings[i].hp <= 0) {
-    const b = state.buildings[i]; state.gold[b.owner === 1 ? 2 : 1] += 4;
+    const b = state.buildings[i]; if (!COOP) state.gold[b.owner === 1 ? 2 : 1] += 4;
+    else if (b.owner === 3) { state.gold[1] += 4; state.gold[2] += 4; }
     addRing(state, b.x, b.y, 2.0, '#fb7185'); spawnDust(state, b.x, b.y); sfxAt(state, 'destroy', b.x, b.y);
     const hadCardBuff = !!getStructDef(data, b.cardId)?.buffCard;
     state.buildings.splice(i, 1); state.bldgVer = (state.bldgVer || 0) + 1; state.flow.timer = 0;
@@ -2864,7 +2988,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         state.projectiles = state.projectiles.filter(p => !p.attUnit?.isWave);
         state.td.antiStuckDmg = 25;
         state.td.antiStuckTick = 0;
-        if (state.td.portals?.length) {
+       if (state.td.portals?.length) {
           state.td.flowPortal = buildPortalFlow(state, 1);
           state.td.flowPortalTitan = buildPortalFlow(state, 3);
           clearWaveStructures(state);

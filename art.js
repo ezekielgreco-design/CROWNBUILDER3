@@ -1,6 +1,6 @@
 // art.js — 3D Cubed Height Terrain, Hanging Islands, Waterfalls, Ice Cube Freeze, Crystal/Portal Art, Vein Cover & 2x Chunked Cache
 window.ART = (() => {
-  const ISO_W = 28, ISO_H = 14, ELEV_PX = 7;
+  const ISO_W = 28, ISO_H = 14, ELEV_PX = 19;
   let COLS = 370, ROWS = 244, OX = ROWS * (ISO_W / 2), OY = 70;
   let LOCAL_OWNER = 1;
 
@@ -16,7 +16,7 @@ window.ART = (() => {
     'farm','mine','quarry','windmill','wall','barracks','range','stable','siegeworks','airship_yard',
     'forge','clockwork','watchtower','shrine','estate','spire','maptower','sanctum','monolith','midas','chest',
     'crystal','portal','wizardhome','hauntedtree','barrage','banner','repair','frost_nova','chronomancer','pot_of_greed','change',
-    'gold','wheat','stone','lumber','charge','apple','gem','faith','steel','fireshard','iceshard','lightningshard' // econ popup icons
+    'gold','wheat','stone','lumber','charge','apple','gem','faith','steel','fireshard','iceshard','lightningshard','watershard' // econ popup icons
   ];
 
   const IMG = {}, MASK_CACHE = {}, OUTLINE_CACHE = {}, MIP_CACHE = {};
@@ -93,7 +93,7 @@ window.ART = (() => {
 
   function getGlowMask(key, owner, isWave = false) {
     if (owner !== 1 && owner !== 2 && !(owner === 3 && isWave)) return null;
-    const side = owner === LOCAL_OWNER ? 1 : 2;
+    const side = owner === LOCAL_OWNER || (window.CO_OP && owner < 3) ? 1 : 2;
     const ck = `${key}_${side}`;
     if (MASK_CACHE[ck]) return MASK_CACHE[ck];
     const im = ensureSprite(key);
@@ -111,7 +111,7 @@ window.ART = (() => {
 
   function getBakedUnit(key, im, owner, isWave, dw, dh) {
     if (dw < 1 || dh < 1) return im;
-    const side = (owner === 1 || owner === 2 || (owner === 3 && isWave)) ? (owner === LOCAL_OWNER ? 1 : 2) : 0;
+    const side = (owner === 1 || owner === 2 || (owner === 3 && isWave)) ? (owner === LOCAL_OWNER || (window.CO_OP && owner < 3) ? 1 : 2) : 0;
     if (!side) return im;
     const ck = `${key}_${side}_${dw}x${dh}`;
     if (OUTLINE_CACHE[ck]) return OUTLINE_CACHE[ck];
@@ -168,6 +168,7 @@ window.ART = (() => {
 
   function teamCols(owner, isWave = false) {
     if (owner === LOCAL_OWNER) return { main:'#38bdf8', glow:'#a5f3fc', dark:'#0e7490' };
+    if (window.CO_OP && owner < 3) return { main:'#a78bfa', glow:'#ddd6fe', dark:'#5b21b6' }; // your partner
     if (owner === 1 || owner === 2 || (owner === 3 && isWave)) return { main:'#fb7185', glow:'#fecdd3', dark:'#9f1239' };
     return { main:'#d97706', glow:'#fde68a', dark:'#78350f' };
   }
@@ -180,7 +181,7 @@ window.ART = (() => {
     if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); }
   }
 
-  function drawIsoBox(g, gx, gy, w, h, zPx, topCol, leftCol, rightCol, strokeCol) {
+  function drawIsoBox(g, gx, gy, w, h, zPx, topCol, leftCol, rightCol, strokeCol, rim = true) {
     const n = gridToIso(gx, gy), e = gridToIso(gx + w, gy);
     const s = gridToIso(gx + w, gy + h), wPt = gridToIso(gx, gy + h);
     g.beginPath(); g.moveTo(wPt.x, wPt.y); g.lineTo(s.x, s.y); g.lineTo(s.x, s.y - zPx); g.lineTo(wPt.x, wPt.y - zPx); g.closePath();
@@ -189,6 +190,7 @@ window.ART = (() => {
     g.fillStyle = rightCol; g.fill(); if (strokeCol) { g.strokeStyle = strokeCol; g.stroke(); }
     g.beginPath(); g.moveTo(n.x, n.y - zPx); g.lineTo(e.x, e.y - zPx); g.lineTo(s.x, s.y - zPx); g.lineTo(wPt.x, wPt.y - zPx); g.closePath();
     g.fillStyle = topCol; g.fill(); if (strokeCol) { g.strokeStyle = strokeCol; g.stroke(); }
+    if (rim) { g.strokeStyle = 'rgba(232,250,236,0.7)'; g.lineWidth = 0.75; g.stroke(); }
   }
 
   function drawIsoEllipse(g, gx, gy, radTiles, fill, stroke) {
@@ -280,13 +282,13 @@ window.ART = (() => {
       g.lineTo(s.x, s.y + ty + wallH); g.lineTo(wPt.x, wPt.y + ty + wallH);
       g.closePath();
       g.fillStyle = colL; g.fill();
-      g.strokeStyle = colEdge; g.lineWidth = 1; g.stroke();
+      g.strokeStyle = colL; g.lineWidth = 1; g.stroke();
       if (lipCol && wallH >= 6) {
         g.fillStyle = lipCol;
         g.beginPath();
         g.moveTo(wPt.x, wPt.y + ty); g.lineTo(s.x, s.y + ty);
         g.lineTo(s.x, s.y + ty + 3.5); g.lineTo(wPt.x, wPt.y + ty + 3.5);
-        g.closePath(); g.fill();
+        g.closePath(); g.fill(); g.strokeStyle = lipCol; g.stroke();
       }
       if (isWaterEdge) {
         g.fillStyle = 'rgba(186,230,253,0.55)';
@@ -301,13 +303,13 @@ window.ART = (() => {
       g.lineTo(e.x, e.y + ty + wallH); g.lineTo(s.x, s.y + ty + wallH);
       g.closePath();
       g.fillStyle = colR; g.fill();
-      g.strokeStyle = colEdge; g.lineWidth = 1; g.stroke();
+      g.strokeStyle = colR; g.lineWidth = 1; g.stroke();
       if (lipCol && wallH >= 6) {
         g.fillStyle = lipCol;
         g.beginPath();
         g.moveTo(s.x, s.y + ty); g.lineTo(e.x, e.y + ty);
         g.lineTo(e.x, e.y + ty + 3.5); g.lineTo(s.x, s.y + ty + 3.5);
-        g.closePath(); g.fill();
+        g.closePath(); g.fill(); g.strokeStyle = lipCol; g.stroke();
       }
       if (isWaterEdge) {
         g.fillStyle = 'rgba(186,230,253,0.55)';
@@ -317,6 +319,19 @@ window.ART = (() => {
       }
     };
     return { drawLeft, drawRight };
+  }
+
+  // thin white edge wherever terrain meets the void
+  const VOID_LINE = '#ffffff', VOID_LINE_W = 1;
+  // thin black edge where a drawn wall meets a ground tile
+  const WALL_LINE = 'rgba(0,0,0,0.7)', WALL_LINE_W = 1;
+  function wallLine(g, ax, ay, bx, by) {
+    g.strokeStyle = WALL_LINE; g.lineWidth = WALL_LINE_W;
+    g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+  }
+  function voidLine(g, ax, ay, bx, by) {
+    g.strokeStyle = VOID_LINE; g.lineWidth = VOID_LINE_W;
+    g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
   }
 
   function paintBlockSurface(g, t, col, r, span, ctxScale, yOff) {
@@ -354,18 +369,56 @@ window.ART = (() => {
       drawIsoPoly(g, sx + 0.14, sy + 0.14, 0.72, 0.72, 'rgba(245, 196, 81, 0.05)', 'rgba(245, 196, 81, 0.16)', 0.75);
       if (rocks[sy][sx]) drawIsoPoly(g, sx, sy, 1, 1, 'rgba(28,44,44,0.45)', null);
     }
+    const southWall = !land[r + span]?.[col], eastWall = !land[r]?.[col + span];
+    // height cues: higher ground is warmer and lighter, with a pale rim where the ground behind is lower
+    const level = curHeights?.[r]?.[col] ?? 2;
+    if (subs.length) {
+      const n = gridToIso(col, r), e = gridToIso(col + span, r), so = gridToIso(col + span, r + span), w = gridToIso(col, r + span);
+      if (level > 2) {
+        g.fillStyle = `rgba(255,238,200,${Math.min(0.36, (level - 2) * 0.08)})`;
+        g.beginPath(); g.moveTo(n.x, n.y); g.lineTo(e.x, e.y); g.lineTo(so.x, so.y); g.lineTo(w.x, w.y); g.closePath(); g.fill();
+      }
+      // outline all four sides, tile by tile, wherever the ground next door is lower or is void
+      const lower = (x, y) => !land[y]?.[x] || (curHeights?.[y - y % 2]?.[x - x % 2] ?? 2) < level;
+      const line = (ax, ay, bx, by) => { const p = gridToIso(ax, ay), q = gridToIso(bx, by); g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(q.x, q.y); g.stroke(); };
+      g.strokeStyle = 'rgba(232,250,236,0.7)'; g.lineWidth = 0.75;
+      // sides with a wall hanging into the void get no line on the tile itself
+      for (let k = 0; k < span; k++) {
+        const x = col + k, y = r + k;
+        if (land[r]?.[x] && lower(x, r - 1)) line(x, r, x + 1, r);
+        if (land[y]?.[col] && lower(col - 1, y)) line(col, y, col, y + 1);
+      }
+    }
+    // black line along tile sides where a wall starts (ground next door is lower) or lands (next door is higher)
+    const heightAt = (x, y) => land[y]?.[x] ? (curHeights?.[y - y % 2]?.[x - x % 2] ?? 2) : null;
+    for (const [x, y] of subs) {
+      const edge = (ax, ay, bx, by) => { const p = gridToIso(ax, ay), q = gridToIso(bx, by); wallLine(g, p.x, p.y, q.x, q.y); };
+      const s = heightAt(x, y + 1), e = heightAt(x + 1, y), n = heightAt(x, y - 1), w = heightAt(x - 1, y);
+      if (s !== null && s < level) edge(x, y + 1, x + 1, y + 1);
+      if (e !== null && e < level) edge(x + 1, y, x + 1, y + 1);
+      if (n !== null && n > level) edge(x, y, x + 1, y);
+      if (w !== null && w > level) edge(x, y, x, y + 1);
+    }
+    // each tile side that borders the void (drawn last so it sits over the height outlines)
+    for (const [x, y] of subs) {
+      const edge = (ax, ay, bx, by) => { const p = gridToIso(ax, ay), q = gridToIso(bx, by); voidLine(g, p.x, p.y, q.x, q.y); };
+      if (!land[y - 1]?.[x]) edge(x, y, x + 1, y);
+      if (!land[y + 1]?.[x] && !(southWall && y === r + span - 1)) edge(x, y + 1, x + 1, y + 1);
+      if (!land[y]?.[x - 1]) edge(x, y, x, y + 1);
+      if (!land[y]?.[x + 1] && !(eastWall && x === col + span - 1)) edge(x + 1, y, x + 1, y + 1);
+    }
     if (yOff) g.restore();
     return true;
   }
 
   function drawSideFacesForBlock(g, t, col, r, z, minWallPx = 0) {
-    const { cols, rows, land, water, depths } = t;
+    const { cols, rows, land, water } = t;
     const yOff = -z * ELEV_PX;
     const southVoid = r + 2 >= rows || !land[r + 2]?.[col];
     const eastVoid = col + 2 >= cols || !land[r]?.[col + 2];
     const southZ = southVoid ? -1 : (curHeights?.[r + 2]?.[col] ?? 0);
     const eastZ = eastVoid ? -1 : (curHeights?.[r]?.[col + 2] ?? 0);
-    const hangD = (depths?.[r]?.[col] ?? 2) * 10 + Math.floor(hash(col * 3.1, r * 5.7) * 12);
+    const hangD = 0; // the floor (height 2) is then one full step tall: 2 x ELEV_PX
     const sw = water[r + 1]?.[col] || water[r + 1]?.[col + 1] || water[r]?.[col];
     const ew = water[r]?.[col + 1] || water[r + 1]?.[col + 1] || water[r]?.[col];
 
@@ -375,6 +428,15 @@ window.ART = (() => {
       if (w) {
         if (sw && (southVoid || z - southZ >= 1)) w.drawLeft('#5c93a2', '#143c4a', '#67e8f9');
         else w.drawLeft('#b18783', '#221712', '#467a57');
+        const westZ = land[r]?.[col - 2] ? (curHeights?.[r]?.[col - 2] ?? 0) : null;
+        if (westZ !== null && westZ < z) { const a = gridToIso(col, r + 2); wallLine(g, a.x, a.y + yOff, a.x, a.y + yOff + hPx); }
+        for (let k = 0; k < 2; k++) {
+          const a = gridToIso(col + k, r + 2), b = gridToIso(col + k + 1, r + 2);
+          if (land[r + 2]?.[col + k]) wallLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx);
+          if (!land[r + 2]?.[col + k]) voidLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx); // bottom
+          if (!land[r + 1]?.[col + k]) voidLine(g, a.x, a.y + yOff, b.x, b.y + yOff); // top, with no tile above it
+        }
+        if (!land[r + 1]?.[col - 1]) { const a = gridToIso(col, r + 2); voidLine(g, a.x, a.y + yOff, a.x, a.y + yOff + hPx); }
       }
     }
     if (eastVoid || z > eastZ) {
@@ -383,6 +445,15 @@ window.ART = (() => {
       if (w) {
         if (ew && (eastVoid || z - eastZ >= 1)) w.drawRight('#358ca3', '#194959', '#a5f3fc');
         else w.drawRight('#634736', '#2b1d16', '#569168');
+        const northZ = land[r - 2]?.[col] ? (curHeights?.[r - 2]?.[col] ?? 0) : null;
+        if (northZ !== null && northZ < z) { const a = gridToIso(col + 2, r); wallLine(g, a.x, a.y + yOff, a.x, a.y + yOff + hPx); }
+        for (let k = 0; k < 2; k++) {
+          const a = gridToIso(col + 2, r + k), b = gridToIso(col + 2, r + k + 1);
+          if (land[r + k]?.[col + 2]) wallLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx);
+          if (!land[r + k]?.[col + 2]) voidLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx);
+          if (!land[r + k]?.[col + 1]) voidLine(g, a.x, a.y + yOff, b.x, b.y + yOff);
+        }
+        if (!land[r - 1]?.[col + 1]) { const a = gridToIso(col + 2, r); voidLine(g, a.x, a.y + yOff, a.x, a.y + yOff + hPx); }
       }
     }
   }
@@ -438,7 +509,11 @@ window.ART = (() => {
           const nearLand = (land[r]?.[col - 4] || land[r]?.[col + 4] || land[r - 4]?.[col] || land[r + 4]?.[col]);
           if (nearLand && hash(col * 17.3, r * 11.9) > 0.945) {
             const dz = 10 + Math.floor(hash(col, r) * 14);
-            drawIsoBox(g, col + 0.35, r + 0.35, 1.3, 1.3, dz, '#55938f', '#b08983', '#634736', '#221712');
+            drawIsoBox(g, col + 0.35, r + 0.35, 1.3, 1.3, dz, '#55938f', '#b08983', '#634736', null, false);
+            // same white void edge as the terrain: around the outside only
+            const [n, e, so, w] = [[0.35, 0.35], [1.65, 0.35], [1.65, 1.65], [0.35, 1.65]].map(([x, y]) => gridToIso(col + x, r + y));
+            const path = [[n.x, n.y - dz], [e.x, e.y - dz], [e.x, e.y], [so.x, so.y], [w.x, w.y], [w.x, w.y - dz], [n.x, n.y - dz]];
+            for (let i = 1; i < path.length; i++) voidLine(g, ...path[i - 1], ...path[i]);
           }
           continue;
         }
@@ -645,7 +720,7 @@ window.ART = (() => {
       drawIsoBox(g, b.gx + 0.5, b.gy + 0.5, b.w - 1, b.h - 1, 22, '#3b2f4a', '#241b2f', '#2e233b', '#140f1a');
       g.fillStyle = '#a7f3d0'; g.fillRect(Math.round(p.x - 5), Math.round(p.y - 24), 4, 4); g.fillRect(Math.round(p.x + 2), Math.round(p.y - 24), 4, 4);
     } else {
-      const tall = ['watchtower','spire','monolith','clockwork'].includes(b.cardId) || (cardDef && cardDef.range) ? 38 : (b.w >= 4 ? 26 : 20);
+      const tall = ['watchtower','spire','monolith','clockwork','goblin_totem','goblintotem'].includes(b.cardId) || (cardDef && cardDef.range) ? 38 : (b.w >= 4 ? 26 : 20);
       drawIsoBox(g, b.gx + 0.25, b.gy + 0.25, b.w - 0.5, b.h - 0.5, tall, b.cardId === 'monolith' ? '#7c3aed' : '#5b7594', '#2d3e52', '#435a75', '#1a2430');
       drawIsoPoly(g, b.gx + b.w * 0.35, b.gy + b.h * 0.35, b.w * 0.3, b.h * 0.3, tc.main, tc.glow, 1);
       g.fillStyle = tc.glow; g.fillRect(Math.round(p.x - 4), Math.round(p.y - tall - 4), 8, 8);
@@ -733,7 +808,7 @@ window.ART = (() => {
     g.save();
     g.translate(Math.round(ix), Math.round(iy - def.sz * 0.22 + bob));
     g.scale(u.facing * 0.62, 0.62);
-    if (u.owner === 1 || u.owner === 2 || (u.owner === 3 && isWave)) { g.shadowColor = u.owner === LOCAL_OWNER ? '#38bdf8' : '#ff4d6d'; g.shadowBlur = 4; }
+    if (u.owner === 1 || u.owner === 2 || (u.owner === 3 && isWave)) { g.shadowColor = u.owner === LOCAL_OWNER ? '#38bdf8' : (window.CO_OP && u.owner < 3 ? '#a78bfa' : '#ff4d6d'); g.shadowBlur = 4; }
 
     if (u.unitId === 'militia') {
       g.fillStyle = '#1e293b'; g.fillRect(-4, -3, 8, 10); g.fillStyle = tc.main; g.fillRect(-5, -1, 4, 6);
@@ -859,7 +934,7 @@ window.ART = (() => {
     }
 
     if (c.kind === 'building') {
-      const tc = teamCols(LOCAL_OWNER), h = ['watchtower','spire','monolith','clockwork'].includes(c.id) || c.range ? 30 : 22;
+      const tc = teamCols(LOCAL_OWNER), h = ['watchtower','spire','monolith','clockwork','goblin_totem','goblintotem'].includes(c.id) || c.range ? 30 : 22;
       g.save(); g.translate(W / 2, H - 14); g.scale(BLDG_CARD_SCALE, BLDG_CARD_SCALE); g.translate(-W / 2, 14 - H);
       if (c.id === 'airship_yard') {
         g.fillStyle = '#5e4028'; g.fillRect(W/2 - 20, H - 30, 40, 16);

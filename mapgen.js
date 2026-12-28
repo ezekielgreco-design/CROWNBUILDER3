@@ -409,6 +409,7 @@ export function ensurePortalTerrain(state, portals, crystals) {
   if (!portals.length || !crystals.length) return false;
   const { cols: COLS, rows: ROWS, land, rocks, water, roads, heights, depths } = state;
   let minX = COLS, minY = ROWS, maxX = 0, maxY = 0, changed = false;
+  const padded = []; // tiles the co-op guest has to copy
 
   const isOccupied = (x, y) => (
     state.buildings.some(b => x >= b.gx && x < b.gx + b.w && y >= b.gy && y < b.gy + b.h) ||
@@ -429,6 +430,7 @@ export function ensurePortalTerrain(state, portals, crystals) {
         land[y][x] = true; water[y][x] = false; roads[y][x] = false; heights[y][x] = 2; depths[y][x] = 2;
         minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
         changed = true;
+        padded.push(x, y);
       }
     }
   };
@@ -476,6 +478,7 @@ export function ensurePortalTerrain(state, portals, crystals) {
     }
   }
 
+  if (changed && state.pvpMode === 'host') state.netEvents.push({ t:'pads', c:padded });
   if (changed && window.ART?.invalidateArea) {
     window.ART.invalidateArea(minX - 2, minY - 2, maxX + 2, maxY + 2);
   }

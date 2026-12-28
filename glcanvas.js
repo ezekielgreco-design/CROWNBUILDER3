@@ -8,6 +8,11 @@ export function createGLContext(cvs) {
   const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, '#version 300 es\n' + src); gl.compileShader(s); return s; };
 
   let prog, res, vbo, lost = gl.isContextLost();
+  // post effects: the frame is drawn off screen, then copied through a shader. Heavy dither and CRT are always on.
+  const DITHER = [{ block:1, levels:256, crt:1 }]; // see-through lines only, no visible dither
+  let dither = 0, post = null;
+  // text and popups are held back during the post pass and drawn on top afterwards, so they stay sharp
+  let holding = false, held = [];
   const cache = new Map();
   let n = 0, frame = 0, slots = [];
 
@@ -38,6 +43,7 @@ export function createGLContext(cvs) {
     gl.clearColor(9 / 255, 17 / 255, 22 / 255, 1);
     cache.clear();
     n = 0; slots = [];
+    post = null; // rebuilt on demand, also after a lost context
     return true;
   }
 
@@ -50,6 +56,71 @@ export function createGLContext(cvs) {
   cvs.addEventListener('webglcontextrestored', () => {
     lost = !initGL();
   });
+
+  function initPost() {
+    const p = gl.createProgram();
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, `void main(){ gl_Position=vec4(gl_VertexID==1?3.0:-1.0, gl_VertexID==2?3.0:-1.0, 0, 1); }`));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `precision highp float; uniform sampler2D scene; uniform vec2 size; uniform float block, levels, crt; out vec4 o;
+      float bayer2(vec2 a){ a=floor(a); return fract(a.x/2.0 + a.y*a.y*0.75); }
+      float bayer4(vec2 a){ return bayer2(0.5*a)*0.25 + bayer2(a); }
+      void main(){
+        vec2 cell=floor(gl_FragCoord.xy/block);
+        vec2 uv=(cell+0.5)*block/size;
+        vec3 c=texture(scene, uv).rgb;
+        float line = crt > 0.5 && mod(floor(gl_FragCoord.y), 3.0) < 1.0 ? 0.85 : 1.0;
+        if (distance(c, vec3(9,17,22)/255.0) < 0.012) { o=vec4(c*line,1.0); return; } // keep the empty sky clean
+        vec2 d=gl_FragCoord.xy/size-0.5;
+        o=vec4(floor(c*(levels-1.0) + 0.5 + (bayer4(cell)-0.47)*0.7)/(levels-1.0), 1.0);
+        o.rgb*=line;
+      }`));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
+    return { p, tex:gl.createTexture(), fbo:gl.createFramebuffer(), w:0, h:0,
+      size:gl.getUniformLocation(p, 'size'), block:gl.getUniformLocation(p, 'block'), levels:gl.getUniformLocation(p, 'levels'), crt:gl.getUniformLocation(p, 'crt') };
+  }
+
+  // picks where this frame is drawn: the screen, or the off-screen texture for the post pass
+  function bindTarget() {
+    if (!(post ||= initPost())) { gl.bindFramebuffer(gl.FRAMEBUFFER, null); return; }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, post.fbo);
+    if (post.w !== cvs.width || post.h !== cvs.height) {
+      post.w = cvs.width; post.h = cvs.height;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, post.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, post.w, post.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, post.tex, 0);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+  }
+
+  function present() {
+    if (!post) return;
+    const d = DITHER[dither];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.disable(gl.BLEND);
+    gl.useProgram(post.p);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, post.tex);
+    gl.uniform2f(post.size, post.w, post.h);
+    gl.uniform1f(post.block, d.block); // in canvas pixels; the browser scales the canvas up on sharp screens
+    gl.uniform1f(post.levels, d.levels);
+    gl.uniform1f(post.crt, d.crt || 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.useProgram(prog);
+    gl.enable(gl.BLEND);
+  }
+
+  function drawHeld() {
+    if (!held.length) return;
+    const { m, globalAlpha } = st;
+    holding = false;
+    for (const [src, x, y, w, h, col, smooth, mip, hm, alpha] of held) {
+      st.m = hm; st.globalAlpha = alpha;
+      quad(src, x, y, w, h, col, smooth, mip);
+    }
+    held = []; st.m = m; st.globalAlpha = globalAlpha;
+    flush();
+  }
 
   const flush = () => {
     if (lost) { n = 0; slots = []; return; }
@@ -135,6 +206,7 @@ export function createGLContext(cvs) {
 
   function quad(src, x, y, w, h, col, smooth, mip = true) {
     if (lost) return;
+    if (holding && post) { held.push([src, x, y, w, h, col, smooth, mip, st.m.slice(), st.globalAlpha]); return; }
     const slot = texture(src, smooth, mip);
     const m = st.m, m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5];
     const x1 = x + w, y1 = y + h;
@@ -221,7 +293,9 @@ export function createGLContext(cvs) {
       texts.set(key, t = { c, w: c.width / 2, h: c.height / 2, base: size * 1.2 + lw / 2, pad, inner: w - 4 - lw });
     }
     const align = st.textAlign, dx = t.pad + (align === 'center' ? t.inner / 2 : (align === 'right' || align === 'end') ? t.inner : 0);
+    const was = holding; holding = true;
     quad(t.c, x - dx, y - t.base, t.w, t.h, [1, 1, 1, 1], true, false);
+    holding = was;
   }
 
   const api = {
@@ -256,16 +330,20 @@ export function createGLContext(cvs) {
     strokeText(str, x, y) { text(str, x, y, true); },
     measureText(s) { parser.font = st.font; return parser.measureText(s); },
     dropTexture,
+    ditherModes: DITHER.length,
+    setDither(mode) { dither = DITHER[mode] ? mode : 0; },
+    holdText(on) { holding = on; },
     begin() {
-      stack.length = 0; st = { ...initial, m: [1, 0, 0, 1, 0, 0] }; paths = []; cur = null;
+      stack.length = 0; st = { ...initial, m: [1, 0, 0, 1, 0, 0] }; paths = []; cur = null; held = []; holding = false;
       if (gl.isContextLost()) { lost = true; return; }
       if (lost) return;
+      bindTarget();
       gl.viewport(0, 0, cvs.width, cvs.height); gl.uniform2f(res, cvs.width, cvs.height);
       gl.clear(gl.COLOR_BUFFER_BIT);
     },
     flush() {
       if (lost || gl.isContextLost()) { n = 0; slots = []; return; }
-      flush(); frame++;
+      flush(); present(); drawHeld(); frame++;
       if (frame % 60 === 0) { console.log('draw calls per frame', ((window.drawCalls || 0) / 60).toFixed(1)); window.drawCalls = 0; }
       if (frame % 60 === 0) {
         for (const [k, e] of cache) if (frame - e.used > 180) { gl.deleteTexture(e.tex); cache.delete(k); }

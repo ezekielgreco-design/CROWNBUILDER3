@@ -1,8 +1,8 @@
 // pvp.js — Binary Unit Packing & Host/Guest PvP Synchronization
-import { TILE, TOWER_DEFS } from './data.js';
+import { TILE, TOWER_DEFS, SHARDS } from './data.js';
 import {
-  addArrows, addBolt, addDmgNum, addExplosion, addHealNum, addResText, addRing, addText, applyCrater, applyRaise,
-  burnCardAtBldg, buyShopCard, demolishBuilding, flattenFootprint, giveCardToHand, killPropById,
+  addArrows, addBolt, addDmgNum, addExplosion, addHealNum, addResText, addRing, addText, applyCrater, applyFlood, applyRaise,
+  burnCardAtBldg, buyShopCard, demolishBuilding, flattenFootprint, getUnitTotemMult, giveCardToHand, killPropById,
   playHandCard, removeFromHand, reorderHandCard, rerollShopCards, sfxAt, spawnDust
 } from './sim.js';
 import { castGem, moveGem } from './sim.js';
@@ -22,7 +22,7 @@ function packUnitsB64(data, units) {
       (u.order?.type === 'patrol' ? 16 : 0) | (u.bannerTimer > 0 ? 32 : 0) |
       (u.slowTimer > 0 ? 64 : 0) | (u.burnTimer > 0 ? 128 : 0);
     const dropping = u.dropT !== undefined && u.dropT < u.dropDur;
-    buf[o + 13] = (u.charmTimer > 0 ? 1 : 0) | (u.onRoad ? 2 : 0) | (dropping ? 4 : 0) | (u.rallyTimer > 0 ? 8 : 0);
+    buf[o + 13] = (u.charmTimer > 0 ? 1 : 0) | (u.onRoad ? 2 : 0) | (dropping ? 4 : 0) | (u.rallyTimer > 0 ? 8 : 0) | (u.isWave ? 16 : 0) | (u.isBoss ? 32 : 0);
   }
   let bin = '';
   for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
@@ -31,40 +31,44 @@ function packUnitsB64(data, units) {
 
 export function sendHostSnapshot(data, state, forceReliable = false) {
   if (!window.NET) return;
-  const p2 = state.p[2];
-  const hasCrit = forceReliable || state.netEvents.some(e => ['boom','draw','chest','dust','crater','raise','flat','propKill'].includes(e.t));
+  const me = 2, p2 = state.p[me]; // the guest's side (shared in co-op)
+  const hasCrit = forceReliable || state.netEvents.some(e => ['boom','draw','chest','dust','crater','raise','flood','flat','propKill','pads','tier'].includes(e.t));
   window.NET.send({
-    type: 'SNAP', seed: state.seed, time: state.time, bns: state.bonuses, p2Peace: state.peaceful[2],
-    b: state.buildings.map(b => [b.id, b.owner, data.BLDG_IDX[b.cardId] ?? b.cardId, b.gx, b.gy, b.w, b.h, b.lvl, Math.round(b.hp), b.maxHp, Math.round(b.oh || 0), +(b.timer.toFixed(2)), +((b.cardTimer || 0).toFixed(2)), b.rot ? 1 : 0]),
+    type: 'SNAP', seed: state.seed, time: state.time, bns: state.bonuses, p2Peace: state.peaceful[me],
+    td: state.coop ? (({ wave, tier, phase, phaseTimer, waveDur, portals }) => ({ wave, tier, phase, phaseTimer, waveDur, portals }))(state.td) : undefined,
+    b: state.buildings.map(b => [b.id, b.owner, data.BLDG_IDX[b.cardId] ?? b.cardId, b.gx, b.gy, b.w, b.h, b.lvl, Math.round(b.hp), b.maxHp, Math.round(b.oh || 0), +(b.timer.toFixed(2)), +((b.cardTimer || 0).toFixed(2)), b.rot ? 1 : 0, b.isWave ? 1 : 0]),
     ub: packUnitsB64(data, state.units),
     pr: state.projectiles.map(p => [Math.round(p.x), Math.round(p.y), p.splash ? 1 : 0, p.color, p.pw || 5, p.ph || 3]),
     ch: state.chests.map(c => [c.id, Math.round(c.x), Math.round(c.y)]),
     tw: state.mapTowers.map(t => [t.p1 ? 1 : 0, t.p2 ? 1 : 0, t.bonus]),
     dp: [...state.destroyedProps],
-    g: state.gold[2], inc: state.income[2], wh: state.wheat[2], whi: state.wheatInc[2],
-    st: state.stone[2], sti: state.stoneInc[2], lb: state.lumber[2], lbi: state.lumberInc[2], fd: state.food[2], fdi: state.foodInc[2], gm: state.gem[2], gmi: state.gemInc[2], fa: state.faith[2], fai: state.faithInc[2], sl: state.steel[2], sli: state.steelInc[2], gu: p2.gemsUsed || 0, tb: state.towerBonus[2],
+    g: state.gold[me], inc: state.income[me], wh: state.wheat[me], whi: state.wheatInc[me],
+    st: state.stone[me], sti: state.stoneInc[me], lb: state.lumber[me], lbi: state.lumberInc[me], fd: state.food[me], fdi: state.foodInc[me], gm: state.gem[me], gmi: state.gemInc[me], fa: state.faith[me], fai: state.faithInc[me], sl: state.steel[me], sli: state.steelInc[me], gu: p2.gemsUsed || 0, tb: state.towerBonus[me],
     p2: { h:p2.hand, hl:p2.hl || 0, la:p2.la || 0, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop, rt:p2.rerollTier || 0 },
-    shd: ['fire', 'ice', 'lightning'].map(t => [state[`${t}shard`]?.[2] || 0, state[`${t}shardInc`]?.[2] || 0]), gst: state.gems?.[2] || [],
-    ev: state.netEvents, over: state.over ? (state.buildings.some(b => b.owner === 1) ? 1 : 2) : 0
+    shd: SHARDS.map(t => [state[`${t}shard`]?.[me] || 0, state[`${t}shardInc`]?.[me] || 0]), gst: state.gems?.[me] || [],
+    ev: state.netEvents, over: state.over ? (state.coop || state.buildings.some(b => b.owner === 1) ? 1 : 2) : 0
   }, !hasCrit);
   state.netEvents = [];
 }
 
 export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   if (m.seed !== undefined && state.seed !== m.seed) { ui.onReseedGuest?.(m.seed); return; }
+  const me = state.myId;
   state.time = m.time;
+  if (m.td) Object.assign(state.td, m.td);
   if (m.bns) state.bonuses = m.bns;
-  if (m.p2Peace !== undefined) state.peaceful[2] = m.p2Peace;
+  if (m.p2Peace !== undefined) state.peaceful[me] = m.p2Peace;
 
   const oldBldgs = new Map(state.buildings.map(b => [b.id, b])), isWarm = state.time > 0.5 && oldBldgs.size > 0;
-  state.buildings = m.b.map(([id, owner, cRef, gx, gy, w, h, lvl, hp, maxHp, oh, timer, cardTimer, rot]) => {
+  state.buildings = m.b.map(([id, owner, cRef, gx, gy, w, h, lvl, hp, maxHp, oh, timer, cardTimer, rot, isWave]) => {
     const cardId = typeof cRef === 'number' ? (data.BLDG_LIST[cRef] || 'barracks') : cRef, prev = oldBldgs.get(id);
     return {
-      id, owner, cardId, gx, gy, w, h, rot: rot ? 1 : 0, x:(gx + w / 2) * TILE, y:(gy + h / 2) * TILE,
+      id, owner, cardId, gx, gy, w, h, isWave: !!isWave, rot: rot ? 1 : 0, x:(gx + w / 2) * TILE, y:(gy + h / 2) * TILE,
       lvl, hp, maxHp, oh, timer, cardTimer: cardTimer || 0,
       dropT: prev ? prev.dropT : (isWarm ? 0 : 1), dropDur: 0.28, landed: prev ? prev.landed : !isWarm
     };
   });
+  state.bldgVer = (state.bldgVer || 0) + 1;
 
   for (const v of state.veins) {
     const nowCovered = state.buildings.some(b => b.gx <= v.gx + v.w - 1 && b.gx + b.w - 1 >= v.gx && b.gy <= v.gy + v.h - 1 && b.gy + b.h - 1 >= v.gy);
@@ -87,7 +91,8 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
       const id = dv.getUint32(o, true), x = dv.getUint16(o + 4, true), y = dv.getUint16(o + 6, true), hp = dv.getUint16(o + 8, true);
       const unitId = data.UNIT_LIST[buf[o + 10]] || 'militia', oh = buf[o + 11] | (buf[o + 14] << 8), f1 = buf[o + 12], f2 = buf[o + 13];
       const owner = f1 & 3, def = data.UNITS[unitId] || { hp:60, dmg:10, armor:0 };
-      const maxHp = Math.max(hp, Math.round(def.hp * (def.worker ? 1 : (state.bonuses[owner]?.hpMult || 1)))), prev = oldMap.get(id);
+      const tMult = getUnitTotemMult(data, state, owner, unitId);
+      const maxHp = Math.max(hp, Math.round(def.hp * (def.worker ? 1 : (state.bonuses[owner]?.hpMult || 1)) * tMult), state.coop ? oldMap.get(id)?.maxHp || 0 : 0), prev = oldMap.get(id);
       const hostDropping = !!(f2 & 4);
       const dropT = prev ? prev.dropT : (hostDropping ? 0 : 1);
       const landed = prev ? prev.landed : !hostDropping;
@@ -96,7 +101,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
         hp, maxHp, oh, facing: (f1 & 4) ? 1 : -1, inWater: !!(f1 & 8), dmg: def.dmg, armor: def.armor + (def.worker ? 0 : (state.bonuses[owner]?.armor || 0)),
         bannerTimer: (f1 & 32) ? 1 : 0, slowTimer: (f1 & 64) ? 1 : 0, burnTimer: (f1 & 128) ? 1 : 0, charmTimer: (f2 & 1) ? 1 : 0, onRoad: !!(f2 & 2), rallyTimer: (f2 & 8) ? 1 : 0,
         order: (f1 & 16) ? { type:'patrol' } : null, walkPhase: prev ? prev.walkPhase : Math.random() * 6,
-        dropT, dropDur: 0.28, landed, isWave: false, isBoss: false
+        dropT, dropDur: 0.28, landed, isWave: !!(f2 & 16), isBoss: !!(f2 & 32)
       };
     }
     state.units = nextU;
@@ -108,21 +113,21 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     const mt = state.mapTowers[i];
     if (mt) { mt.p1 = !!p1; mt.p2 = !!p2; if (bonus && mt.bonus !== bonus) { mt.bonus = bonus; mt.name = TOWER_DEFS[bonus].name; mt.desc = TOWER_DEFS[bonus].desc; } }
   });
-  state.gold[2] = m.g; state.income[2] = m.inc;
-  if (m.wh !== undefined) { state.wheat[2] = m.wh; state.wheatInc[2] = m.whi || 0; }
-  if (m.st !== undefined) { state.stone[2] = m.st; state.stoneInc[2] = m.sti || 0; }
-  if (m.lb !== undefined) { state.lumber[2] = m.lb; state.lumberInc[2] = m.lbi || 0; }
-  state.towerBonus[2] = m.tb;
-  state.food[2] = m.fd || 0; state.foodInc[2] = m.fdi || 0; state.gem[2] = m.gm || 0; state.gemInc[2] = m.gmi || 0; state.p[2].gemsUsed = m.gu || 0;
-  state.faith[2] = Math.max(0, m.fa || 0); state.faithInc[2] = m.fai || 0; state.steel[2] = m.sl || 0; state.steelInc[2] = m.sli || 0;
+  state.gold[me] = m.g; state.income[me] = m.inc;
+  if (m.wh !== undefined) { state.wheat[me] = m.wh; state.wheatInc[me] = m.whi || 0; }
+  if (m.st !== undefined) { state.stone[me] = m.st; state.stoneInc[me] = m.sti || 0; }
+  if (m.lb !== undefined) { state.lumber[me] = m.lb; state.lumberInc[me] = m.lbi || 0; }
+  state.towerBonus[me] = m.tb;
+  state.food[me] = m.fd || 0; state.foodInc[me] = m.fdi || 0; state.gem[me] = m.gm || 0; state.gemInc[me] = m.gmi || 0; state.p[me].gemsUsed = m.gu || 0;
+  state.faith[me] = Math.max(0, m.fa || 0); state.faithInc[me] = m.fai || 0; state.steel[me] = m.sl || 0; state.steelInc[me] = m.sli || 0;
 
   m.shd?.forEach(([have, rate], i) => {
-    const key = `${['fire', 'ice', 'lightning'][i]}shard`;
-    (state[key] ||= { 1: 0, 2: 0 })[2] = have; (state[`${key}Inc`] ||= { 1: 0, 2: 0 })[2] = rate;
+    const key = `${SHARDS[i]}shard`;
+    (state[key] ||= { 1: 0, 2: 0 })[me] = have; (state[`${key}Inc`] ||= { 1: 0, 2: 0 })[me] = rate;
   });
-  if (m.gst && !state.gemDrag) (state.gems ||= { 1: [], 2: [] })[2] = m.gst;
+  if (m.gst && !state.gemDrag) (state.gems ||= { 1: [], 2: [] })[me] = m.gst;
 
-  const p2 = state.p[2];
+  const p2 = state.p[me];
   const nextRt = m.p2.rt || 0;
   const handChanged = JSON.stringify(p2.hand) !== JSON.stringify(m.p2.h) || JSON.stringify(p2.shop) !== JSON.stringify(m.p2.sh) || (p2.rerollTier || 0) !== nextRt;
   if (!isDragging || m.p2.h.length !== p2.hand.length) p2.hand = m.p2.h;
@@ -131,7 +136,15 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   if (handChanged && !isDragging) ui.onHudDirty?.();
 
   for (const ev of m.ev) {
-    if (ev.t === 'dmg') addDmgNum(state, { x:ev.x, y:ev.y, owner:ev.own }, ev.v, ev.isB, false);
+    if (ev.t === 'tier') ui.onTierUp?.(...ev.a);
+    else if (ev.t === 'pads') {
+      for (let i = 0; i < ev.c.length; i += 2) {
+        const x = ev.c[i], y = ev.c[i + 1];
+        state.land[y][x] = true; state.water[y][x] = false; state.roads[y][x] = false; state.heights[y][x] = 2; state.depths[y][x] = 2;
+        window.ART?.invalidateArea?.(x - 2, y - 2, x + 3, y + 3);
+      }
+    }
+    else if (ev.t === 'dmg') addDmgNum(state, { x:ev.x, y:ev.y, owner:ev.own }, ev.v, ev.isB, false);
     else if (ev.t === 'heal') addHealNum(state, { x:ev.x, y:ev.y }, ev.v, ev.isB, false);
     else if (ev.t === 'ring') addRing(state, ev.x, ev.y, ev.r, ev.col, false, ev.f || null, ev.d || 0.45);
     else if (ev.t === 'boom') addExplosion(state, ev.x, ev.y, ev.r, ev.col, ev.sh, ev.own, false);
@@ -139,6 +152,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     else if (ev.t === 'bolt') addBolt(state, ev.x1, ev.y1, ev.x2, ev.y2, ev.col, false);
     else if (ev.t === 'crater') applyCrater(data, state, ev.x, ev.y, ev.r, ev.lv || 1, false);
     else if (ev.t === 'raise') applyRaise(state, ev.x, ev.y, ev.r, ev.lv || 1, false);
+    else if (ev.t === 'flood') applyFlood(data, state, ev.x, ev.y, ev.r, false);
     else if (ev.t === 'flat') flattenFootprint(state, ev.gx, ev.gy, ev.w, ev.h, ev.z, false);
     else if (ev.t === 'propKill') killPropById(state, ev.id, 0, false, true);
     else if (ev.t === 'txt') addText(state, ev.x, ev.y, ev.s, ev.col, false);
@@ -155,51 +169,51 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
 }
 
 export function handleHostAction(data, state, ui, msg) {
-  const p2 = state.p[2];
+  const me = 2, p2 = state.p[me];
   if (msg.type === 'DEPLOY') {
     const idx = p2.hand[msg.idx] === msg.id ? msg.idx : p2.hand.indexOf(msg.id);
     if (idx !== -1) {
-      if (!playHandCard(data, state, ui, 2, idx, msg.wx, msg.wy, msg.gx ?? null, msg.gy ?? null, msg.rot ? 1 : 0)) {
+      if (!playHandCard(data, state, ui, me, idx, msg.wx, msg.wy, msg.gx ?? null, msg.gy ?? null, msg.rot ? 1 : 0)) {
         addText(state, msg.wx, msg.wy, 'Blocked!', '#fb7185');
       }
     }
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'DEMOLISH') {
-    demolishBuilding(data, state, ui, 2, msg.id);
+    demolishBuilding(data, state, ui, me, msg.id);
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'BURN_CARD') {
     const idx = p2.hand[msg.idx] === msg.id ? msg.idx : p2.hand.indexOf(msg.id);
-    if (idx !== -1) burnCardAtBldg(data, state, ui, 2, idx, msg.bldgId);
+    if (idx !== -1) burnCardAtBldg(data, state, ui, me, idx, msg.bldgId);
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'REORDER') {
     const from = (msg.id && p2.hand[msg.from] !== msg.id) ? p2.hand.indexOf(msg.id) : msg.from;
-    reorderHandCard(state, 2, from, msg.to);
+    reorderHandCard(state, me, from, msg.to);
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'CYCLE') {
     const idx = (msg.id && p2.hand[msg.idx] !== msg.id) ? p2.hand.indexOf(msg.id) : msg.idx;
     if (idx >= 0 && idx < p2.hand.length) p2.discardPile.push(removeFromHand(p2, idx));
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'GEM_ORDER') {
-    moveGem(state, 2, msg.from, msg.to);
+    moveGem(state, me, msg.from, msg.to);
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'GEM') {
-    if (!castGem(data, state, ui, 2, msg.gem, msg.wx, msg.wy, msg.idx)) addText(state, msg.wx, msg.wy, 'Blocked!', '#fb7185');
+    if (!castGem(data, state, ui, me, msg.gem, msg.wx, msg.wy, msg.idx)) addText(state, msg.wx, msg.wy, 'Blocked!', '#fb7185');
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'BUY') {
-    buyShopCard(data, state, ui, 2, msg.idx);
+    buyShopCard(data, state, ui, me, msg.idx);
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'REROLL') {
-    rerollShopCards(data, state, ui, 2);
+    rerollShopCards(data, state, ui, me);
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'ORDER') {
     const set = new Set(msg.ids); let idx = 0, total = set.size || 1;
-    for (const u of state.units) if (u.owner === 2 && set.has(u.id)) {
+    for (const u of state.units) if (u.owner === me && set.has(u.id)) {
       if (msg.patrolId) { u.order = { type:'patrol', bldgId:msg.patrolId, angle:(idx++ / total) * Math.PI * 2 }; }
       else if (msg.propId) u.order = { type:'attackProp', id:msg.propId };
       else u.order = msg.tgtId ? { type:'attack', id:msg.tgtId } : { type:'move', x:msg.x + (Math.random() - 0.5) * 16, y:msg.y + (Math.random() - 0.5) * 16 };
     }
   } else if (msg.type === 'CHEST_PICK') {
-    if (msg.id && p2.pendingChest?.includes(msg.id)) giveCardToHand(data, state, ui, 2, msg.id);
+    if (msg.id && p2.pendingChest?.includes(msg.id)) giveCardToHand(data, state, ui, me, msg.id);
     p2.pendingChest = null; sendHostSnapshot(data, state, true);
-  } else if (msg.type === 'PEACE') state.peaceful[2] = !!msg.val;
+  } else if (msg.type === 'PEACE') state.peaceful[me] = !!msg.val;
 }

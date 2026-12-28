@@ -4,7 +4,7 @@ import { generateProceduralMap } from './mapgen.js';
 
 const PREFIX = 'CB1.';
 // rebuilt on load or only meaningful for the current screen
-const SKIP = new Set(['effects', 'netEvents', 'selectedUnits', 'flow', 'flowTitan', 'sh', 'gemPopAt']);
+const SKIP = new Set(['effects', 'netEvents', 'selectedUnits', 'flow', 'flowTitan', 'sh', 'gemPopAt', '_unitMultVer', '_unitMultMap']);
 
 function pack(key, v) {
   if (v instanceof Set) return { $set: [...v] };
