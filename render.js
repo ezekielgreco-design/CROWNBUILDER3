@@ -383,24 +383,37 @@ function drawGlints(ctx, t, ex, ey, a, b, drop, ox, oy) {
   }
 }
 
+// fixed values per mote, rebuilt only when that mote starts a new trip
+const moteCache = new Map();
 function drawMotes(ctx, t, ex, ey, a, b, drop, ox, oy) {
-  const edge = ex * 127.1 + ey * 311.7, count = Math.floor(chance(edge) * 4);
-  for (let n = 0; n < count; n++) {
-    const own = edge + n * 74.7;
-    const clock = t * (0.08 + chance(own + 1) * 0.22) + chance(own + 2), trip = Math.floor(clock), life = clock - trip;
-    const roll = k => chance(own + (trip % 997) * 19.19 + k);
-    const u = roll(3), far = life * (8 + roll(4) ** 2 * 34);
-    const sway = Math.sin(life * (3 + roll(5) * 8) + roll(6) * 6.28) * (0.5 + roll(7) * 3.5) * life;
-    const size = 0.8 + roll(8) ** 2 * 1.7;
-    const out = far + (roll(11) - 0.5) * 12;
-    const x = a.x + (b.x - a.x) * u + ox * out - oy * sway;
-    const y = a.y + (b.y - a.y) * u + drop + oy * out + ox * sway - life * life * roll(9) * 9;
-    ctx.globalAlpha = Math.sin(life * Math.PI) * (0.35 + roll(10) * 0.6);
-    ctx.fillRect(x - size / 2, y - size / 2, size, size);
+  const edge = ex * 127.1 + ey * 311.7;
+  let list = moteCache.get(edge);
+  if (!list) {
+    list = [];
+    const count = Math.floor(chance(edge) * 4);
+    for (let n = 0; n < count; n++) {
+      const own = edge + n * 74.7;
+      list.push({ own, speed: 0.08 + chance(own + 1) * 0.22, start: chance(own + 2), trip: -1 });
+    }
+    moteCache.set(edge, list);
+  }
+  for (let n = 0; n < list.length; n++) {
+    const m = list[n], clock = t * m.speed + m.start, trip = Math.floor(clock), life = clock - trip;
+    if (m.trip !== trip) {
+      const roll = k => chance(m.own + (trip % 997) * 19.19 + k);
+      m.trip = trip; m.u = roll(3); m.far = 8 + roll(4) ** 2 * 34; m.freq = 3 + roll(5) * 8; m.shift = roll(6) * 6.28;
+      m.amp = 0.5 + roll(7) * 3.5; m.size = 0.8 + roll(8) ** 2 * 1.7; m.rise = roll(9) * 9; m.alpha = 0.35 + roll(10) * 0.6; m.jit = (roll(11) - 0.5) * 12;
+    }
+    const sway = Math.sin(life * m.freq + m.shift) * m.amp * life, out = life * m.far + m.jit;
+    const x = a.x + (b.x - a.x) * m.u + ox * out - oy * sway;
+    const y = a.y + (b.y - a.y) * m.u + drop + oy * out + ox * sway - life * life * m.rise;
+    ctx.globalAlpha = Math.sin(life * Math.PI) * m.alpha;
+    ctx.fillRect(x - m.size / 2, y - m.size / 2, m.size, m.size);
   }
 }
 
-function drawSparkles(ctx, state, ART, visChunks) {
+function drawSparkles(ctx, state, ART, visChunks, cam, vw, vh) {
+  if (window.PERF_MODE) return;
   const t = performance.now() / 1000, elevPx = ART.ELEV_PX || 7;
   for (let c = 0; c < visChunks.length; c++) {
     const tw = visChunks[c].twinkles;
@@ -419,6 +432,8 @@ function drawSparkles(ctx, state, ART, visChunks) {
         if (state.land[r + ny]?.[col + nx]) continue;
         const drop = ei === 1 || ei === 2 ? Math.max(z < 3 ? 20 : 14, z * elevPx) : 0;
         const a = isoPos(col + ax, r + ay, z), b = isoPos(col + bx, r + by, z);
+        if (Math.max(a.x, b.x) < cam.x - 60 || Math.min(a.x, b.x) > cam.x + vw + 60 ||
+            Math.max(a.y, b.y) + drop < cam.y - 60 || Math.min(a.y, b.y) > cam.y + vh + 60) continue;
         drawGlints(ctx, t, col * 4 + ei, r, a, b, drop, ox, oy);
         drawMotes(ctx, t, col * 4 + ei, r, a, b, drop, ox, oy);
       }
@@ -603,7 +618,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       }
     }
   }
-  drawSparkles(ctx, state, ART, visChunks);
+  drawSparkles(ctx, state, ART, visChunks, cam, vw, vh);
 
   if (dragCard && dragCard.mode === 'play' && data.CARDS[dragCard.id] && mouse.gx >= 0 && mouse.gx < state.cols && mouse.gy >= 0 && mouse.gy < state.rows) {
     const c = data.CARDS[dragCard.id];

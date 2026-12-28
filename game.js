@@ -1130,6 +1130,11 @@ const showSpeed = () => { document.getElementById('set-wasd-val').textContent = 
 speedIn.value = camSpeed * 100; showSpeed();
 speedIn.oninput = () => { camSpeed = speedIn.value / 100; showSpeed(); try { localStorage.setItem('cam-speed', camSpeed); } catch {} };
 speedIn.onchange = () => speedIn.blur();
+const perfIn = document.getElementById('set-perf');
+try { perfIn.checked = localStorage.getItem('perf-mode') === '1'; } catch {}
+const applyPerf = () => { window.PERF_MODE = perfIn.checked; document.documentElement.classList.toggle('perf', perfIn.checked); };
+perfIn.onchange = () => { applyPerf(); perfIn.blur(); try { localStorage.setItem('perf-mode', perfIn.checked ? '1' : '0'); } catch {} };
+applyPerf();
 document.getElementById('b-settings').onclick = () => { settings.style.display = 'flex'; };
 document.getElementById('b-settings-close').onclick = () => { settings.style.display = 'none'; };
 document.getElementById('b-pvp-close').onclick = () => togglePvp(false);

@@ -417,6 +417,10 @@
   #hand-row .card:nth-child(even) { --give:1.15; }
   canvas, #hand-row .card { touch-action:none; -webkit-touch-callout:none; }
   @media (pointer:coarse) { body { -webkit-user-select:none; user-select:none; overscroll-behavior:none; } }
+  /* Performance mode: stop looping card and gem effects (one-off animations still run) */
+  .perf .gem-stack i > *, .perf .gem-ghost > * { animation:none !important; filter:none !important; }
+  .perf .card::after { animation:none !important; }
+  .perf .card-motes { display:none !important; }
 </style>
 </head>
 <body>
@@ -570,6 +574,9 @@
     </div>
     <label style="display:flex;gap:10px;align-items:center;justify-content:center;margin-top:16px">WASD speed
       <input type="range" id="set-wasd" min="50" max="300" step="10" value="100"> <span id="set-wasd-val">100%</span>
+    </label>
+    <label style="display:flex;gap:10px;align-items:center;justify-content:center;margin-top:12px">
+      <input type="checkbox" id="set-perf"> Performance mode
     </label>
   </div>
 </div>
