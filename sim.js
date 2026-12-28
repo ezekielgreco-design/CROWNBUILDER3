@@ -88,9 +88,9 @@ export function getOwnerUnitMultMap(data, state) {
   for (const b of state.buildings) {
     const sd = getStructDef(data, b.cardId);
     if (!sd?.buffUnits?.length || !sd.buffUnitPct) continue;
-    const factor = 1 + sd.buffUnitPct / 100;
+    const bonus = sd.buffUnitPct / 100;
     const om = map[b.owner] || (map[b.owner] = {});
-    for (const uid of sd.buffUnits) om[uid] = (om[uid] || 1) * factor;
+    for (const uid of sd.buffUnits) om[uid] = (om[uid] || 1) + bonus; // additive: 10 totems at 3% = +30%
   }
   state._unitMultVer = ver;
   state._unitMultMap = map;

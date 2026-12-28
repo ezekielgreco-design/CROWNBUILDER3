@@ -656,7 +656,7 @@ function bldgInfoHtml(b) {
   if (sd?.buffUnits?.length && sd.buffUnitPct) {
     const names = sd.buffUnits.map(id => data.UNIT_NAMES[id] || id).join(', ');
     const tot = Math.round((getUnitTotemMult(data, state, b.owner, sd.buffUnits[0]) - 1) * 1000) / 10;
-    extra += `<br><span style="color:var(--grn)">Buffs ${names}: +${sd.buffUnitPct}% ATK &amp; HP (compounding${tot > 0 ? `, Total +${tot}%` : ''})</span>`;
+    extra += `<br><span style="color:var(--grn)">Buffs ${names}: +${sd.buffUnitPct}% ATK &amp; HP (stacks${tot > 0 ? `, Total +${tot}%` : ''})</span>`;
   }
   if (sd?.spawnCard && sd.cardInterval > 0) {
     const rem = Math.max(0, sd.cardInterval - (b.cardTimer || 0)).toFixed(1);

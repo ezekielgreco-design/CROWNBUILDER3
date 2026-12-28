@@ -38,6 +38,6 @@ elvenpalace,Elven Palace,econ,8,8,1500,0.3,,,,,,,,,,,,,,,,,elvenarcher,3,,,,0.7,
 milleniumwall,Millenium Wall,support,4,2,2100,0.3,,,,,,,,,,,,,,,135,,,,,,,,,,,,,,,,,,,,,,,,,,0.2,,,,,,,,,
 crystal,Crystal,support,5,5,3000,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
 goblincamp,Goblin Camp,barracks,6,6,290,,goblin,2,12,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,2,3,,
-goblinwatch,Goblin Watchtower,support,3,3,250,,,,,235,11,0.4,40,1,,,,,,,,,goblin,3,,2,390,,,,,,,,,1,,,,,,,,,,,,,,,,,1,5,,
+goblinwatch,Goblin Watchtower,support,3,3,250,,,,,235,11,0.4,40,1,,,,,,,,,goblinworker,3,,2,390,,,,,,,,,1,,,,,,,,,,,,,,,,,1,5,,
 goblin_totem,Goblin Totem,support,3,3,250,,,,,,,,,,,,,,,,,,goblin,2,,,,,,,,,,,,,,,,,,,,,,,,,,,,,4,3,goblin+goblinraider+goblinking+goblinworker,10
 armillarysphere,Armillary Sphere,support,2,2,150,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,firegem+icegem+lightninggem+watergem,20,10,0.1,,,,,,,,,,,,,,,,,
