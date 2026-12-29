@@ -205,6 +205,7 @@ export function generateProceduralMap(seed, COLS = 262, ROWS = 216, gameMode = '
   const p2Start = { gx: COLS - 1 - p1Start.gx, gy: ROWS - 1 - p1Start.gy };
   const nearCrystalTile = (gx, gy, pad = 10) => crystals.some(c => gx >= c.gx - pad && gx < c.gx + 7 + pad && gy >= c.gy - pad && gy < c.gy + 7 + pad);
 
+  const dryHeights = heights.map(row => row.slice()); // to put ground back where water is removed
   const riverCount = 1 + Math.floor(rng() * 2);
   for (let rIdx = 0; rIdx < riverCount; rIdx++) {
     let wx = OX + (Math.round(22 * sx) + Math.floor(rng() * Math.max(10, Math.round(42 * sx)))) * MC;
@@ -224,6 +225,36 @@ export function generateProceduralMap(seed, COLS = 262, ROWS = 216, gameMode = '
         }
       }
     }
+  }
+
+  // Water must be at least 2 map squares wide (one square is a 2x2 block of cells)
+  const wet = (x, y) => [water[y]?.[x], water[y]?.[x + 1], water[y + 1]?.[x], water[y + 1]?.[x + 1]].filter(Boolean).length >= 2
+    && [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]].every(([cx, cy]) => land[cy]?.[cx] && !roads[cy][cx] && !nearCrystalTile(cx, cy, 4));
+  const keep = new Set();
+  for (let y = 0; y < ROWS - 3; y += 2) for (let x = 0; x < COLS - 3; x += 2) {
+    const square = [[x, y], [x + 2, y], [x, y + 2], [x + 2, y + 2]];
+    if (square.every(([bx, by]) => wet(bx, by))) for (const [bx, by] of square) keep.add(by * COLS + bx);
+  }
+  for (let y = 0; y < ROWS - 1; y += 2) for (let x = 0; x < COLS - 1; x += 2) {
+    const cells = [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]];
+    if (keep.has(y * COLS + x)) {
+      const low = Math.min(...cells.filter(([cx, cy]) => water[cy][cx]).map(([cx, cy]) => heights[cy][cx]));
+      for (const [cx, cy] of cells) { water[cy][cx] = true; heights[cy][cx] = low; }
+    } else for (const [cx, cy] of cells) if (water[cy][cx]) { water[cy][cx] = false; heights[cy][cx] = dryHeights[cy][cx]; }
+  }
+
+  // Raised water must be at least 2x2 squares, otherwise it drops to the level around it.
+  // Each square takes the highest "floor" of any 2x2 pool that contains it.
+  const level = new Map();
+  for (let y = 0; y < ROWS - 3; y += 2) for (let x = 0; x < COLS - 3; x += 2) {
+    const square = [[x, y], [x + 2, y], [x, y + 2], [x + 2, y + 2]];
+    if (!square.every(([bx, by]) => keep.has(by * COLS + bx))) continue;
+    const floor = Math.min(...square.map(([bx, by]) => heights[by][bx]));
+    for (const [bx, by] of square) level.set(by * COLS + bx, Math.max(floor, level.get(by * COLS + bx) ?? 0));
+  }
+  for (const [key, h] of level) {
+    const x = key % COLS, y = Math.floor(key / COLS);
+    heights[y][x] = heights[y][x + 1] = heights[y + 1][x] = heights[y + 1][x + 1] = h;
   }
 
  const maxTowers = Math.max(6, Math.round(10 * area) & ~1);
