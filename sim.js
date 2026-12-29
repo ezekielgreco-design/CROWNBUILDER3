@@ -1,8 +1,10 @@
 // sim.js — Core Simulation, Defense Wave Director, Shop Reroll Economy, Card Buffs, Terrain Modifiers & AI
 import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, REROLL_BASE, TOWER_DEFS, AI_PROFILES, FAITH_MAX, parseSpellEffects, RES_INFO, SHARDS } from './data.js';
 import { mulberry32, shuffle, generateProceduralMap, ensurePortalTerrain } from './mapgen.js';
+import { stepEarth } from './earth.js';
 
 export const FAITH_DMG_PER = 0.01; // +1% unit damage per Faith
+const SKEL_EVERY = 5, SKEL_KILL_REQ = 5;
 
 const B_ADJ = new WeakMap();
 const B_RATES = new WeakMap();
@@ -28,7 +30,7 @@ function markFlowDirty(state, immediate = false) {
   state.flow.timer = immediate ? 0 : Math.min(state.flow.timer, 0.28);
 }
 
-function markTerrainDirty(state, immediate = false) {
+export function markTerrainDirty(state, immediate = false) {
   state._gridVer = (state._gridVer || 0) + 1;
   markFlowDirty(state, immediate);
 }
@@ -300,7 +302,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
   const { land, rocks, water, roads, heights, depths, veins, towers: rawTowers, props, crystals, p1: p1Start, p2: p2Start } = map;
 
   const mapRng = mulberry32(seed ^ 0x9e3779b9);
-  const shuffledBonuses = shuffle(Object.keys(TOWER_DEFS), mapRng);
+  const shuffledBonuses = shuffle(Object.keys(TOWER_DEFS).filter(k => k !== 'siege'), mapRng);
   const mapTowers = rawTowers.map((t, i) => {
     const bKey = shuffledBonuses[i % shuffledBonuses.length], td = TOWER_DEFS[bKey];
     return { id:i+1, gx:t.gx, gy:t.gy, w:t.w||4, h:t.h||4, rad:4, p1:false, p2:false, bonus:bKey, name:td.name, desc:td.desc };
@@ -323,6 +325,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
     gems: { 1: [], 2: [] },
     lumber: { 1: 0, 2: 0 }, lumberInc: { 1: 0, 2: 0 },
     towerBonus: { 1: 0, 2: 0 }, peaceful: { 1: false, 2: false }, drawMult: { 1: 1, 2: 1 },
+    skelTimer: { 1: 0, 2: 0 }, skelKills: { 1: 0, 2: 0 }, views: {},
     bonuses: {
       1:{ dmg:1, gold:1, siege:1, spawn:1, move:1, armor:0, hpMult:1, atkSpd:1, range:1, regen:0, drawSpd:1, overheal:0, bounty:1, thorns:0 },
       2:{ dmg:1, gold:1, siege:1, spawn:1, move:1, armor:0, hpMult:1, atkSpd:1, range:1, regen:0, drawSpd:1, overheal:0, bounty:1, thorns:0 }
@@ -938,6 +941,84 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
     }
   }
   return u;
+}
+
+function getSkeletonUnitId(data) {
+  if (data.UNITS.Skeleton) return 'Skeleton';
+  if (data.UNITS.skeleton) return 'skeleton';
+  return Object.keys(data.UNITS).find(k => k.toLowerCase() === 'skeleton') || null;
+}
+
+function pickSkeletonSpawnSpot(state, owner, flying = false) {
+  const view = owner === state.myId ? state.view : state.views?.[owner];
+  if (view && view.w > 0 && view.h > 0 && window.ART?.isoToGrid) {
+    const padX = view.w * 0.14, topPad = view.h * 0.16, botPad = view.h * 0.30;
+    const minX = view.x + padX, spanX = Math.max(20, view.w - padX * 2);
+    const minY = view.y + topPad, spanY = Math.max(20, view.h - topPad - botPad);
+    const elevPx = window.ART.ELEV_PX || 7;
+    for (let i = 0; i < 150; i++) {
+      const ix = minX + Math.random() * spanX, iy = minY + Math.random() * spanY;
+      let g = null;
+      if (state.heights) {
+        for (let z = MAX_HEIGHT; z >= 0; z--) {
+          const cand = window.ART.isoToGrid(ix, iy + z * elevPx);
+          const cgx = Math.floor(cand.gx), cgy = Math.floor(cand.gy);
+          if (cgx >= 0 && cgx < state.cols && cgy >= 0 && cgy < state.rows && state.land[cgy][cgx] && state.heights[cgy][cgx] === z) { g = cand; break; }
+        }
+      }
+      if (!g) g = window.ART.isoToGrid(ix, iy);
+      const gx = Math.floor(g.gx), gy = Math.floor(g.gy);
+      if (gx >= 4 && gx < state.cols - 4 && gy >= 4 && gy < state.rows - 4 &&
+          state.land[gy]?.[gx] && (flying || (!state.rocks[gy][gx] && !state.water[gy][gx])) &&
+          !getBldgAt(state, gx, gy) && !getTowerAt(state, gx, gy)) {
+        return { x: (gx + 0.5) * TILE, y: (gy + 0.5) * TILE };
+      }
+    }
+  }
+  const towers = state.mapTowers.filter(t => t.bonus === 'skeleton' && t[`p${owner}`]);
+  const bldgs = state.buildings.filter(b => b.owner === owner);
+  const ref = towers[Math.floor(Math.random() * towers.length)] || bldgs[Math.floor(Math.random() * bldgs.length)];
+  if (ref) {
+    for (let rad = 3; rad <= 24; rad++) {
+      for (let tries = 0; tries < 24; tries++) {
+        const ang = Math.random() * Math.PI * 2;
+        const gx = Math.round(ref.gx + ref.w / 2 + Math.cos(ang) * rad);
+        const gy = Math.round(ref.gy + ref.h / 2 + Math.sin(ang) * rad);
+        if (gx >= 4 && gx < state.cols - 4 && gy >= 4 && gy < state.rows - 4 &&
+            state.land[gy]?.[gx] && (flying || (!state.rocks[gy][gx] && !state.water[gy][gx])) &&
+            !getBldgAt(state, gx, gy) && !getTowerAt(state, gx, gy)) {
+          return { x: (gx + 0.5) * TILE, y: (gy + 0.5) * TILE };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function spawnMonumentSkeleton(data, state, owner) {
+  const unitId = getSkeletonUnitId(data);
+  if (!unitId) return false;
+  const spot = pickSkeletonSpawnSpot(state, owner, !!data.UNITS[unitId]?.flying);
+  if (!spot) return false;
+  const u = spawnUnit(data, state, owner, unitId, spot.x, spot.y, { dmgMult:1, armor:0 }, null, true);
+  if (!u) return false;
+  addRing(state, u.x, u.y, 1.4, '#c4b5fd');
+  sfxAt(state, 'spawn', u.x, u.y);
+  return true;
+}
+
+function stepSkeletonMonument(data, state, dt) {
+  state.skelTimer ||= { 1: 0, 2: 0 };
+  state.skelKills ||= { 1: 0, 2: 0 };
+  for (const ow of [1, 2]) {
+    const held = state.mapTowers.filter(t => t.bonus === 'skeleton' && t[`p${ow}`]).length;
+    if (!held) { state.skelTimer[ow] = 0; state.skelKills[ow] = 0; continue; }
+    state.skelTimer[ow] += dt * held;
+    while (state.skelTimer[ow] >= SKEL_EVERY) {
+      state.skelTimer[ow] -= SKEL_EVERY;
+      spawnMonumentSkeleton(data, state, ow);
+    }
+  }
 }
 
 function transformUnit(data, state, u, to) {
@@ -2278,7 +2359,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     for (const ow of [1, 2]) if ((ow === 1 && mt.p1) || (ow === 2 && mt.p2)) {
       tc[ow]++; const o = bns[ow];
       if (mt.bonus === 'dmg') o.dmg += 0.15; else if (mt.bonus === 'gold') o.gold += 0.20;
-      else if (mt.bonus === 'siege') o.siege += 0.25; else if (mt.bonus === 'speed') { o.spawn += 0.20; o.move += 0.15; }
+      else if (mt.bonus === 'siege') o.siege += 0.25;
       else if (mt.bonus === 'armor') { o.armor += 2; o.hpMult += 0.15; } else if (mt.bonus === 'atkspd') { o.atkSpd += 0.15; o.range += 0.15; }
       else if (mt.bonus === 'regen') o.regen += 3; else if (mt.bonus === 'draw') o.drawSpd += 0.10;
       else if (mt.bonus === 'overheal') o.overheal += 15; else if (mt.bonus === 'bounty') o.bounty += 0.50;
@@ -2286,6 +2367,8 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     }
   }
   state.towerBonus = tc; state.bonuses = bns;
+  stepEarth(state, dt);
+  stepSkeletonMonument(data, state, dt);
 
   if ((state.chestTimer -= dt) <= 0) {
     state.chestTimer = 60;
@@ -3153,6 +3236,16 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       if (u.escapedPortal) continue;
 
       const def = data.UNITS[u.unitId];
+      state.skelKills ||= { 1: 0, 2: 0 };
+      for (const ow of [1, 2]) {
+        const held = state.mapTowers.filter(t => t.bonus === 'skeleton' && t[`p${ow}`]).length;
+        if (!held) continue;
+        if (++state.skelKills[ow] >= SKEL_KILL_REQ) {
+          state.skelKills[ow] -= SKEL_KILL_REQ;
+          for (let k = 0; k < held; k++) spawnMonumentSkeleton(data, state, ow);
+        }
+      }
+
       if (u.isWave) {
         const g = Math.max(1, Math.round((u.isBoss ? 35 : (def?.titan ? 4 : 1)) * (bns[1]?.bounty || 1)));
         for (const ow of COOP ? [1, 2] : [1]) {
@@ -3297,4 +3390,3 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     }
   }
 }
-

@@ -27,7 +27,7 @@ export const TOWER_DEFS = {
   dmg:      { name:'War Obelisk',     desc:'+15% Damage for all troops.' },
   gold:     { name:'Gilded Monolith', desc:'+20% Gold Production.' },
   siege:    { name:'Siege Pillar',    desc:'+25% Damage vs Enemy Structures.' },
-  speed:    { name:'Chrono Spire',    desc:'+20% Spawn Speed & +15% Move Speed.' },
+  skeleton: { name:'Ossuary Spire',   desc:'Spawns a Skeleton every 5s and every 5 unit deaths.' },
   armor:    { name:'Iron Bastion',    desc:'+2 Armor & +15% Max HP for new troops.' },
   atkspd:   { name:'Astral Beacon',   desc:'+15% Attack Speed & +15% Ranged/Tower Range.' },
   regen:    { name:'Vitality Shrine', desc:'Regenerates +3 HP/s on all your units & buildings.' },
@@ -35,6 +35,7 @@ export const TOWER_DEFS = {
   overheal: { name:'Aegis Totem',     desc:'New troops spawn with +15 Shield (SHD).' },
   bounty:   { name:'Fortune Pillar',  desc:'+50% Gold from unit & wildlife kills.' },
   thorns:   { name:'Bramble Stone',   desc:'Buildings reflect 20% melee damage.' },
+  earth:    { name:'Earthshaper Stone', desc:'Grants a Raise or Crater gem every 20 seconds.' },
   valor:    { name:'Valor Monument',  desc:'+12% Damage & +10% Move Speed.' }
 };
 

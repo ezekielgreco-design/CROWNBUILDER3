@@ -1,6 +1,7 @@
 // render.js — Isometric World Renderer, Pruned Topological Sort, Sparse Sparkles, Glyph Atlas & Offscreen Alerts
 import { TILE, MAX_HEIGHT } from './data.js';
 import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
+import { earthCells } from './earth.js';
 
 function drawExplosion(ctx, ef, p, pt, ez) {
   const ART = window.ART, ELEV_PX = ART.ELEV_PX || 7;
@@ -716,6 +717,24 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       ctx.save(); if (gz) ctx.translate(0, -gz * ELEV_PX);
       ART.drawIsoEllipse(ctx, mouse.wx / TILE, mouse.wy / TILE, effRad / TILE, badUnit || c.kind === 'spell' ? 'rgba(251,113,133,0.18)' : 'rgba(103,232,249,0.16)', badUnit || c.kind === 'spell' ? '#fb7185' : '#67e8f9');
       ctx.restore();
+    }
+  }
+
+  // Earthshaper gem held over the map: the cubes it will move (red ones are skipped)
+  const eg = state.earthDrag;
+  if (eg?.over) {
+    const [fill, line] = eg.kind === 'raise' ? ['rgba(74,222,128,0.32)', '#4ade80'] : ['rgba(179,102,255,0.34)', '#b366ff'];
+    const cells = earthCells(state, eg.kind, mouse.wx, mouse.wy, eg.rot);
+    cells.sort((a, b) => (a.col + a.row) - (b.col + b.row));
+    for (const c of cells) {
+      ctx.save(); if (c.z) ctx.translate(0, -c.z * ELEV_PX);
+      ART.drawIsoPoly(ctx, c.col, c.row, 2, 2, c.ok ? fill : 'rgba(251,113,133,0.22)', c.ok ? line : '#fb7185', 1.5);
+      ctx.restore();
+    }
+    if (eg.hint && cells.length) {
+      const mids = cells.map(c => isoPos(c.col + 1, c.row + 1, c.z).x);
+      const low = Math.max(...cells.map(c => isoPos(c.col + 2, c.row + 2, c.z).y));
+      rotHintPos = { x: ((Math.min(...mids) + Math.max(...mids)) / 2 - cam.x) * cam.zoom, y: (low - cam.y) * cam.zoom + 12 };
     }
   }
 

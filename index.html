@@ -120,10 +120,12 @@
   }
   #hud-top { position:relative; }
   #gem-row { position:absolute; left:calc(100% + 10px); top:50%; translate:0 -50%; display:flex; gap:8px; }
+  #earth-row { position:absolute; right:calc(100% + 10px); top:50%; translate:0 -50%; display:flex; gap:8px; }
+  .earth-fallback { display:grid; place-items:center; width:48px; height:48px; font-size:34px; }
   .gem-stack { position:relative; width:48px; height:48px; pointer-events:auto; cursor:grab; touch-action:none; }
   .gem-stack i { position:absolute; left:0; bottom:0; }
   .gem-stack img, .gem-ghost img { display:block; width:48px; height:48px; object-fit:contain; image-rendering:pixelated; }
-  .gem-stack i > *, .gem-ghost > * { filter:drop-shadow(0 5px 4px rgba(0,0,0,0.65)); }
+  .gem-stack i > *, .gem-ghost > * { filter:drop-shadow(0 5px 0 rgba(0,0,0,0.35)); }
   .gem-stack i > * { animation:gem-bob 2.8s ease-in-out infinite alternate; will-change:transform; }
   .gem-stack:nth-child(2) i > * { animation-delay:-1.1s; }
   .gem-stack:nth-child(3) i > * { animation-delay:-2.3s; }
@@ -131,7 +133,8 @@
   .gem-stack:nth-child(5) i > * { animation-delay:-1.7s; }
   .gem-stack:nth-child(6) i > * { animation-delay:-2.8s; }
   .gem-stack:nth-child(7) i > * { animation-delay:-0.2s; }
-  .gem-stack.held { visibility:hidden; }
+  .gem-stack.held { opacity:0; }
+  .gem-stack.held i > * { animation:none; }
   .gem-stack { rotate:calc(var(--lean, 0deg) * var(--give, 1)); translate:var(--drag-x, 0px) var(--drag-y, 0px); }
   .gem-stack:nth-child(odd) { --give:0.82; }
   .gem-stack:nth-child(even) { --give:1.15; }
@@ -500,6 +503,7 @@
     <button id="b-shop"><span data-icon="gold"></span> Shop</button>
   </div>
     <div id="gem-row"></div>
+    <div id="earth-row"></div>
   </div>
   <div id="hand-row"></div>
 </div>
@@ -604,7 +608,5 @@
 <script>
   if (matchMedia('(hover: none) and (pointer: coarse)').matches) document.getElementById('mobile-warn').style.display = 'flex';
 </script>
-<div style="position:fixed; inset:0; z-index:2147483647; pointer-events:none;
-  background:rgb(134.53, 248.98, 251.26); opacity:0.08;"></div>
 </body>
 </html>

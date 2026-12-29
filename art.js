@@ -784,15 +784,17 @@ window.ART = (() => {
     const me = LOCAL_OWNER === 1 ? mt.p1 : mt.p2;
     const op = LOCAL_OWNER === 1 ? mt.p2 : mt.p1;
     const rad = mt.rad || 4, both = me && op;
-    const fill = both ? 'rgba(196,181,253,0.14)' : (me ? 'rgba(56,189,248,0.14)' : (op ? 'rgba(251,113,133,0.14)' : 'rgba(245,196,81,0.08)'));
-    const stroke = both ? '#c4b5fd' : (me ? '#38bdf8' : (op ? '#fb7185' : 'rgba(245,196,81,0.45)'));
+    const fill = both ? 'rgba(196,181,253,0.14)' : (me ? 'rgba(56,189,248,0.14)' : (op ? 'rgba(251,113,133,0.14)' : 'rgba(255,255,255,0.08)'));
+    const stroke = both ? '#c4b5fd' : (me ? '#38bdf8' : (op ? '#fb7185' : 'rgba(255,255,255,0.45)'));
     drawIsoPoly(g, mt.gx - rad, mt.gy - rad, mt.w + rad * 2, mt.h + rad * 2, fill, stroke, 1.5);
 
     const p = gridToIso(mt.gx + mt.w / 2, mt.gy + mt.h / 2);
-    if (hasImg('maptower')) {
-      const im = IMG.maptower, sPt = gridToIso(mt.gx + mt.w, mt.gy + mt.h);
+    const customKey = mt.sprite || (mt.bonus ? `maptower_${mt.bonus}` : null);
+    const spriteKey = (customKey && hasImg(customKey)) ? customKey : 'maptower';
+    if (hasImg(spriteKey)) {
+      const im = IMG[spriteKey], sPt = gridToIso(mt.gx + mt.w, mt.gy + mt.h);
       const w = (mt.w + mt.h) * (ISO_W / 2) * 1.04, h = w * (im.naturalHeight / im.naturalWidth);
-      drawImgResampled(g, im, p.x - w / 2, sPt.y - h + 2, w, h, 'maptower', zoom, true);
+      drawImgResampled(g, im, p.x - w / 2, sPt.y - h + 2, w, h, spriteKey, zoom, true);
       return;
     }
     drawIsoBox(g, mt.gx + 0.7, mt.gy + 0.7, mt.w - 1.4, mt.h - 1.4, 48, '#647d99', '#314257', '#445973', '#1d2836');

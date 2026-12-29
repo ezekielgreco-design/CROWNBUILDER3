@@ -10,6 +10,8 @@
   const spread = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
 
   function start(e) {
+    // while an Earthshaper gem is held, another finger only rotates it
+    if (document.querySelector('.earth-ghost')) { e.preventDefault(); return; }
     // second finger while holding a card rotates a building
     if (g?.mode === 'card') {
       e.preventDefault();

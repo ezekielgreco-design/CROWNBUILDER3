@@ -257,7 +257,7 @@ export function generateProceduralMap(seed, COLS = 262, ROWS = 216, gameMode = '
     heights[y][x] = heights[y][x + 1] = heights[y + 1][x] = heights[y + 1][x + 1] = h;
   }
 
- const maxTowers = Math.max(6, Math.round(10 * area) & ~1);
+  const maxTowers = Math.max(6, Math.round(10 * area) & ~1);
   const towers = [];
   const p1Boxes = gameMode === 'defense'
     ? [[p1Start.gx + 8, p1Start.gy - 2, 3, 3], [p1Start.gx + 10, p1Start.gy - 10, 3, 3], [p1Start.gx + 14, p1Start.gy + 4, 2, 2]]
@@ -267,30 +267,30 @@ export function generateProceduralMap(seed, COLS = 262, ROWS = 216, gameMode = '
     : [[p2Start.gx, p2Start.gy, 3, 3], [p2Start.gx + 5, p2Start.gy - 8, 3, 3], [p2Start.gx - 6, p2Start.gy + 1, 2, 2]];
   const starterBoxes = [...p1Boxes, ...p2Boxes];
   const nearStarterBldg = (gx, gy, pad = 5) => starterBoxes.some(([bx, by, bw, bh]) =>
-    gx <= bx + bw - 1 + pad && gx + 3 >= bx - pad && gy <= by + bh - 1 + pad && gy + 3 >= by - pad
+    gx <= bx + bw - 1 + pad && gx + 5 >= bx - pad && gy <= by + bh - 1 + pad && gy + 5 >= by - pad
   );
 
   const towerOk = (gx, gy, minBaseDist = 26) => {
-    if (gx < 10 || gx >= COLS - 14 || gy < 10 || gy >= ROWS - 14) return false;
-    if (Math.hypot(gx - p1Start.gx, gy - p1Start.gy) < minBaseDist || Math.hypot(gx - p2Start.gx, gy - p2Start.gy) < minBaseDist) return false;
+    if (gx < 10 || gx >= COLS - 16 || gy < 10 || gy >= ROWS - 16) return false;
+    if (Math.hypot(gx + 3 - p1Start.gx, gy + 3 - p1Start.gy) < minBaseDist || Math.hypot(gx + 3 - p2Start.gx, gy + 3 - p2Start.gy) < minBaseDist) return false;
     if (nearStarterBldg(gx, gy, 5)) return false;
-    if (nearCrystalTile(gx, gy, 8)) return false;
+    if (nearCrystalTile(gx, gy, 8) || nearCrystalTile(gx + 5, gy + 5, 8)) return false;
     if (towers.some(t => Math.hypot(t.gx - gx, t.gy - gy) < 28)) return false;
     const baseH = heights[gy][gx];
-    for (let y = gy; y < gy + 4; y++) for (let x = gx; x < gx + 4; x++) {
+    for (let y = gy; y < gy + 6; y++) for (let x = gx; x < gx + 6; x++) {
       if (!land[y][x] || water[y][x] || roads[y][x] || heights[y][x] !== baseH) return false;
     }
     let validRing = 0;
-    for (let y = gy - 4; y < gy + 8; y++) for (let x = gx - 4; x < gx + 8; x++) {
-      if (x >= gx && x < gx + 4 && y >= gy && y < gy + 4) continue;
+    for (let y = gy - 4; y < gy + 10; y++) for (let x = gx - 4; x < gx + 10; x++) {
+      if (x >= gx && x < gx + 6 && y >= gy && y < gy + 6) continue;
       if (land[y]?.[x] && !water[y][x] && !rocks[y][x] && heights[y][x] === baseH) validRing++;
     }
-    return validRing >= 103;
+    return validRing >= 128;
   };
   const addTowerPair = (gx, gy) => {
-    const mx = COLS - 4 - gx, my = ROWS - 4 - gy;
+    const mx = COLS - 6 - gx, my = ROWS - 6 - gy;
     if (!towerOk(gx, gy) || Math.hypot(gx - mx, gy - my) < 26) return false;
-    towers.push({ gx, gy, w:4, h:4 }, { gx:mx, gy:my, w:4, h:4 });
+    towers.push({ gx, gy, w:6, h:6 }, { gx:mx, gy:my, w:6, h:6 });
     return true;
   };
 
@@ -301,33 +301,33 @@ export function generateProceduralMap(seed, COLS = 262, ROWS = 216, gameMode = '
       const dist = Math.hypot(dx, dy);
       if (dist < 10 || dist > 19) continue;
       if (Math.abs(dx - dy - 4) > 16 || Math.abs(dx + dy) > 14) continue;
-      const gx = p1Start.gx + dx - 2, gy = p1Start.gy + dy - 2;
+      const gx = p1Start.gx + dx - 3, gy = p1Start.gy + dy - 3;
       cands.push({ gx, gy, score: Math.abs(dist - 14) + rng() * 1.5 });
     }
     cands.sort((a, b) => a.score - b.score);
     for (const c of cands) {
-      const mx = COLS - 4 - c.gx, my = ROWS - 4 - c.gy;
+      const mx = COLS - 6 - c.gx, my = ROWS - 6 - c.gy;
       if (towerOk(c.gx, c.gy, 9) && towerOk(mx, my, 9) && Math.hypot(c.gx - mx, c.gy - my) >= 26) {
-        towers.push({ gx: c.gx, gy: c.gy, w:4, h:4 }, { gx: mx, gy: my, w:4, h:4 });
+        towers.push({ gx: c.gx, gy: c.gy, w:6, h:6 }, { gx: mx, gy: my, w:6, h:6 });
         return;
       }
     }
-    const fx = Math.max(12, Math.min(COLS - 16, p1Start.gx + (gameMode === 'defense' ? 4 : 6)));
-    const fy = Math.max(12, Math.min(ROWS - 16, p1Start.gy + (gameMode === 'defense' ? 10 : -12)));
-    for (const [tx, ty] of [[fx, fy], [COLS - 4 - fx, ROWS - 4 - fy]]) {
-      for (let y = ty - 4; y < ty + 8; y++) for (let x = tx - 4; x < tx + 8; x++) {
+    const fx = Math.max(12, Math.min(COLS - 18, p1Start.gx + (gameMode === 'defense' ? 4 : 6)));
+    const fy = Math.max(12, Math.min(ROWS - 18, p1Start.gy + (gameMode === 'defense' ? 10 : -12)));
+    for (const [tx, ty] of [[fx, fy], [COLS - 6 - fx, ROWS - 6 - fy]]) {
+      for (let y = ty - 4; y < ty + 10; y++) for (let x = tx - 4; x < tx + 10; x++) {
         if (y >= 2 && y < ROWS - 2 && x >= 2 && x < COLS - 2) {
           land[y][x] = true; water[y][x] = false; heights[y][x] = 2; depths[y][x] = 2;
-          if (x >= tx && x < tx + 4 && y >= ty && y < ty + 4) roads[y][x] = false;
+          if (x >= tx && x < tx + 6 && y >= ty && y < ty + 6) roads[y][x] = false;
         }
       }
-      towers.push({ gx: tx, gy: ty, w:4, h:4 });
+      towers.push({ gx: tx, gy: ty, w:6, h:6 });
     }
   };
   addStarterTowerPair();
 
-  for (const isl of islands.slice(0, 1)) addTowerPair(OX + isl.mx * MC - 2, OY + isl.my * MC - 2);
-  for (let tries = 0; tries < 280 && towers.length < maxTowers; tries++) addTowerPair(14 + Math.floor(rng() * (COLS / 2 - 14)), 14 + Math.floor(rng() * (ROWS - 28)));
+  for (const isl of islands.slice(0, 1)) addTowerPair(OX + isl.mx * MC - 3, OY + isl.my * MC - 3);
+  for (let tries = 0; tries < 280 && towers.length < maxTowers; tries++) addTowerPair(14 + Math.floor(rng() * (COLS / 2 - 16)), 14 + Math.floor(rng() * (ROWS - 30)));
 
   const maxVeins = Math.max(8, Math.round(16 * area) & ~1);
   const veins = [];
@@ -335,7 +335,7 @@ export function generateProceduralMap(seed, COLS = 262, ROWS = 216, gameMode = '
     if (gx < 8 || gx >= COLS - 12 || gy < 8 || gy >= ROWS - 12) return false;
     if (Math.hypot(gx - p1Start.gx, gy - p1Start.gy) < 12 || Math.hypot(gx - p2Start.gx, gy - p2Start.gy) < 12) return false;
     if (nearCrystalTile(gx, gy, 5)) return false;
-    if (towers.some(t => gx <= t.gx + 7 && gx + 3 >= t.gx - 4 && gy <= t.gy + 7 && gy + 3 >= t.gy - 4)) return false;
+    if (towers.some(t => gx <= t.gx + t.w + 3 && gx + 3 >= t.gx - 4 && gy <= t.gy + t.h + 3 && gy + 3 >= t.gy - 4)) return false;
     if (veins.some(v => Math.hypot(v.gx - gx, v.gy - gy) < 22)) return false;
     const baseH = heights[gy + 1][gx + 1];
     for (let y = gy - 1; y < gy + 4; y++) for (let x = gx - 1; x < gx + 4; x++) {

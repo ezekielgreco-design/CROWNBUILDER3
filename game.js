@@ -8,6 +8,7 @@ import {
 } from './sim.js';
 import { encodeWorld, decodeWorld } from './share.js';
 import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
+import { castEarth, moveEarth } from './earth.js';
 import { castGem, moveGem, bldgRates, isTroopSpawner, setRallyPoint } from './sim.js';
 import { isoToGridH, draw } from './render.js';
 
@@ -17,6 +18,9 @@ try { ditherMode = Number(localStorage.getItem('dither')) || 0; } catch {}
 ctx.setDither?.(ditherMode);
 if (ctx?.dropTexture && window.ART?.setTextureDropper) window.ART.setTextureDropper(ctx.dropTexture);
 const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
+
+const REF_W = 1788, REF_H = 1283;
+let uiScale = 1;
 
 let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'defense';
 let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:2.1 }, speedMult = 1, paused = false;
@@ -48,7 +52,7 @@ for (const type of ['building', 'unit', 'spell']) {
 let needResize = true, lastTopH = -1;
 window.addEventListener('resize', () => { needResize = true; });
 function updateTopInset() {
-  const topH = document.getElementById('topbar').offsetHeight;
+  const topH = Math.ceil(document.getElementById('topbar').getBoundingClientRect().height);
   if (topH !== lastTopH) {
     lastTopH = topH;
     window.TOP_INSET = topH;
@@ -58,11 +62,17 @@ function updateTopInset() {
 function resizeCanvas() {
   if (!needResize) return false;
   needResize = false;
-  updateTopInset();
   const wrap = document.getElementById('wrap');
   const dpr = 1;
   cvs.style.imageRendering = Number.isInteger(window.devicePixelRatio) ? 'pixelated' : 'auto';
   viewW = wrap.clientWidth || 1200; viewH = wrap.clientHeight || 600;
+  const prevScale = uiScale;
+  uiScale = Math.max(0.45, Math.min(viewW / REF_W, viewH / REF_H));
+  document.documentElement.style.setProperty('--ui', uiScale.toFixed(4));
+  if (prevScale && uiScale !== prevScale) {
+    cam.zoom = Math.max(1.3 * uiScale, Math.min(3.8 * uiScale, cam.zoom * (uiScale / prevScale)));
+  }
+  updateTopInset();
   const pw = Math.round(viewW * dpr), ph = Math.round(viewH * dpr);
   if (cvs.width !== pw || cvs.height !== ph) { cvs.width = pw; cvs.height = ph; return true; }
   return false;
@@ -113,13 +123,14 @@ function flyDrawAnim(cid) {
   const rowEl = document.getElementById('hand-row').getBoundingClientRect();
   const ps = state.p[state.myId], left = ps.hl || 0, right = ps.hand.length - left;
   const mid = window.innerWidth / 2, toLeft = left >= right;
-  const tx = Math.max(6, Math.min(window.innerWidth - 150, toLeft ? mid - left * 150 : mid + (right - 1) * 150));
+  const tx = Math.max(6, Math.min(window.innerWidth - 150 * uiScale, toLeft ? mid - left * 150 * uiScale : mid + (right - 1) * 150 * uiScale));
   const el = document.createElement('div');
   el.className = 'fly-card';
   el.innerHTML = `<div style="color:var(--cyn)">DRAW</div><div>${c.name}</div>`;
-  el.style.left = side.left + 'px'; el.style.top = (side.top - 30) + 'px';
+  const sy = side.top - 30 * uiScale;
+  el.style.left = side.left + 'px'; el.style.top = sy + 'px';
   document.body.appendChild(el);
-  requestAnimationFrame(() => { el.style.transform = `translate(${tx - side.left}px, ${rowEl.top - (side.top - 30) + 20}px) scale(0.95)`; el.style.opacity = '0.2'; });
+  requestAnimationFrame(() => { el.style.transform = `translate(${tx - side.left}px, ${rowEl.top - sy + 20 * uiScale}px) scale(${(0.95 * uiScale).toFixed(4)})`; el.style.opacity = '0.2'; });
   setTimeout(() => el.remove(), 560);
 }
 
@@ -239,7 +250,7 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
 
   worldSz = window.ART.getWorldSize(state.cols, state.rows);
   needResize = true;
-  resizeCanvas(); cam.zoom = 2.1;
+  resizeCanvas(); cam.zoom = 2.1 * uiScale;
   const anchor = state.myId === 1 || state.coop ? state.p1Start : state.p2Start;
   const p0 = isoPos(anchor.gx + 2, anchor.gy + 2, getHeight(state, anchor.gx + 2, anchor.gy + 2));
   cam.x = p0.x - (viewW / cam.zoom) * (state.myId === 1 ? 0.35 : 0.65);
@@ -471,11 +482,11 @@ function animateHeld(now) {
   held.last = now;
   held.x += (held.tx - held.x) * ease;
   held.y += (held.ty - held.y) * ease;
-  const swing = Math.max(-14, Math.min(14, (held.tx - held.x) * 0.16));
+  const swing = Math.max(-14, Math.min(14, (held.tx - held.x) * 0.16 / uiScale));
   const wiggle = still ? 0 : Math.sin(now / 110) * 2;
   fl.style.left = held.x + 'px';
   fl.style.top = held.y + 'px';
-  fl.style.transform = `translate(-50%, -62%) scale(1.04) rotate(${held.lean + swing + wiggle}deg)`;
+  fl.style.transform = `translate(-50%, -62%) scale(${(1.04 * uiScale).toFixed(4)}) rotate(${held.lean + swing + wiggle}deg)`;
   held.raf = requestAnimationFrame(animateHeld);
 }
 
@@ -504,8 +515,8 @@ function showFloatingReorderCard(c, cx, cy) {
 function tetherCard(c, cx) {
   const hand = document.getElementById('hand-row').getBoundingClientRect();
   const x = Math.max(hand.left, Math.min(hand.right, cx));
-  showFloatingReorderCard(c, x, hand.top - 10);
-  held.lean = Math.max(-8, Math.min(8, (cx - x) / 12 + (cx - (hand.left + hand.right) / 2) / 60));
+  showFloatingReorderCard(c, x, hand.top - 10 * uiScale);
+  held.lean = Math.max(-8, Math.min(8, (cx - x) / (12 * uiScale) + (cx - (hand.left + hand.right) / 2) / (60 * uiScale)));
 }
 
 function gemPopup(ps) {
@@ -520,14 +531,14 @@ function gemPopup(ps) {
   icon.onerror = () => icon.replaceWith('Gems');
   icon.src = 'assets/gem.png';
   el.appendChild(icon);
-  el.style.left = `${bar.left + bar.width / 2 + (Math.random() - 0.5) * 20}px`;
-  el.style.top = `${bar.top - 52}px`;
+  el.style.left = `${bar.left + bar.width / 2 + (Math.random() - 0.5) * 20 * uiScale}px`;
+  el.style.top = `${bar.top - 52 * uiScale}px`;
   el.onanimationend = () => el.remove();
   document.body.appendChild(el);
 }
 
 function moveGhost(cx, cy) {
-  const g = document.getElementById('ghost'); g.style.left = (cx - 65) + 'px'; g.style.top = (cy - 24) + 'px';
+  const g = document.getElementById('ghost'); g.style.left = (cx - 65 * uiScale) + 'px'; g.style.top = (cy - 24 * uiScale) + 'px';
   const r = cvs.getBoundingClientRect();
   g.classList.toggle('map', cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom);
 }
@@ -693,8 +704,9 @@ function positionBldgPanel(b) {
   const pt = isoPos(b.gx + b.w / 2, b.gy + b.h / 2, getHeight(state, b.gx, b.gy));
   const sx = r.left + (pt.x - cam.x) * cam.zoom;
   const sy = r.top + (pt.y - cam.y) * cam.zoom;
-  const pw = panel.offsetWidth || 220, ph = panel.offsetHeight || 110;
-  panel.style.left = Math.max(8, Math.min(window.innerWidth - pw - 8, Math.round(sx + 24))) + 'px';
+  const pr = panel.getBoundingClientRect();
+  const pw = pr.width || 220 * uiScale, ph = pr.height || 110 * uiScale;
+  panel.style.left = Math.max(8, Math.min(window.innerWidth - pw - 8, Math.round(sx + 24 * uiScale))) + 'px';
   panel.style.top = Math.max(8, Math.min(window.innerHeight - ph - 8, Math.round(sy - ph * 0.5))) + 'px';
 }
 
@@ -807,10 +819,10 @@ function showTooltip(e) {
     hoveredFriendly = false; showUnitHoverHint = false;
     tip.innerHTML = html;
     tip.style.display = 'block';
-    const r = cardEl.getBoundingClientRect();
-    const above = r.top - tip.offsetHeight - 14;
-    const top = above >= 8 ? above : Math.min(r.bottom + 8, window.innerHeight - tip.offsetHeight - 8);
-    tip.style.left = Math.max(8, Math.min(window.innerWidth - tip.offsetWidth - 8, r.left + r.width / 2 - tip.offsetWidth / 2)) + 'px';
+    const r = cardEl.getBoundingClientRect(), tr = tip.getBoundingClientRect();
+    const above = r.top - tr.height - 14 * uiScale;
+    const top = above >= 8 ? above : Math.min(r.bottom + 8 * uiScale, window.innerHeight - tr.height - 8);
+    tip.style.left = Math.max(8, Math.min(window.innerWidth - tr.width - 8, r.left + r.width / 2 - tr.width / 2)) + 'px';
     tip.style.top = Math.max(8, top) + 'px';
     return;
   }
@@ -818,9 +830,10 @@ function showTooltip(e) {
   if (pill && !dragCard && !shopOpen && !chestOpen) {
     hoveredFriendly = false; showUnitHoverHint = false;
     tip.style.display = 'block';
-    tip.style.left = Math.min(window.innerWidth - 280, Math.max(8, e.clientX + 10)) + 'px';
-    tip.style.top = (e.clientY + 18) + 'px';
     tip.textContent = pill.dataset.tip;
+    const tr = tip.getBoundingClientRect();
+    tip.style.left = Math.min(window.innerWidth - tr.width - 8, Math.max(8, e.clientX + 10 * uiScale)) + 'px';
+    tip.style.top = Math.min(window.innerHeight - tr.height - 8, e.clientY + 18 * uiScale) + 'px';
     return;
   }
   if (!state || e.target !== cvs || dragCard || mouse.dragging || rightDrag?.moved || shopOpen || chestOpen) {
@@ -831,9 +844,10 @@ function showTooltip(e) {
 
   const placeTip = (html) => {
     tip.style.display = 'block';
-    tip.style.left = Math.min(window.innerWidth - 280, e.clientX + 12) + 'px';
-    tip.style.top = Math.max(8, e.clientY - 10) + 'px';
     tip.innerHTML = html;
+    const tr = tip.getBoundingClientRect();
+    tip.style.left = Math.min(window.innerWidth - tr.width - 8, e.clientX + 12 * uiScale) + 'px';
+    tip.style.top = Math.max(8, Math.min(window.innerHeight - tr.height - 8, e.clientY - 10 * uiScale)) + 'px';
   };
 
   const hit = pickTarget({ unit: () => true, chest: true, bldg: () => true, prop: true });
@@ -977,7 +991,7 @@ cvs.addEventListener('wheel', e => {
   if (!state) return;
   e.preventDefault(); updateCoords(e);
   const ixB = mouse.ix, iyB = mouse.iy;
-  cam.zoom = Math.max(1.3, Math.min(3.8, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
+  cam.zoom = Math.max(1.3 * uiScale, Math.min(3.8 * uiScale, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
   cam.x = ixB - mouse.sx / cam.zoom; cam.y = iyB - mouse.sy / cam.zoom; clampCam();
 }, { passive: false });
 
@@ -999,7 +1013,7 @@ window.addEventListener('mousemove', e => {
     }
     if (dragCard.started) {
       const hr = document.getElementById('hand-row'), hrRect = hr.getBoundingClientRect();
-      const inHandZone = e.clientY >= hrRect.top - 24 && e.clientX >= hrRect.left - 45 && e.clientX <= hrRect.right + 45;
+      const inHandZone = e.clientY >= hrRect.top - 24 * uiScale && e.clientX >= hrRect.left - 45 * uiScale && e.clientX <= hrRect.right + 45 * uiScale;
       const c = data.CARDS[dragCard.id];
       if (inHandZone) {
         dragCard.mode = 'reorder';
@@ -1010,7 +1024,7 @@ window.addEventListener('mousemove', e => {
         const cards = [...hr.children];
         let targetIdx = dragCard.curIdx;
         for (let i = 0; i < cards.length; i++) {
-          const el = cards[i], mid = el.offsetParent.getBoundingClientRect().left + el.offsetLeft - hr.scrollLeft + el.offsetWidth / 2;
+          const el = cards[i], er = el.getBoundingClientRect(), mid = er.left + er.width / 2;
           if (i < dragCard.curIdx && e.clientX < mid) { targetIdx = i; break; }
           if (i > dragCard.curIdx && e.clientX > mid) targetIdx = i;
         }
@@ -1321,6 +1335,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Space') {
     e.preventDefault();
     if (!e.repeat) {
+      if (state?.earthDrag) { state.earthDrag.rot ^= 1; return; }
       if (rotateHeldBuilding()) return;
       if (shopOpen) rerollShop();
     }
@@ -1404,6 +1419,7 @@ function tickFrame(dt) {
     stepCam(dt);
     if (state) state.view = { x: cam.x, y: cam.y, w: viewW / cam.zoom, h: viewH / cam.zoom };
     if (state.pvpMode === 'host' && state.over && (pingT += dt) >= 3.0) { pingT = 0; window.NET.send({ type:'PING' }); }
+    if (state.pvpMode === 'guest' && !state.over && (snapTimer -= dt) <= 0) { snapTimer = 0.25; window.NET?.send({ type:'VIEW', v: state.view }, true); }
     if (chestOpen && state.pvpMode && (chestAutoTimer -= dt) <= 0) { chestOpen = false; document.getElementById('chest-modal').style.display = 'none'; }
     if (paused || (!state.pvpMode && (chestOpen || shopOpen)) || state.over) return;
     stepSimulation(data, state, ui, dt, speedMult);
@@ -1436,11 +1452,13 @@ function swayHand(dt) {
   sway.sL = l; sway.sX = x; sway.sY = y;
   const hr = document.getElementById('hand-row'), gr = document.getElementById('gem-row');
   hr.style.setProperty('--lean', l); hr.style.setProperty('--drag-x', x); hr.style.setProperty('--drag-y', y);
-  gr.style.setProperty('--lean', l); gr.style.setProperty('--drag-x', x); gr.style.setProperty('--drag-y', y);
+  for (const el of [gr, document.getElementById('earth-row')]) { el.style.setProperty('--lean', l); el.style.setProperty('--drag-x', x); el.style.setProperty('--drag-y', y); }
 }
 
 function drawFrame() {
-  if (resizeCanvas()) clampCam();
+  if (resizeCanvas()) { clampCam(); layoutHand(); }
+  const eg = state.earthDrag; // keep the preview under the cursor while the camera moves
+  if (eg?.over) updateCoords({ clientX: eg.x, clientY: eg.y });
   try {
     ctx.begin?.();
     draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH, dragCard, mouse, paused, lastErr, selBldgId: selectedBldgId ?? rangeBldgId, rally: { selId: selectedBldgId ?? rangeBldgId, dragId: rallyDrag?.active ? rallyDrag.id : null, flash: rallyFlash } });
@@ -1452,6 +1470,97 @@ function drawFrame() {
     ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left';
     ctx.fillText('DRAW ERR: ' + lastErr, 24, 35); ctx.flush?.();
   }
+}
+
+// Holding a gem suppresses the normal mouse events, so right-drag panning is handled here
+let heldPan = null;
+function panWhileHeld(ev) {
+  if (ev.pointerType !== 'mouse' || !(ev.buttons & 2)) { heldPan = null; return; }
+  if (heldPan) {
+    cam.x -= (ev.clientX - heldPan.x) / cam.zoom; cam.y -= (ev.clientY - heldPan.y) / cam.zoom;
+    clampCam(); recentreHand();
+  }
+  heldPan = { x: ev.clientX, y: ev.clientY };
+}
+// with the right button still down, letting go of the left arrives as a move, not a pointerup
+const leftReleased = ev => ev.pointerType === 'mouse' && !(ev.buttons & 1);
+const noMenu = ev => ev.preventDefault();
+
+let earthSig = '', earthRot = 0, earthHeld = null;
+function earthIcon(kind) {
+  const img = new Image();
+  img.draggable = false; img.alt = `${kind} gem`;
+  img.onerror = () => {
+    const s = document.createElement('span');
+    s.className = 'earth-fallback'; s.textContent = kind === 'raise' ? '▲' : '▼';
+    s.style.color = kind === 'raise' ? '#4ade80' : '#b366ff';
+    img.replaceWith(s);
+  };
+  img.src = `assets/${kind}gem.png`;
+  return img;
+}
+function renderEarth() {
+  const gems = state.earth?.[state.myId] || [], sig = JSON.stringify([gems, earthHeld]);
+  if (sig === earthSig) return;
+  earthSig = sig;
+  document.getElementById('earth-row').replaceChildren(...gems.map((kind, idx) => {
+    const el = document.createElement('div'), wrap = document.createElement('i');
+    el.className = idx === earthHeld ? 'gem-stack held' : 'gem-stack';
+    el.title = `${kind === 'raise' ? 'Raise' : 'Crater'} gem: drag onto the map, Space rotates`;
+    wrap.appendChild(earthIcon(kind)); el.appendChild(wrap);
+    el.onpointerdown = e => dragEarth(e, kind, idx);
+    return el;
+  }));
+}
+function glideEarth(from, to) {
+  const els = document.getElementById('earth-row').children;
+  const step = from < to ? 1 : -1;
+  for (let i = from; i !== to; i += step) els[i]?.animate(
+    [{ transform:`translateX(${step * 56}px)` }, { transform:'translateX(0px)' }],
+    { duration:GLIDE_MS, easing:'cubic-bezier(0.33, 1, 0.68, 1)', composite:'add' });
+}
+function dragEarth(e, kind, idx) {
+  if (e.button !== 0 || state.over || state.earthDrag) return;
+  e.preventDefault();
+  const id = e.pointerId, drag = state.earthDrag = { kind, rot: earthRot, over: false, hint: rotateHintCount++ < 25 }; // same limit as buildings
+  const ghost = document.createElement('div');
+  ghost.className = 'gem-ghost earth-ghost'; ghost.appendChild(earthIcon(kind));
+  document.body.appendChild(ghost);
+  const move = ev => {
+    if (ev.pointerId !== id) return;
+    panWhileHeld(ev);
+    ghost.style.left = `${ev.clientX}px`; ghost.style.top = `${ev.clientY}px`;
+    drag.x = ev.clientX; drag.y = ev.clientY;
+    const row = document.getElementById('earth-row'), r = row.getBoundingClientRect();
+    const onTray = ev.clientX >= r.left - 8 * uiScale && ev.clientX <= r.right + 8 * uiScale && ev.clientY >= r.top - 8 * uiScale && ev.clientY <= r.bottom + 8 * uiScale;
+    drag.over = !onTray && document.elementFromPoint(ev.clientX, ev.clientY) === cvs;
+    if (drag.over) updateCoords(ev);
+    if (earthHeld !== null && ev.clientX >= r.left - 40 * uiScale && ev.clientX <= r.right + 20 * uiScale && ev.clientY >= r.top - 40 * uiScale && ev.clientY <= r.bottom + 40 * uiScale) {
+      const from = earthHeld, to = Math.max(0, Math.min(row.children.length - 1, Math.floor((ev.clientX - r.left + 4 * uiScale) / (56 * uiScale))));
+      if (moveEarth(state, state.myId, from, to)) {
+        earthHeld = to; renderEarth(); glideEarth(from, to);
+      }
+    }
+  };
+  const tap = ev => { if (ev.pointerId !== id) drag.rot ^= 1; }; // second finger rotates
+  const track = ev => { if (ev.pointerId === id && leftReleased(ev)) end(ev); else move(ev); };
+  const end = ev => {
+    if (ev.pointerId !== id) return;
+    move(ev);
+    for (const [t, f] of [['pointermove', track], ['pointerdown', tap], ['pointerup', end], ['pointercancel', end], ['contextmenu', noMenu]]) window.removeEventListener(t, f);
+    heldPan = null;
+    ghost.remove();
+    const at = earthHeld;
+    earthHeld = null; earthRot = drag.rot; state.earthDrag = null; renderEarth();
+    if (state.pvpMode === 'guest' && at !== idx) window.NET.send({ type:'EARTH_ORDER', from:idx, to:at });
+    if (ev.type === 'pointercancel' || state.over || !drag.over) return;
+    if (state.pvpMode === 'guest') window.NET.send({ type:'EARTH', kind, idx:at, rot:drag.rot, wx:Math.round(mouse.wx), wy:Math.round(mouse.wy) });
+    else castEarth(state, state.myId, kind, mouse.wx, mouse.wy, drag.rot, at);
+    renderEarth();
+  };
+  earthHeld = idx; renderEarth();
+  for (const [t, f] of [['pointermove', track], ['pointerdown', tap], ['pointerup', end], ['pointercancel', end], ['contextmenu', noMenu]]) window.addEventListener(t, f);
+  move(e);
 }
 
 let gemSig = '', gemHeld = null;
@@ -1497,23 +1606,29 @@ function dragGem(e, type, start) {
   ghost.className = 'gem-ghost'; ghost.appendChild(gemIcon(type));
   document.body.appendChild(ghost);
   const move = ev => {
+    panWhileHeld(ev);
     ghost.style.left = `${ev.clientX}px`; ghost.style.top = `${ev.clientY}px`;
     if (gemHeld === null) return;
     const row = document.getElementById('gem-row'), r = row.getBoundingClientRect();
-    if (ev.clientX < r.left - 40 || ev.clientX > r.right + 60 || ev.clientY < r.top - 40 || ev.clientY > r.bottom + 40) return;
-    const from = gemHeld, to = Math.max(0, Math.min(row.children.length - 1, Math.floor((ev.clientX - r.left + 4) / 56)));
+    if (ev.clientX < r.left - 40 * uiScale || ev.clientX > r.right + 60 * uiScale || ev.clientY < r.top - 40 * uiScale || ev.clientY > r.bottom + 40 * uiScale) return;
+    const from = gemHeld, to = Math.max(0, Math.min(row.children.length - 1, Math.floor((ev.clientX - r.left + 4 * uiScale) / (56 * uiScale))));
     if (!moveGem(state, state.myId, from, to)) return;
     gemHeld = to; renderGems(); glideGems(from, to);
   };
+  const track = ev => { if (leftReleased(ev)) end(ev); else move(ev); };
   const end = ev => {
-    window.removeEventListener('pointermove', move);
+    window.removeEventListener('contextmenu', noMenu);
+    heldPan = null;
+    window.removeEventListener('pointermove', track);
     window.removeEventListener('pointerup', end);
     window.removeEventListener('pointercancel', end);
     ghost.remove();
+    const row = document.getElementById('gem-row'), r = row.getBoundingClientRect();
+    const onTray = ev.clientX >= r.left - 8 * uiScale && ev.clientX <= r.right + 8 * uiScale && ev.clientY >= r.top - 8 * uiScale && ev.clientY <= r.bottom + 8 * uiScale;
     const at = gemHeld;
     gemHeld = null; state.gemDrag = false; gemSig = ''; renderGems();
     if (state.pvpMode === 'guest' && at !== start) window.NET.send({ type:'GEM_ORDER', from:start, to:at });
-    if (ev.type === 'pointercancel' || state.over || document.elementFromPoint(ev.clientX, ev.clientY) !== cvs) return;
+    if (ev.type === 'pointercancel' || state.over || onTray || document.elementFromPoint(ev.clientX, ev.clientY) !== cvs) return;
     updateCoords(ev);
     if (state.pvpMode === 'guest') window.NET.send({ type:'GEM', gem:type, idx:at, wx:Math.round(mouse.wx), wy:Math.round(mouse.wy) });
     else castGem(data, state, ui, state.myId, type, mouse.wx, mouse.wy, at);
@@ -1521,7 +1636,8 @@ function dragGem(e, type, start) {
   };
   move(e);
   gemHeld = start; state.gemDrag = true; renderGems();
-  window.addEventListener('pointermove', move);
+  window.addEventListener('contextmenu', noMenu);
+  window.addEventListener('pointermove', track);
   window.addEventListener('pointerup', end);
   window.addEventListener('pointercancel', end);
 }
@@ -1564,6 +1680,7 @@ function loop(now) {
     }
     gemPopup(ps);
     renderGems();
+    renderEarth();
     const lb = state.lumber[myId], lbi = state.lumberInc?.[myId] || 0, plEl = document.getElementById('pill-lumber');
     if (plEl) {
       setShow(plEl, lb > 0 || lbi > 0);
