@@ -8,10 +8,10 @@ export const MAX_HEIGHT = 8;
 export const REROLL_BASE = 1;
 
 export const FAITH_MAX = 100;
-export const RES_INFO = { gold:['Gold','#f5c451'], wheat:['Wheat','#fde047'], stone:['Stone','#cbd5e1'], lumber:['Lumber','#a3e635'], food:['Apples','#f87171'], gem:['Gems','#e879f9'], faith:['Faith','#fef08a'], steel:['Steel','#94a3b8'], fireshard:['Fire Shards','#fb923c'], iceshard:['Ice Shards','#67e8f9'], lightningshard:['Lightning Shards','#facc15'], watershard:['Water Shards','#3b82f6'] };
+export const RES_INFO = { gold:['Gold','#f5c451'], wheat:['Wheat','#fde047'], stone:['Stone','#cbd5e1'], lumber:['Lumber','#a3e635'], food:['Apples','#f87171'], gem:['Prisms','#e879f9'], faith:['Faith','#fef08a'], steel:['Steel','#94a3b8'], fireshard:['Fire Shards','#fb923c'], iceshard:['Ice Shards','#67e8f9'], lightningshard:['Lightning Shards','#facc15'], watershard:['Water Shards','#3b82f6'] };
 export const SHARDS = ['fire', 'ice', 'lightning', 'water'];
 const shardIncome = r => Object.fromEntries(SHARDS.map(t => [`${t}shardIncome`, numVal(colVal(r, `${t}shard`, `${t}Shard`, `${t[0].toUpperCase()}${t.slice(1)}Shard`, `${t}shardIncome`), 0)]));
-const RES_ALIAS = { wood:'lumber', apple:'food', apples:'food', gems:'gem', fireshards:'fireshard', iceshards:'iceshard', lightningshards:'lightningshard', watershards:'watershard' };
+const RES_ALIAS = { wood:'lumber', apple:'food', apples:'food', gems:'gem', prism:'gem', prisms:'gem', fireshards:'fireshard', iceshards:'iceshard', lightningshards:'lightningshard', watershards:'watershard' };
 // "gold:50|wood:10" -> { gold:50, lumber:10 }
 function parseGain(v) {
   const out = {};
@@ -330,7 +330,7 @@ export async function loadGameData() {
     };
   }
 
-  for (const r of cRows) if (CARDS[r.id]) { CARDS[r.id].ripples = Math.floor(numVal(r.ripples, 0)); CARDS[r.id].arrows = boolVal(r.arrows); }
+  for (const r of cRows) if (CARDS[r.id]) { CARDS[r.id].ripples = Math.floor(numVal(r.ripples, 0)); CARDS[r.id].arrows = boolVal(r.arrows); CARDS[r.id].pelt = String(r.pelt || '').trim() || (r.id === 'applebarrage' ? '#FF596D' : ''); }
 
   const UNIT_LIST = Object.keys(UNITS), UNIT_IDX = Object.fromEntries(UNIT_LIST.map((k, i) => [k, i]));
   const BLDG_LIST = Object.keys(STRUCTURES), BLDG_IDX = Object.fromEntries(BLDG_LIST.map((k, i) => [k, i]));

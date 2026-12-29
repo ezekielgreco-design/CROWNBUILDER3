@@ -64,7 +64,7 @@ export const getRerollCost = (ps) => REROLL_BASE + 1 * (ps?.rerollTier || 0);
 export const getTierMult = (tier = 1) => Math.pow(1.08, Math.max(0, tier - 14));
 
 // faithdmg:N, gemdmg:N, appledmg:N, stonedmg:N, wheatdmg:N or golddmg:N in spellEffect = current stock x N (N is 3 if left off)
-const DMG_SCALERS = { faithdmg:['faith', 'Faith'], gemdmg:['gem', 'Gems'], appledmg:['food', 'Apples'], stonedmg:['stone', 'Stone'], wheatdmg:['wheat', 'Wheat'], golddmg:['gold', 'Gold'] };
+const DMG_SCALERS = { faithdmg:['faith', 'Faith'], gemdmg:['gem', 'Prisms'], appledmg:['food', 'Apples'], stonedmg:['stone', 'Stone'], wheatdmg:['wheat', 'Wheat'], golddmg:['gold', 'Gold'] };
 export const hasScaleDmg = effs => Object.keys(DMG_SCALERS).some(k => effs.has(k));
 export const getScaleDmg = (state, owner, effs) => Math.round(Object.entries(DMG_SCALERS).reduce((sum, [k, [res]]) =>
   sum + (effs.has(k) ? Math.floor(state[res]?.[owner] || 0) * (effs.get(k) ?? 3) : 0), 0));
@@ -197,6 +197,11 @@ export function addArrows(state, x, y, rad, netEv = true) {
   if (netEv && state.pvpMode === 'host' && state.netEvents.length < 36) state.netEvents.push({ t:'arrows', x:Math.round(x), y:Math.round(y), r:Math.round(rad) });
 }
 
+export function addPelt(state, x, y, rad, color, netEv = true) {
+  if (state.effects.length < 200) state.effects.push({ type:'pelt', x, y, rad, color, seed: Math.random() * 100, t:0, dur:0.65 });
+  if (netEv && state.pvpMode === 'host' && state.netEvents.length < 36) state.netEvents.push({ t:'pelt', x:Math.round(x), y:Math.round(y), r:Math.round(rad), col:color });
+}
+
 export function addBolt(state, x1, y1, x2, y2, color = '#67e8f9', netEv = true) {
   if (state.effects.length < 180) state.effects.push({ type:'bolt', x1, y1, x2, y2, color, t:0, dur:0.22 });
   if (netEv && state.pvpMode === 'host' && state.netEvents.length < 36) {
@@ -223,7 +228,7 @@ export function addDmgNum(state, t, dmg, isB, netEv = true) {
   const scary = t.owner === state.myId;
   state.effects.push({
     type:'dmg', x: t.x + (Math.random() - 0.5) * 14, y: t.y + (Math.random() - 0.5) * 10, z: isB ? 22 : 10,
-    vx: (Math.random() - 0.5) * 12, text: scary ? `-${v}` : `${v}`, color: scary ? '#ff2a43' : '#ffffff',
+    vx: (Math.random() - 0.5) * 12, text: scary ? `-${v}` : `${v}`, color: scary ? '#FF6E7F' : '#ffffff',
     scary, big: v >= 24, t: 0, dur: 0.65
   });
 }
@@ -240,6 +245,11 @@ export function addHealNum(state, t, amt, isB, netEv = true) {
     scary: false, big: v >= 24, t: 0, dur: 0.7
   });
 }
+
+// each shop slot gets its own price roll, within 25% of the card's cost
+export const SHOP_JITTER = 0.25;
+const rollJit = () => 1 + (Math.random() * 2 - 1) * SHOP_JITTER;
+export const shopPrice = (data, ps, idx) => Math.round(data.CARDS[ps.shop[idx]].cost * (ps.jit?.[idx] ?? 1));
 
 export function rollShop(data, state) {
   const early = !state || state.time < 60;
@@ -258,7 +268,7 @@ const foe = (a, b) => a !== b && !(COOP && a + b === 3);
 function makePlayerState(data) {
   const deck = data.STARTER_DECK.length ? shuffle(data.STARTER_DECK) : Object.keys(data.CARDS).slice(0, 10);
   return {
-    drawPile: deck, discardPile: [], hand: [], drawTimer: 0, rerollTier: 0,
+    drawPile: deck, discardPile: [], hand: [], drawTimer: 0, rerollTier: 0, jit: [rollJit(), rollJit(), rollJit(), rollJit()],
     shop: [rollShop(data, null), rollShop(data, null), rollShop(data, null), rollShop(data, null)].filter(Boolean),
     drawCount: deck.length, discCount: 0, pendingChest: null
   };
@@ -267,9 +277,12 @@ function makePlayerState(data) {
 export function buyShopCard(data, state, ui, owner, idx) {
   const ps = state.p[owner];
   const id = ps?.shop[idx];
-  if (!id || !data.CARDS[id] || state.gold[owner] < data.CARDS[id].cost) return false;
-  state.gold[owner] -= data.CARDS[id].cost;
+  if (!id || !data.CARDS[id]) return false;
+  const price = shopPrice(data, ps, idx);
+  if (state.gold[owner] < price) return false;
+  state.gold[owner] -= price;
   ps.shop[idx] = rollShop(data, state);
+  (ps.jit ||= [])[idx] = rollJit();
   giveCardToHand(data, state, ui, owner, id);
   if (owner === state.myId) ui.onHudDirty?.();
   return true;
@@ -284,6 +297,7 @@ export function rerollShopCards(data, state, ui, owner) {
   ps.rerollTier = (ps.rerollTier || 0) + 1;
   const count = state.bonuses?.[owner]?.shopSlots || Math.max(4, ps.shop.length);
   ps.shop = Array.from({ length: count }, () => rollShop(data, state));
+  ps.jit = Array.from({ length: count }, rollJit);
   if (owner === state.myId) ui.onHudDirty?.();
   return true;
 }
@@ -1774,6 +1788,7 @@ function rippleHit(data, state, r) {
   const col = c.freeze ? '#67e8f9' : (c.burnDps ? '#fb923c' : '#fb7185');
   if (c.arrows) { addArrows(state, x, y, rad); sfxAt(state, 'bow', x, y); }
   else { if (!r.boom) addRing(state, x, y, rad / TILE, col, true, col, 0.32); sfxAt(state, c.freeze ? 'frost' : 'boom', x, y); }
+  if (c.pelt) addPelt(state, x, y, rad, c.pelt);
   if (tgt !== 'buildings') forEachUnitInRadius(state, x, y, rad, u => {
     if (!foe(u.owner, owner)) return;
     applyDmg(data, state, u, dmg, true, false, owner, false);
@@ -2200,7 +2215,7 @@ function updateAI(data, state, ui, dt) {
   }
   if ((state.aiShopTimer -= dt) <= 0) {
     state.aiShopTimer = prof.shopInt * (0.8 + Math.random() * 0.4);
-    const aff = ps.shop.map((id, idx) => ({ id, idx })).filter(x => x.id && data.CARDS[x.id] && state.gold[2] >= data.CARDS[x.id].cost && (state.time >= 60 || data.CARDS[x.id].kind !== 'unit'));
+    const aff = ps.shop.map((id, idx) => ({ id, idx })).filter(x => x.id && data.CARDS[x.id] && state.gold[2] >= shopPrice(data, ps, x.idx) && (state.time >= 60 || data.CARDS[x.id].kind !== 'unit'));
     if (aff.length) {
       const pick = aff[Math.floor(Math.random() * aff.length)];
       buyShopCard(data, state, ui, 2, pick.idx);
@@ -2420,11 +2435,11 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   for (const ow of [1, 2]) {
     const ps = state.p[ow], target = bns[ow].shopSlots;
     if (!ps || ps.shop.length === target) continue;
-    while (ps.shop.length < target) ps.shop.push(rollShop(data, state));
+    while (ps.shop.length < target) { (ps.jit ||= [])[ps.shop.length] = rollJit(); ps.shop.push(rollShop(data, state)); }
     while (ps.shop.length > target) {
       const emptyIdx = ps.shop.lastIndexOf(null);
-      if (emptyIdx !== -1) ps.shop.splice(emptyIdx, 1);
-      else ps.shop.pop();
+      if (emptyIdx !== -1) { ps.shop.splice(emptyIdx, 1); ps.jit?.splice(emptyIdx, 1); }
+      else { ps.shop.pop(); if (ps.jit) ps.jit.length = ps.shop.length; }
     }
     if (ow === state.myId) ui.onHudDirty?.();
   }
@@ -2662,7 +2677,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
       if (b._wAcc >= 1) { const v = Math.floor(b._wAcc); b._wAcc -= v; addResText(state, b.x, b.y, `+${v} Wheat`, '#fde047', b.owner, oy); oy += 14; }
       if (b._sAcc >= 1) { const v = Math.floor(b._sAcc); b._sAcc -= v; addResText(state, b.x, b.y, `+${v} Stone`, '#cbd5e1', b.owner, oy); oy += 14; }
       if (b._fAcc >= 1) { const v = Math.floor(b._fAcc); b._fAcc -= v; addResText(state, b.x, b.y, `+${v} Apples`, '#f87171', b.owner, oy); oy += 14; }
-      if (b._mAcc >= 1) { const v = Math.floor(b._mAcc); b._mAcc -= v; addResText(state, b.x, b.y, `+${v} Gems`, '#e879f9', b.owner, oy); oy += 14; }
+      if (b._mAcc >= 1) { const v = Math.floor(b._mAcc); b._mAcc -= v; addResText(state, b.x, b.y, `+${v} Prisms`, '#e879f9', b.owner, oy); oy += 14; }
       if (b._faAcc >= 1) { const v = Math.floor(b._faAcc); b._faAcc -= v; addResText(state, b.x, b.y, `+${v} Faith`, '#fef08a', b.owner, oy); oy += 14; }
       if (b._lbAcc >= 1) { const v = Math.floor(b._lbAcc); b._lbAcc -= v; addResText(state, b.x, b.y, `+${v} Lumber`, '#a3e635', b.owner, oy); oy += 14; }
       for (const t of SHARDS) if (shAcc[t] >= 1) {

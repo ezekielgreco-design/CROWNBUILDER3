@@ -4,7 +4,7 @@ import { TILE, SOFT_HAND, DRAW_INT, RES_INFO, PROP_DEFS, loadGameData, parseSpel
 import {
   FAITH_DMG_PER, getStructDef, getCardBuffs, getUnitTotemMult, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein, hasScaleDmg, scaleDmgLabel, unitGainMult, adjBldgs,
   findOpenSpot, canPlace, demolishBuilding, initMatch, giveCardToHand, playHandCard, reorderHandCard, removeFromHand,
-  burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, addRing, sfxAt, stepSimulation
+  burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, shopPrice, addRing, sfxAt, stepSimulation
 } from './sim.js';
 import { encodeWorld, decodeWorld } from './share.js';
 import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
@@ -458,16 +458,16 @@ function renderHUD() {
       return;
     }
     const c = data.CARDS[id];
-    const ok = state.gold[state.myId] >= c.cost, div = buildCardEl(c, true);
+    const cost = shopPrice(data, ps, idx), ok = state.gold[state.myId] >= cost, div = buildCardEl(c, true);
     if (!ok) div.classList.add('dim');
     div.onclick = () => {
-      if (state.gold[state.myId] < c.cost) return;
+      if (state.gold[state.myId] < cost) return;
       sfxUI('buy');
       if (state.pvpMode === 'guest') window.NET.send({ type:'BUY', idx });
       else buyShopCard(data, state, ui, state.myId, idx);
     };
     const slot = document.createElement('div'); slot.className = 'shop-slot';
-    const price = document.createElement('span'); price.className = `ccost${ok ? '' : ' dim'}`; price.textContent = `${c.cost}g`;
+    const price = document.createElement('span'); price.className = `ccost${ok ? '' : ' dim'}`; price.textContent = `${cost}g`;
     slot.append(div, price);
     sr.appendChild(slot);
   });
@@ -527,8 +527,8 @@ function gemPopup(ps) {
   const el = document.createElement('div');
   el.className = 'gem-pop';
   el.textContent = `-${spent} `;
-  const icon = new Image(); icon.className = 'res-icon'; icon.alt = 'Gems';
-  icon.onerror = () => icon.replaceWith('Gems');
+  const icon = new Image(); icon.className = 'res-icon'; icon.alt = 'Prisms';
+  icon.onerror = () => icon.replaceWith('Prisms');
   icon.src = 'assets/gem.png';
   el.appendChild(icon);
   el.style.left = `${bar.left + bar.width / 2 + (Math.random() - 0.5) * 20 * uiScale}px`;
@@ -1705,7 +1705,7 @@ function loop(now) {
     document.getElementById('draw-bar').style.width = ps.hand.length >= SOFT_HAND ? '100%' : `${Math.min(100, (ps.drawTimer / DRAW_INT) * 100)}%`;
     if (shopOpen) {
       const sc = document.getElementById('shop-row').children;
-      ps.shop.forEach((id, i) => { if (!sc[i] || !data.CARDS[id]) return; const poor = state.gold[myId] < data.CARDS[id].cost; for (const el of sc[i].children) el.classList.toggle('dim', poor); });
+      ps.shop.forEach((id, i) => { if (!sc[i] || !data.CARDS[id]) return; const poor = state.gold[myId] < shopPrice(data, ps, i); for (const el of sc[i].children) el.classList.toggle('dim', poor); });
     }
     refreshBldgPanel();
     if (topChanged) updateTopInset();

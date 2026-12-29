@@ -118,7 +118,7 @@ export function isoToGridH(state, ix, iy) {
   return window.ART.isoToGrid(ix, iy);
 }
 
-const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Gems|Faith|Steel|Fire Shards|Ice Shards|Lightning Shards|Water Shards)|(g)!)$/;
+const ECON_RE = /^([+-]\d+)(?: (Gold|Wheat|Stone|Lumber|Charge|Apples|Prisms|Faith|Steel|Fire Shards|Ice Shards|Lightning Shards|Water Shards)|(g)!)$/;
 function econIcon(text) {
   const m = ECON_RE.exec(text);
   const img = m && window.ART.getIcon?.(m[3] ? 'gold' : m[2].toLowerCase().replace(/ /g, '').replace(/s$/, ''));
@@ -820,6 +820,27 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       ctx.lineTo(p2.x, y2p);
       ctx.strokeStyle = ef.color; ctx.lineWidth = 3.2; ctx.stroke();
       ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+    if (ef.type === 'pelt') {
+      // tiny hexagons that start at staggered times, fall, then shrink away where they land
+      ctx.save(); ctx.fillStyle = ef.color;
+      for (let i = 0; i < 36; i++) {
+        const age = ef.t - (i / 36) * 0.5; // seconds since this one appeared
+        if (age < 0 || age > 0.24) continue;
+        const a = i * 2.4 + ef.seed, d = Math.sqrt(((i * 13) % 36 + 0.5) / 36) * ef.rad;
+        const wx = ef.x + Math.cos(a) * d, wy = ef.y + Math.sin(a) * d;
+        const g = isoPos(wx / TILE, wy / TILE, getHeight(state, Math.floor(wx / TILE), Math.floor(wy / TILE)));
+        const drop = 1 - Math.min(1, age / 0.16), r = 2.2 * (1 - Math.max(0, age - 0.16) / 0.1);
+        const hx = g.x - drop * 16, hy = g.y - drop * 60;
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const px = hx + Math.cos(k * Math.PI / 3) * r, py = hy + Math.sin(k * Math.PI / 3) * r;
+          if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+        }
+        ctx.closePath(); ctx.fill();
+      }
       ctx.restore();
       continue;
     }

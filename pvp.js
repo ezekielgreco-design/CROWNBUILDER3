@@ -1,7 +1,7 @@
 // pvp.js — Binary Unit Packing & Host/Guest PvP Synchronization
 import { TILE, TOWER_DEFS, SHARDS } from './data.js';
 import {
-  addArrows, addBolt, addDmgNum, addExplosion, addHealNum, addResText, addRing, addText, applyCrater, applyFlood, applyRaise,
+  addArrows, addBolt, addPelt, addDmgNum, addExplosion, addHealNum, addResText, addRing, addText, applyCrater, applyFlood, applyRaise,
   burnCardAtBldg, buyShopCard, demolishBuilding, flattenFootprint, getUnitTotemMult, giveCardToHand, killPropById,
   playHandCard, removeFromHand, reorderHandCard, rerollShopCards, sfxAt, spawnDust
 } from './sim.js';
@@ -45,7 +45,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
     dp: [...state.destroyedProps],
     g: state.gold[me], inc: state.income[me], wh: state.wheat[me], whi: state.wheatInc[me],
     st: state.stone[me], sti: state.stoneInc[me], lb: state.lumber[me], lbi: state.lumberInc[me], fd: state.food[me], fdi: state.foodInc[me], gm: state.gem[me], gmi: state.gemInc[me], fa: state.faith[me], fai: state.faithInc[me], sl: state.steel[me], sli: state.steelInc[me], gu: p2.gemsUsed || 0, tb: state.towerBonus[me],
-    p2: { h:p2.hand, hl:p2.hl || 0, la:p2.la || 0, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop, rt:p2.rerollTier || 0 },
+    p2: { h:p2.hand, hl:p2.hl || 0, la:p2.la || 0, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop, jt:p2.jit, rt:p2.rerollTier || 0 },
     shd: SHARDS.map(t => [state[`${t}shard`]?.[me] || 0, state[`${t}shardInc`]?.[me] || 0]), gst: state.gems?.[me] || [], er: state.earth?.[me] || [],
     ev: state.netEvents, over: state.over ? (state.coop || state.buildings.some(b => b.owner === 1) ? 1 : 2) : 0
   }, !hasCrit);
@@ -133,10 +133,10 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
 
   const p2 = state.p[me];
   const nextRt = m.p2.rt || 0;
-  const handChanged = JSON.stringify(p2.hand) !== JSON.stringify(m.p2.h) || JSON.stringify(p2.shop) !== JSON.stringify(m.p2.sh) || (p2.rerollTier || 0) !== nextRt;
+  const handChanged = JSON.stringify(p2.hand) !== JSON.stringify(m.p2.h) || JSON.stringify(p2.shop) !== JSON.stringify(m.p2.sh) || (p2.rerollTier || 0) !== nextRt || JSON.stringify(p2.jit) !== JSON.stringify(m.p2.jt);
   if (!isDragging || m.p2.h.length !== p2.hand.length) p2.hand = m.p2.h;
   if (p2.hand === m.p2.h) { p2.hl = m.p2.hl; p2.la = m.p2.la; }
-  p2.drawCount = m.p2.dc; p2.discCount = m.p2.ds; p2.drawTimer = m.p2.dt; p2.shop = m.p2.sh; p2.rerollTier = nextRt;
+  p2.drawCount = m.p2.dc; p2.discCount = m.p2.ds; p2.drawTimer = m.p2.dt; p2.shop = m.p2.sh; p2.jit = m.p2.jt; p2.rerollTier = nextRt;
   if (handChanged && !isDragging) ui.onHudDirty?.();
 
   for (const ev of m.ev) {
@@ -153,6 +153,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     else if (ev.t === 'ring') addRing(state, ev.x, ev.y, ev.r, ev.col, false, ev.f || null, ev.d || 0.45);
     else if (ev.t === 'boom') addExplosion(state, ev.x, ev.y, ev.r, ev.col, ev.sh, ev.own, false);
     else if (ev.t === 'arrows') addArrows(state, ev.x, ev.y, ev.r, false);
+    else if (ev.t === 'pelt') addPelt(state, ev.x, ev.y, ev.r, ev.col, false);
     else if (ev.t === 'bolt') addBolt(state, ev.x1, ev.y1, ev.x2, ev.y2, ev.col, false);
     else if (ev.t === 'crater') applyCrater(data, state, ev.x, ev.y, ev.r, ev.lv || 1, false, 0, !!ev.nh);
     else if (ev.t === 'raise') applyRaise(state, ev.x, ev.y, ev.r, ev.lv || 1, false);

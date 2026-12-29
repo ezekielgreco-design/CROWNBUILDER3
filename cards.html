@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crownbreak card ledger</title>
+<style>
+:root{color-scheme:light;--bg:#eef1f6;--panel:#fff;--ink:#1d2436;--dim:#5d6780;--line:#d3d9e6;--gold:#8a5a00;--hot:#c22f45}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#151a29;--panel:#1e2538;--ink:#e8ebf4;--dim:#98a2bd;--line:#323b55;--gold:#f5c451;--hot:#ff596d}}
+body{margin:0;padding:20px;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,sans-serif}
+h1{font:700 26px Georgia,serif;margin:0 0 4px}
+.totals{display:flex;flex-wrap:wrap;gap:24px;margin:10px 0 14px;color:var(--dim)}
+.totals b{display:block;font:700 30px Georgia,serif;color:var(--gold)}
+.bar{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+input,select,button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:6px 9px}
+#rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(152px,1fr));gap:8px}
+.card{display:flex;flex-direction:column;gap:4px;min-height:130px;padding:9px;background:var(--panel);border:2px solid var(--line);border-top:6px solid var(--gold);border-radius:8px}
+.card:hover,.card:focus{border-color:var(--hot)}.card b{font:700 15px Georgia,serif;overflow-wrap:anywhere}
+.card span{color:var(--dim)}.card .foot{margin-top:auto;color:var(--ink)}
+.card canvas{width:100%;aspect-ratio:13/10;border-radius:4px}
+.stats{display:flex;flex-direction:column}.card .stats span{color:var(--ink)}.card .stats .sub{color:var(--dim);margin-top:4px}
+label{display:flex;align-items:center;gap:6px}
+.no{color:var(--dim)}
+#tip{position:fixed;display:none;max-width:340px;max-height:80vh;overflow:hidden;background:var(--panel);border:2px solid var(--gold);border-radius:6px;padding:10px 12px;pointer-events:none}
+#tip h3{margin:0 0 4px;font:700 17px Georgia,serif}#tip h4{margin:8px 0 2px;color:var(--gold)}
+#tip dl{display:grid;grid-template-columns:auto 1fr;gap:0 12px;margin:0}#tip dt{color:var(--dim)}#tip dd{margin:0;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<h1>Card ledger</h1>
+<div class="totals" id="totals"></div>
+<p id="load" hidden></p>
+<p><input type="file" id="files" accept=".csv" multiple hidden></p>
+<div class="bar">
+  <label><input type="checkbox" id="copies"> Show each card once per shop weight</label>
+  <select id="sort" aria-label="Sort by"><option value="weight">Sort by shop weight</option><option value="cost">Sort by cost</option><option value="name">Sort by name</option><option value="kind">Sort by type</option><option value="rarity">Sort by rarity</option><option value="starter">Sort by starter copies</option></select>
+  <button id="flip" type="button">Reverse order</button>
+  <input id="q" type="search" placeholder="Search any field" aria-label="Search any field">
+  <select id="kind" aria-label="Card type"><option value="">All types</option></select>
+  <select id="where" aria-label="Where it comes from"><option value="">Anywhere</option><option value="weight">In shop</option><option value="chest">In chest</option><option value="starter">In starter deck</option></select>
+</div>
+<div id="rows"></div>
+<div id="tip"></div>
+<script src="art.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = v => String(v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const num = (v, d = 0) => v === undefined || v === '' || isNaN(Number(v)) ? d : Number(v);
+const yes = v => ['1','true','yes','y'].includes(String(v || '').trim().toLowerCase());
+// card art comes from the game’s own painter, so it matches what the game shows
+let gameData = null, artCards = {}, artVer = -1;
+function paintArt() {
+  const done = new Map();
+  for (const el of document.querySelectorAll('.card canvas')) {
+    const c = artCards[el.dataset.id];
+    if (!c) continue;
+    if (!done.has(c.id)) {
+      const src = document.createElement('canvas'); src.width = 130; src.height = 100;
+      try { window.ART.paintCardArt(src, c); } catch (err) { console.warn('No art for', c.id, err); }
+      done.set(c.id, src);
+    }
+    const g = el.getContext('2d'); g.clearRect(0, 0, 130, 100); g.drawImage(done.get(c.id), 0, 0);
+  }
+}
+// sprites load after the page does, so repaint whenever more have arrived
+setInterval(() => { const v = window.ART?.getSpriteVer(); if (v !== undefined && v !== artVer) { artVer = v; paintArt(); } }, 300);
+async function loadArt() {
+  try { gameData = await (await import('./data.js')).loadGameData(); artCards = gameData.CARDS; draw(); }
+  catch (err) { console.warn('Card art unavailable', err); $('load').hidden = false; $('load').textContent = `Card art couldn’t load: ${err.message}`; }
+}
+
+let cards = [], shown = [], dir = -1;
+
+function parseCSV(text) {
+  const rows = []; let row = [], val = '', q = false;
+  const s = text.replace(/^\uFEFF/, '') + '\n';
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c !== '"') val += c; else if (s[i+1] === '"') { val += '"'; i++; } else q = false; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(val); val = ''; }
+    else if (c === '\n' || c === '\r') { row.push(val); if (row.some(x => x.trim())) rows.push(row); row = []; val = ''; }
+    else val += c;
+  }
+  const head = (rows.shift() || []).map(h => h.trim());
+  return rows.map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] || '').trim()]).filter(([h]) => h)));
+}
+
+function build(cardText, unitText = '', structText = '') {
+  const byId = t => new Map(parseCSV(t).map(r => [r.id, r]));
+  const units = byId(unitText), structs = byId(structText);
+  const map = new Map(parseCSV(cardText).filter(r => r.id).map(r => {
+    const kind = r.kind || 'unit', s = kind === 'building' ? structs.get(r.structure || r.id) : null;
+    return [r.id, { raw:r, linked: s || (kind === 'unit' ? units.get(r.unit) : null), id:r.id, kind,
+      name: r.name || s?.name || r.id, rarity: r.rarity || '', cost: num(r.cost, 50),
+      weight: Math.max(0, num(r.shopWeight)), chest: yes(r.chest) ? 1 : 0, starter: Math.max(0, Math.floor(num(r.starterQty))) }];
+  }));
+  cards = [...map.values()];
+  const total = cards.reduce((a, c) => a + c.weight, 0);
+  for (const c of cards) {
+    c.odds = total ? c.weight / total * 100 : 0;
+  }
+  const round = n => Math.round(n * 1000) / 1000;
+  $('totals').innerHTML = [[round(total),'total shop weight'],[cards.length,'cards'],[cards.filter(c => c.weight).length,'in shop'],[cards.filter(c => c.chest).length,'in chest']]
+    .map(([n, l]) => `<div><b>${n}</b>${l}</div>`).join('');
+  $('kind').length = 1;
+  for (const k of new Set(cards.map(c => c.kind))) $('kind').add(new Option(k, k));
+  draw();
+}
+
+const nice = n => Math.round(n * 100) / 100;
+function combat(d) {
+  let out = `<span>HP ${nice(d.hp)}</span>`;
+  if (d.dmg > 0) {
+    const cd = d.cd || 1;
+    out += `<span>DPS ${nice(d.dmg / cd)}</span><span>${nice(d.dmg)} dmg per ${nice(cd)} s</span>`;
+    if (d.burnDps > 0) out += `<span>+ burn ${nice(d.burnDps)}/s for ${nice(d.burnDur || 4)} s</span>`;
+  } else out += '<span>No attack</span>';
+  return out;
+}
+// per single unit or building, before any in-match buffs
+function stats(id) {
+  const c = gameData?.CARDS[id];
+  if (!c || (c.kind !== 'unit' && c.kind !== 'building')) return '';
+  const own = c.kind === 'unit' ? gameData.UNITS[c.unit] : gameData.STRUCTURES[c.structure || c.id];
+  if (!own) return '';
+  const n = c.kind === 'unit' ? c.count || 1 : 1;
+  let out = (n > 1 ? `<span>${n} units, each:</span>` : '') + combat(own);
+  const spawn = c.kind === 'building' && gameData.UNITS[own.unit];
+  if (spawn) out += `<span class="sub">Spawns ${own.count > 1 ? own.count + ' × ' : ''}${esc(own.unit)}${own.interval ? ` every ${nice(own.interval)} s` : ''}</span>` + combat(spawn);
+  return `<div class="stats">${out}</div>`;
+}
+
+function draw() {
+  const q = $('q').value.toLowerCase(), kind = $('kind').value, where = $('where').value, key = $('sort').value, copies = $('copies').checked;
+  shown = cards.filter(c => (!kind || c.kind === kind) && (!where || c[where] > 0) && (!copies || c.weight > 0) &&
+    (!q || (c.name + ' ' + Object.values(c.raw).join(' ')).toLowerCase().includes(q)));
+  shown.sort((a, b) => dir * (typeof a[key] === 'number' ? a[key] - b[key] : a[key].localeCompare(b[key])) || a.name.localeCompare(b.name));
+  $('rows').innerHTML = shown.map((c, i) => {
+    const html = `<div class="card" tabindex="0" data-i="${i}"><canvas width="130" height="100" data-id="${esc(c.id)}" aria-hidden="true"></canvas><b>${esc(c.name)}</b><span>${esc(c.kind)} ${esc(c.rarity)}</span><span>Cost ${c.cost}</span>${stats(c.id)}<span class="foot">Weight ${c.weight}, ${c.odds.toFixed(2)}%${c.chest ? '<br>In chest' : ''}</span></div>`;
+    return html.repeat(copies ? Math.max(1, Math.round(c.weight)) : 1); // fractions round, never below one copy
+  }).join('') || '<p>No cards match.</p>';
+  $('tip').style.display = 'none';
+  paintArt();
+}
+
+const list = o => '<dl>' + Object.entries(o).filter(([, v]) => v !== '').map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('') + '</dl>';
+function tip(tr, x, y) {
+  const t = $('tip'), c = tr && shown[tr.dataset.i];
+  if (!c) return t.style.display = 'none';
+  t.innerHTML = `<h3>${esc(c.name)}</h3>${list(c.raw)}${c.linked ? `<h4>${c.kind === 'building' ? 'Structure' : 'Unit'} stats</h4>${list(c.linked)}` : ''}`;
+  t.style.display = 'block';
+  const left = x + 16 + t.offsetWidth > innerWidth ? x - t.offsetWidth - 16 : x + 16;
+  t.style.left = Math.max(4, left) + 'px';
+  t.style.top = Math.max(4, Math.min(y + 12, innerHeight - t.offsetHeight - 8)) + 'px';
+}
+$('rows').addEventListener('mousemove', e => tip(e.target.closest('.card'), e.clientX, e.clientY));
+$('rows').addEventListener('mouseleave', () => tip());
+$('rows').addEventListener('focusin', e => { const r = e.target.getBoundingClientRect(); tip(e.target, r.left + 180, r.bottom); });
+$('rows').addEventListener('focusout', () => tip());
+addEventListener('scroll', () => tip());
+
+for (const id of ['q','kind','where','sort','copies']) $(id).addEventListener('input', draw);
+$('flip').addEventListener('click', () => { dir = -dir; draw(); });
+
+$('files').addEventListener('change', async e => {
+  const got = {};
+  for (const f of e.target.files) got[f.name.toLowerCase().match(/unit|struct|card/)?.[0] || 'card'] = await f.text();
+  if (got.card) build(got.card, got.unit, got.struct);
+});
+
+function fail(why) {
+  $('load').hidden = false; $('files').hidden = false;
+  $('load').textContent = why + ' You can also pick cards.csv by hand below.';
+}
+(async () => {
+  if (location.protocol === 'file:') return fail('Browsers don’t let a double-clicked page read the data folder. Run “node server.js” and open http://localhost:3000/cards.html.');
+  const get = async (...names) => {
+    for (const n of names) { const r = await fetch(`data/${n}.csv`, { cache:'no-store' }); if (r.ok) return r.text(); }
+    return '';
+  };
+  try {
+    const text = await get('cards', 'card');
+    if (!text) return fail('No data/cards.csv found. Put cards.html in the same folder as index.html.');
+    build(text, await get('units'), await get('structures'));
+    await loadArt();
+  } catch (err) { fail(`Loading failed: ${err.message}.`); }
+})();
+</script>
+</body>
+</html>
