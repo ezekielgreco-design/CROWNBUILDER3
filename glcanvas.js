@@ -444,6 +444,29 @@ export function createGLContext(cvs) {
       rectPts[6] = m0 * x + m2 * y1 + m4; rectPts[7] = m1 * x + m3 * y1 + m5;
       strokePath(rectPts, 4, true);
     },
+    // fog: a repeating texture drawn as flat diamonds
+    fogBegin(src) {
+      if (lost) return 0;
+      const slot = texture(src, true, true);
+      gl.activeTexture(gl.TEXTURE0 + slot);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      return slot;
+    },
+    fogDiamond(slot, x, y, hw, hh, u, v, du, dv, a) {
+      if (lost) return;
+      if (n + 6 > MAX) flushKeepSlots();
+      const t = st.m;
+      const vert = (px, py, pu, pv) => {
+        const o = n++ * F;
+        buf[o] = t[0] * px + t[2] * py + t[4]; buf[o + 1] = t[1] * px + t[3] * py + t[5];
+        buf[o + 2] = pu; buf[o + 3] = pv;
+        buf[o + 4] = buf[o + 5] = buf[o + 6] = buf[o + 7] = a;
+        buf[o + 8] = slot;
+      };
+      vert(x, y - hh, u, v - dv); vert(x + hw, y, u + du, v); vert(x, y + hh, u, v + dv);
+      vert(x, y - hh, u, v - dv); vert(x, y + hh, u, v + dv); vert(x - hw, y, u - du, v);
+    },
     drawImage(im, a, b, c, d, e, f, g, h) {
       if (lost || !im.width || !im.height) return;
       if (arguments.length >= 9) {

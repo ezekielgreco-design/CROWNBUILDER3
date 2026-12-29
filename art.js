@@ -365,12 +365,6 @@ window.ART = (() => {
         g.lineTo(s.x, s.y + ty + 3.5); g.lineTo(wPt.x, wPt.y + ty + 3.5);
         g.closePath(); g.fill(); g.strokeStyle = lipCol; g.stroke();
       }
-      if (isWaterEdge) {
-        g.fillStyle = 'rgba(186,230,253,0.55)';
-        const midX = (wPt.x + s.x) * 0.5, midY = (wPt.y + s.y) * 0.5 + ty;
-        g.fillRect(Math.round(midX - 4), Math.round(midY + 3), 2, Math.max(4, wallH - 5));
-        g.fillRect(Math.round(midX + 3), Math.round(midY + 5), 2, Math.max(4, wallH - 8));
-      }
     };
     const drawRight = (colR, colEdge, lipCol) => {
       g.beginPath();
@@ -385,12 +379,6 @@ window.ART = (() => {
         g.moveTo(s.x, s.y + ty); g.lineTo(e.x, e.y + ty);
         g.lineTo(e.x, e.y + ty + 3.5); g.lineTo(s.x, s.y + ty + 3.5);
         g.closePath(); g.fill(); g.strokeStyle = lipCol; g.stroke();
-      }
-      if (isWaterEdge) {
-        g.fillStyle = 'rgba(186,230,253,0.55)';
-        const midX = (s.x + e.x) * 0.5, midY = (s.y + e.y) * 0.5 + ty;
-        g.fillRect(Math.round(midX - 3), Math.round(midY + 3), 2, Math.max(4, wallH - 5));
-        g.fillRect(Math.round(midX + 3), Math.round(midY + 4), 2, Math.max(4, wallH - 7));
       }
     };
     return { drawLeft, drawRight };
@@ -439,7 +427,7 @@ window.ART = (() => {
         if (sh > 0.88) { g.fillStyle = sh > 0.95 ? '#f9a8d4' : '#fef08a'; g.fillRect(Math.round(p.x), Math.round(p.y), 2, 2); }
       }
       if (elevTint) drawIsoPoly(g, sx, sy, 1, 1, elevTint, null);
-      drawIsoPoly(g, sx + 0.14, sy + 0.14, 0.72, 0.72, 'rgba(153, 208, 255, 0.05)', 'rgba(153, 208, 255, 0.16)', 0.75);
+      if (!water[sy][sx]) drawIsoPoly(g, sx + 0.14, sy + 0.14, 0.72, 0.72, 'rgba(153, 208, 255, 0.05)', 'rgba(153, 208, 255, 0.16)', 0.75);
       if (rocks[sy][sx]) drawIsoPoly(g, sx, sy, 1, 1, 'rgba(28,44,44,0.45)', null);
     }
     const southWall = !land[r + span]?.[col], eastWall = !land[r]?.[col + span];
@@ -455,18 +443,18 @@ window.ART = (() => {
       g.strokeStyle = 'rgba(232,250,236,0.7)'; g.lineWidth = 0.75;
       for (let k = 0; k < span; k++) {
         const x = col + k, y = r + k;
-        if (land[r]?.[x] && lower(x, r - 1)) line(x, r, x + 1, r);
-        if (land[y]?.[col] && lower(col - 1, y)) line(col, y, col, y + 1);
+        if (land[r]?.[x] && lower(x, r - 1) && !(water[r][x] && water[r - 1]?.[x])) line(x, r, x + 1, r);
+        if (land[y]?.[col] && lower(col - 1, y) && !(water[y][col] && water[y][col - 1])) line(col, y, col, y + 1);
       }
     }
     const heightAt = (x, y) => land[y]?.[x] ? (curHeights?.[y - y % 2]?.[x - x % 2] ?? 2) : null;
     for (const [x, y] of subs) {
-      const edge = (ax, ay, bx, by) => { const p = gridToIso(ax, ay), q = gridToIso(bx, by); wallLine(g, p.x, p.y, q.x, q.y); };
+      const edge = (ax, ay, bx, by, nx, ny) => { if (water[y][x] && water[ny]?.[nx]) return; const p = gridToIso(ax, ay), q = gridToIso(bx, by); wallLine(g, p.x, p.y, q.x, q.y); };
       const s = heightAt(x, y + 1), e = heightAt(x + 1, y), n = heightAt(x, y - 1), w = heightAt(x - 1, y);
-      if (s !== null && s < level) edge(x, y + 1, x + 1, y + 1);
-      if (e !== null && e < level) edge(x + 1, y, x + 1, y + 1);
-      if (n !== null && n > level) edge(x, y, x + 1, y);
-      if (w !== null && w > level) edge(x, y, x, y + 1);
+      if (s !== null && s < level) edge(x, y + 1, x + 1, y + 1, x, y + 1);
+      if (e !== null && e < level) edge(x + 1, y, x + 1, y + 1, x + 1, y);
+      if (n !== null && n > level) edge(x, y, x + 1, y, x, y - 1);
+      if (w !== null && w > level) edge(x, y, x, y + 1, x - 1, y);
     }
     for (const [x, y] of subs) {
       const edge = (ax, ay, bx, by) => { const p = gridToIso(ax, ay), q = gridToIso(bx, by); voidLine(g, p.x, p.y, q.x, q.y); };
@@ -494,13 +482,13 @@ window.ART = (() => {
       const hPx = southVoid ? Math.max(minWallPx, hangD + z * ELEV_PX) : (z - southZ) * ELEV_PX;
       const w = drawCubeWalls(g, col, r, 2, yOff, hPx, sw && (southVoid || z - southZ >= 1));
       if (w) {
-        if (sw && (southVoid || z - southZ >= 1)) w.drawLeft('#5c93a2', '#143c4a', '#67e8f9');
+        if (sw && (southVoid || z - southZ >= 1)) w.drawLeft('#7FE3E5', '#143c4a', null);
         else w.drawLeft('#b18783', '#221712', '#467a57');
         const westZ = land[r]?.[col - 2] ? (curHeights?.[r]?.[col - 2] ?? 0) : null;
-        if (westZ !== null && westZ < z) { const a = gridToIso(col, r + 2); wallLine(g, a.x, a.y + yOff, a.x, a.y + yOff + hPx); }
+        if (westZ !== null && westZ < z && !(sw && water[r][col - 2])) { const a = gridToIso(col, r + 2); wallLine(g, a.x, a.y + yOff, a.x, a.y + yOff + hPx); }
         for (let k = 0; k < 2; k++) {
           const a = gridToIso(col + k, r + 2), b = gridToIso(col + k + 1, r + 2);
-          if (land[r + 2]?.[col + k]) wallLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx);
+          if (land[r + 2]?.[col + k] && !(water[r + 1]?.[col + k] && water[r + 2][col + k])) wallLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx);
           if (!land[r + 2]?.[col + k]) voidLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx);
           if (!land[r + 1]?.[col + k]) voidLine(g, a.x, a.y + yOff, b.x, b.y + yOff);
         }
@@ -511,13 +499,13 @@ window.ART = (() => {
       const hPx = eastVoid ? Math.max(minWallPx, hangD + z * ELEV_PX) : (z - eastZ) * ELEV_PX;
       const w = drawCubeWalls(g, col, r, 2, yOff, hPx, ew && (eastVoid || z - eastZ >= 1));
       if (w) {
-        if (ew && (eastVoid || z - eastZ >= 1)) w.drawRight('#358ca3', '#194959', '#a5f3fc');
+        if (ew && (eastVoid || z - eastZ >= 1)) w.drawRight('#7FE3E5', '#194959', null);
         else w.drawRight('#634736', '#2b1d16', '#569168');
         const northZ = land[r - 2]?.[col] ? (curHeights?.[r - 2]?.[col] ?? 0) : null;
-        if (northZ !== null && northZ < z) { const a = gridToIso(col + 2, r); wallLine(g, a.x, a.y + yOff, a.x, a.y + yOff + hPx); }
+        if (northZ !== null && northZ < z && !(ew && water[r - 2][col])) { const a = gridToIso(col + 2, r); wallLine(g, a.x, a.y + yOff, a.x, a.y + yOff + hPx); }
         for (let k = 0; k < 2; k++) {
           const a = gridToIso(col + 2, r + k), b = gridToIso(col + 2, r + k + 1);
-          if (land[r + k]?.[col + 2]) wallLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx);
+          if (land[r + k]?.[col + 2] && !(water[r + k]?.[col + 1] && water[r + k][col + 2])) wallLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx);
           if (!land[r + k]?.[col + 2]) voidLine(g, a.x, a.y + yOff + hPx, b.x, b.y + yOff + hPx);
           if (!land[r + k]?.[col + 1]) voidLine(g, a.x, a.y + yOff, b.x, b.y + yOff);
         }

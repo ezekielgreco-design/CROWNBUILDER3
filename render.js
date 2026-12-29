@@ -441,6 +441,58 @@ function drawSparkles(ctx, state, ART, visChunks, cam, vw, vh) {
   ctx.globalAlpha = 1;
 }
 
+// ---- Cube fog: one repeating cloud picture, built once ----
+const FOG = { alpha: 0.22, clear: 0.69, full: 1.0, lift: 56, drift: 17, cover: 0.57, ragged: 0.0, steps: 7};
+const FOG_U = 64, FOG_V = 96, FOG_W = FOG_U * 28, FOG_H = FOG_V * 14; // repeat size in world px
+let fogTile = null;
+function makeFogTile() {
+  const c = document.createElement('canvas'); c.width = FOG_W; c.height = FOG_H;
+  const g = c.getContext('2d');
+  const face = (col, x, y, pts) => { g.fillStyle = col; g.beginPath(); pts.forEach(([px, py], i) => g[i ? 'lineTo' : 'moveTo'](x + px, y + py)); g.closePath(); g.fill(); };
+  const wrap = (a, m) => ((a % m) + m) % m;
+  const noise = (x, y, px, py) => { // value noise that repeats every px by py
+    const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const at = (i, j) => rnd(wrap(i, px), wrap(j, py));
+    const a = at(ix, iy), b = at(ix + 1, iy), d = at(ix, iy + 1), e = at(ix + 1, iy + 1);
+    return a + (b - a) * sx + (d - a) * sy + (a - b - d + e) * sx * sy;
+  };
+  const cloud = (u, v) => {
+    const x = wrap(u, FOG_U) / FOG_U, y = wrap(v, FOG_V) / FOG_V;
+    return noise(x * 7, y * 8, 7, 8) * 0.75 + noise(x * 18, y * 21, 18, 21) * 0.25 > 1 - FOG.cover;
+  };
+  for (let v = -4; v <= FOG_V; v++) { // back to front, running past the edges so it wraps cleanly
+    for (let u = -2 + (v & 1); u <= FOG_U + 1; u += 2) {
+      if (!cloud(u, v)) continue;
+      const x = u * 28 - 28.5, y = v * 14;
+      face('#eef4fb', x, y, [[28.5, 0], [57, 14.25], [28.5, 28.5], [0, 14.25]]);
+      face('#c3d2e4', x, y, [[0, 14.25], [28.5, 28.5], [28.5, 47.5], [0, 33.25]]);
+      face('#a5b8d0', x, y, [[28.5, 28.5], [57, 14.25], [57, 33.25], [28.5, 47.5]]);
+    }
+  }
+  return c;
+}
+function drawFog(ctx, cam, vw, vh) {
+  if (window.PERF_MODE || !ctx.fogDiamond) return;
+  fogTile ||= makeFogTile();
+  const ox = performance.now() / 1000 * FOG.drift, oy = ox / 2 - FOG.lift;
+  const k = cam.zoom < 0.45 ? 4 : cam.zoom < 0.9 ? 2 : 1; // bigger blocks when zoomed out
+  const hw = 28 * k, hh = 14 * k; // same diamond as a cube top, so cuts follow cube edges
+  const slot = ctx.fogBegin(fogTile);
+  const u0 = Math.floor((cam.x - ox) / hw) - 1, u1 = Math.ceil((cam.x + vw - ox) / hw) + 1;
+  const v0 = Math.floor((cam.y - oy) / hh) - 2, v1 = Math.ceil((cam.y + vh - oy) / hh) + 1;
+  for (let v = v0; v <= v1; v++) {
+    for (let u = u0 + ((u0 + v) & 1); u <= u1; u += 2) {
+      const lx = u * hw, ly = v * hh + 14; // position inside the drifting picture
+      const x = lx + ox, y = ly + oy;
+      const d = Math.hypot((x - cam.x) / (vw / 2) - 1, (y - cam.y) / (vh / 2) - 1) + (rnd(u, v) - 0.5) * FOG.ragged;
+      const f = Math.min(1, (d - FOG.clear) / (FOG.full - FOG.clear));
+      if (f <= 0) continue; // cut away
+      ctx.fogDiamond(slot, x, y, hw, hh, lx / FOG_W, ly / FOG_H, hw / FOG_W, hh / FOG_H, FOG.alpha * Math.ceil(f * FOG.steps) / FOG.steps);
+    }
+  }
+}
+
 export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, paused, lastErr, selBldgId, rally }) {
   const ART = window.ART, ELEV_PX = ART.ELEV_PX || 7;
   const dpr = 1;
@@ -764,6 +816,8 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     }
     ctx.restore();
   }
+
+  drawFog(ctx, cam, vw, vh);
 
   // hexagons for the selected building's attack range and healing radius
   const sel = selBldgId == null ? null : state.buildings.find(b => b.id === selBldgId);
