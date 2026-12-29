@@ -10,7 +10,7 @@ window.SFX = (() => {
   const lastAt = {};
 
   const COOLDOWN = {
-    hit: 65, bow: 75, boom: 95, heal: 350, spawn: 240, destroy: 120, frost: 160
+    hit: 65, bow: 75, boom: 95, heal: 350, spawn: 240, destroy: 120, frost: 160, tree: 120, rock: 120
   };
 
   function ensureCtx() {
@@ -183,6 +183,22 @@ window.SFX = (() => {
     } else if (kind === 'destroy') {
       tone(110, 42, 0.25, 'sawtooth', 0.28 * vol, pan);
       noise(0.26, 900, 1, 0.30 * vol, pan);
+    } else if (kind === 'tree') {
+      // crack, knock and clatter, then a bright chime
+      noise(0.04, 6000, 1, 0.32 * vol, pan);
+      tone(180 * jitter, 70, 0.12, 'square', 0.14 * vol, pan);
+      noise(0.12, 900, 1.5, 0.30 * vol, pan);
+      [0.09, 0.14, 0.21].forEach((d, i) => tone((900 - i * 130) * jitter, 420, 0.03, 'triangle', 0.14 * vol, pan, d));
+      tone(659, 659, 0.14, 'sine', 0.13 * vol, pan, 0.16);
+      tone(988, 988, 0.24, 'sine', 0.13 * vol, pan, 0.23);
+    } else if (kind === 'rock') {
+      // crumbling: the rock-hit knock repeated as a tumble that drops in pitch and fades
+      noise(0.30, 420, 0.7, 0.30 * vol, pan);
+      [0, 0.06, 0.11, 0.19, 0.29, 0.42].forEach((at, n) => {
+        const k = 1 - n * 0.11, when = at + Math.random() * 0.02;
+        tone(320 * jitter * k, 110 * k, 0.07, 'triangle', 0.30 * k * vol, pan, when);
+        noise(0.04, 1200 * k, 1, 0.14 * k * vol, pan, when);
+      });
     } else if (kind === 'place') {
       tone(210, 130, 0.10, 'triangle', 0.32 * vol, pan);
       tone(420, 540, 0.08, 'sine', 0.18 * vol, pan, 0.03);

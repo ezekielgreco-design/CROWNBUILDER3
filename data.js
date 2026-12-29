@@ -1,3 +1,4 @@
+
 // data.js — Constants, CSV Parsing & Game Data Registry
 export const TILE = 20;
 export const SOFT_HAND = 9;
@@ -24,19 +25,17 @@ function parseGain(v) {
 }
 
 export const TOWER_DEFS = {
-  dmg:      { name:'War Obelisk',     desc:'+15% Damage for all troops.' },
-  gold:     { name:'Gilded Monolith', desc:'+20% Gold Production.' },
-  siege:    { name:'Siege Pillar',    desc:'+25% Damage vs Enemy Structures.' },
-  skeleton: { name:'Ossuary Spire',   desc:'Spawns a Skeleton every 5s and every 5 unit deaths.' },
-  armor:    { name:'Iron Bastion',    desc:'+2 Armor & +15% Max HP for new troops.' },
-  atkspd:   { name:'Astral Beacon',   desc:'+15% Attack Speed & +15% Ranged/Tower Range.' },
-  regen:    { name:'Vitality Shrine', desc:'Regenerates +3 HP/s on all your units & buildings.' },
-  draw:     { name:'Scholar Altar',   desc:'+10% Faster Timed Card Draw.' },
-  overheal: { name:'Aegis Totem',     desc:'New troops spawn with +15 Shield (SHD).' },
-  bounty:   { name:'Fortune Pillar',  desc:'+50% Gold from unit & wildlife kills.' },
-  thorns:   { name:'Bramble Stone',   desc:'Buildings reflect 20% melee damage.' },
+  dmg:      { name:'War Obelisk',      desc:'+5% Damage for all troops.' },
+  gold:     { name:'Gilded Monolith',  desc:'+10% Gold Production.' },
+  skeleton: { name:'Ossuary Spire',    desc:'Spawns a Skeleton every 5s and every 5 unit deaths.' },
+  shop:     { name:'Merchant Obelisk', desc:'+1 Card Shop Slot.' },
+  chicken:  { name:'Poultry Pillar',   desc:'Your Chickens have 10× HP and 10× DMG.' },
+  regen:    { name:'Vitality Shrine',  desc:'Regenerates +3 HP/s on all your units & buildings.' },
+  draw:     { name:'Scholar Altar',    desc:'+5% Faster Timed Card Draw.' },
+  overheal: { name:'Aegis Totem',      desc:'New troops spawn with +15 Shield (SHD).' },
+  thorns:   { name:'Bramble Stone',    desc:'Buildings reflect 20% melee damage.' },
   earth:    { name:'Earthshaper Stone', desc:'Grants a Raise or Crater gem every 20 seconds.' },
-  valor:    { name:'Valor Monument',  desc:'+12% Damage & +10% Move Speed.' }
+  goblin:   { name:'Goblin King Monument', desc:'Spawns a Goblin every 12s.' }
 };
 
 export const AI_PROFILES = {
@@ -59,6 +58,12 @@ const hasVal = (v) => v !== undefined && v !== null && v !== '';
 const colVal = (r, ...keys) => { for (const k of keys) if (hasVal(r[k])) return r[k]; return ''; };
 const numVal = (v, def = 0) => (!hasVal(v) || Number.isNaN(Number(v))) ? def : Number(v);
 const boolVal = (v) => ['1', 'true', 'yes', 'y'].includes(String(v || '').trim().toLowerCase());
+const parseDmgTarget = (v) => {
+  const s = String(v || '').trim().toLowerCase();
+  if (s === 'unit' || s === 'units') return 'units';
+  if (s === 'building' || s === 'buildings' || s === 'structure' || s === 'structures') return 'buildings';
+  return 'all';
+};
 
 // Per-second unit production: the gain column plus the older shard and Faith columns
 function unitGain(r) {
@@ -98,7 +103,7 @@ export function parseSpellEffects(card) {
     card.id === 'repair' ? 'repair' :
     card.id === 'chronomancer' ? 'chrono' :
     card.id === 'banner' ? 'buff' :
-    (card.raiseVal > 0 || card.craterVal > 0 || card.drawCount > 0 || card.transform || card.gain) ? '' : 'damage'
+    (card.raiseVal > 0 || card.craterVal > 0 || card.drawCount > 0 || card.transform || card.gain || (card.kind === 'spell' && card.unit)) ? '' : 'damage'
   );
   const effs = new Map();
   for (const part of String(raw).toLowerCase().split(/[+|]/)) {
@@ -112,6 +117,7 @@ export function parseSpellEffects(card) {
   if (card.transform && !effs.has('transform')) effs.set('transform', null);
   if (card.drawCount > 0 && !effs.has('draw')) effs.set('draw', card.drawCount);
   if (card.gain && !effs.has('gain')) effs.set('gain', null);
+  if (card.kind === 'spell' && card.unit && !effs.has('spawn') && !effs.has('summon')) effs.set('spawn', null);
   return effs;
 }
 
@@ -138,6 +144,9 @@ export async function loadGameData() {
       projColor: r.projColor || '', projSize: numVal(r.projSize, 0), projSpd: numVal(r.projSpd, 0),
       transform: String(r.transform || '').trim(),
       rally: numVal(r.rally, 0), rallyDur: numVal(r.rallyDur, 8), // Rally radius (0 = none) and speed seconds
+      spawnDmg: numVal(colVal(r, 'spawndmg', 'spawnDmg', 'spawn_dmg'), 0),
+      spawnDmgRad: numVal(colVal(r, 'spawndmgRad', 'spawnDmgRad', 'spawndmgrad', 'spawndmgradius', 'spawnDmgRadius', 'spawn_dmg_rad'), 0),
+      spawnDmgTarget: parseDmgTarget(colVal(r, 'spawndmgTarget', 'spawnDmgTarget', 'spawndmgtarget', 'spawn_dmg_target', 'spawndmgHit', 'spawnDmgHit')),
       onDeath: r.onDeath || (r.id === 'dryad' ? 'heal_killer' : ''),
       onDeathVal: numVal(r.onDeathVal, r.id === 'dryad' ? 40 : 0),
       onDeathRad: numVal(r.onDeathRad, r.id === 'dryad' ? 130 : 85),
@@ -220,6 +229,12 @@ export async function loadGameData() {
     else if (isGT) card.buffUnitPct = 3;
     if (hasVal(r.range)) card.range = numVal(r.range, 0); else if (sDef && sDef.range) card.range = sDef.range;
     if (hasVal(r.dmg)) card.dmg = numVal(r.dmg, 0); else if (sDef && sDef.dmg) card.dmg = sDef.dmg;
+    const sdVal = colVal(r, 'spawndmg', 'spawnDmg', 'spawn_dmg');
+    if (hasVal(sdVal)) card.spawnDmg = numVal(sdVal, 0);
+    const sdrVal = colVal(r, 'spawndmgRad', 'spawnDmgRad', 'spawndmgrad', 'spawndmgradius', 'spawnDmgRadius', 'spawn_dmg_rad');
+    if (hasVal(sdrVal)) card.spawnDmgRad = numVal(sdrVal, 0);
+    const sdtVal = colVal(r, 'spawndmgTarget', 'spawnDmgTarget', 'spawndmgtarget', 'spawn_dmg_target', 'spawndmgHit', 'spawnDmgHit');
+    if (hasVal(sdtVal)) card.spawnDmgTarget = parseDmgTarget(sdtVal);
     if (hasVal(r.cd)) card.cd = Math.max(0.1, numVal(r.cd, 1.0)); else if (sDef && sDef.range) card.cd = sDef.cd;
     if (hasVal(r.splash)) card.splash = numVal(r.splash, 0); else if (sDef && sDef.splash) card.splash = sDef.splash;
     if (hasVal(r.radius)) card.radius = numVal(r.radius, 80);

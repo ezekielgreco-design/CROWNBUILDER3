@@ -3,39 +3,84 @@ import { TILE, MAX_HEIGHT } from './data.js';
 import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
 import { earthCells } from './earth.js';
 
+// Palette built from your main color: your color plus a light tint
+const boomPalettes = new Map();
+let colorParser = null;
+function tint(css, to, amount) {
+  colorParser ||= document.createElement('canvas').getContext('2d');
+  colorParser.fillStyle = '#fb923c'; colorParser.fillStyle = css;
+  const n = colorParser.fillStyle;
+  const rgb = n[0] === '#' ? [1, 3, 5].map(i => parseInt(n.slice(i, i + 2), 16)) : n.match(/[\d.]+/g).slice(0, 3).map(Number);
+  return '#' + rgb.map(v => Math.round(v + (to - v) * amount).toString(16).padStart(2, '0')).join('');
+}
+function boomPalette(color) {
+  let pal = boomPalettes.get(color);
+  if (!pal) {
+    const light = tint(color, 255, 0.7);
+    pal = { main: { body: color, face: light }, accent: { body: light, face: color } };
+    boomPalettes.set(color, pal);
+  }
+  return pal;
+}
+
+// fills one polygon from unit points scaled by r
+function poly(ctx, pts, x, y, r, color) {
+  ctx.fillStyle = color; ctx.beginPath();
+  for (let i = 0; i < pts.length; i++) ctx[i ? 'lineTo' : 'moveTo'](x + pts[i][0] * r, y + pts[i][1] * r);
+  ctx.closePath(); ctx.fill();
+}
+const CUBE_HEX = [[0, -1], [1, -0.5], [1, 0.5], [0, 1], [-1, 0.5], [-1, -0.5]];
+const CUBE_TOP = [[0, -1], [1, -0.5], [0, 0], [-1, -0.5]];
+// isometric cube centred on (x, y), r = half its width: a hexagon with a top face
+function drawCube(ctx, x, y, r, c) {
+  poly(ctx, CUBE_HEX, x, y, r, c.body);
+  poly(ctx, CUBE_TOP, x, y, r, c.face);
+}
+
+// big shots: one cube with two small ones circling it
+function drawCubeCluster(ctx, x, y, r, pal, time) {
+  const sats = [0, Math.PI].map(phase => {
+    const a = time * 9 + phase;
+    return { x: x + Math.cos(a) * r * 1.2, y: y + Math.sin(a) * r * 0.6, front: Math.sin(a) > 0 };
+  });
+  const small = front => { for (const s of sats) if (s.front === front) drawCube(ctx, s.x, s.y, r * 0.4, pal.main); };
+  small(false);
+  drawCube(ctx, x, y, r, pal.main);
+  small(true);
+}
+
 function drawExplosion(ctx, ef, p, pt, ez) {
   const ART = window.ART, ELEV_PX = ART.ELEV_PX || 7;
   const tx = ef.x / TILE, ty = ef.y / TILE, k = ef.r * 0.707;
   const rx = Math.abs(isoPos(tx + k, ty - k, 0).x - isoPos(tx, ty, 0).x);
   const rand = i => { const v = Math.sin(ef.seed + i * 12.9898) * 43758.5453; return v - Math.floor(v); };
   const ry = Math.abs(isoPos(tx + k, ty + k, 0).y - isoPos(tx, ty, 0).y);
-  const hex = (x, y, w, h) => {
-    ctx.beginPath();
-    for (let i = 0; i < 6; i++) ctx[i ? 'lineTo' : 'moveTo'](x + Math.cos(i * Math.PI / 3) * w, y + Math.sin(i * Math.PI / 3) * h);
-    ctx.closePath();
+  const pal = boomPalette(ef.color), smoke = boomPalette('#3f3f46').main, white = boomPalette('#ffffff').main;
+  const diamond = (x, y, w, h) => {
+    ctx.beginPath(); ctx.moveTo(x - w, y); ctx.lineTo(x, y - h); ctx.lineTo(x + w, y); ctx.lineTo(x, y + h); ctx.closePath();
   };
   const out = q => 1 - (1 - Math.min(1, q)) ** 3;
-  const dot = (x, y, r, color, alpha) => {
+  const dot = (x, y, r, shade, alpha) => {
     if (r <= 0 || alpha <= 0) return;
-    ctx.globalAlpha = Math.min(1, alpha); ctx.fillStyle = color;
-    hex(x, y, r, r); ctx.fill();
+    ctx.globalAlpha = Math.min(1, alpha);
+    drawCube(ctx, x, y, r, shade);
   };
 
   ctx.save(); if (ez) ctx.translate(0, -ez * ELEV_PX);
   ctx.globalAlpha = 0.35 * (1 - p);
   const g = isoPos(tx, ty, 0);
-  ctx.fillStyle = '#1c1410'; hex(g.x, g.y, rx * 0.8, ry * 0.8); ctx.fill();
+  ctx.fillStyle = '#1c1410'; diamond(g.x, g.y, rx * 0.8, ry * 0.8); ctx.fill();
   if (p < 0.55) {
     ctx.globalAlpha = 1 - p / 0.55; ctx.lineWidth = 3;
     const s = 0.2 + 0.9 * out(p / 0.55);
-    ctx.strokeStyle = ef.color; hex(g.x, g.y, rx * s, ry * s); ctx.stroke();
+    ctx.strokeStyle = ef.color; diamond(g.x, g.y, rx * s, ry * s); ctx.stroke();
   }
   ctx.restore();
 
   if (p > 0.2) for (let i = 0; i < 9; i++) {
     const a = rand(i) * Math.PI * 2, d = rand(i + 20) * rx * 0.6, q = (p - 0.2) / 0.8;
     dot(pt.x + Math.cos(a) * d, pt.y + Math.sin(a) * d * 0.5 - q * (25 + rand(i + 40) * 30),
-      rx * (0.12 + 0.14 * q), '#3f3f46', 0.6 * (1 - q) * Math.min(1, q * 4));
+      rx * (0.12 + 0.14 * q), smoke, 0.6 * (1 - q) * Math.min(1, q * 4));
   }
 
   if (p < 0.5) {
@@ -43,10 +88,10 @@ function drawExplosion(ctx, ef, p, pt, ez) {
     for (let i = 0; i < 11; i++) {
       const a = rand(i + 60) * Math.PI * 2, d = rand(i + 80) * rx * 0.55 * grow;
       const x = pt.x + Math.cos(a) * d, y = pt.y + Math.sin(a) * d * 0.5 - 8 - q * 18, r = rx * (0.18 + 0.16 * rand(i + 100)) * grow;
-      dot(x, y, r, ef.color, 0.85 * fade);
-      dot(x, y - r * 0.15, r * 0.55 * (1 - q), '#fde047', fade);
+      dot(x, y, r, pal.main, 0.85 * fade);
+      dot(x, y - r * 0.15, r * 0.55 * (1 - q), pal.accent, fade);
     }
-    dot(pt.x, pt.y - 10, rx * 0.4 * grow * (1 - q), '#ffffff', fade);
+    dot(pt.x, pt.y - 10, rx * 0.4 * grow * (1 - q), white, fade);
   }
 
   for (let i = 0; i < 18; i++) {
@@ -54,11 +99,11 @@ function drawExplosion(ctx, ef, p, pt, ez) {
     const q = Math.min(1, p / (0.6 + rand(i + 160) * 0.4));
     if (q >= 1) continue;
     const lift = Math.sin(q * Math.PI) * (18 + rand(i + 180) * 42), size = 2 + rand(i + 200) * 3;
-    ctx.globalAlpha = 1 - q * q; ctx.fillStyle = i % 3 ? ef.color : '#fde047';
-    hex(pt.x + Math.cos(a) * reach * out(q), pt.y + Math.sin(a) * reach * 0.5 * out(q) - lift, size * 0.75, size * 0.75); ctx.fill();
+    ctx.globalAlpha = 1 - q * q;
+    drawCube(ctx, pt.x + Math.cos(a) * reach * out(q), pt.y + Math.sin(a) * reach * 0.5 * out(q) - lift, size * 0.75, i % 3 ? pal.main : pal.accent);
   }
 
-  if (p < 0.12) dot(pt.x, pt.y - 8, rx * 0.75, '#ffffff', 0.8 * (1 - p / 0.12));
+  if (p < 0.12) dot(pt.x, pt.y - 8, rx * 0.75, white, 0.8 * (1 - p / 0.12));
 }
 
 export function isoToGridH(state, ix, iy) {
@@ -712,7 +757,9 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     } else {
       const badUnit = c.kind === 'unit' && !data.UNITS[c.unit]?.flying && !findOpenSpot(state, mouse.wx, mouse.wy);
       const cb = c.kind === 'spell' ? getCardBuffs(data, state, state.myId, dragCard.id) : { dmg:0, rad:0 };
-      const effRad = c.kind === 'spell' ? Math.min(260, (c.radius || 90) + cb.rad) : (c.radius || 28);
+      const effRad = c.kind === 'spell'
+        ? Math.min(260, (c.spawnDmgRad || c.radius || 90) + cb.rad)
+        : (c.spawnDmgRad || c.radius || (c.spawnDmg > 0 || c.dmg > 0 ? 90 : 28));
       const gz = getHeight(state, mouse.gx, mouse.gy);
       ctx.save(); if (gz) ctx.translate(0, -gz * ELEV_PX);
       ART.drawIsoEllipse(ctx, mouse.wx / TILE, mouse.wy / TILE, effRad / TILE, badUnit || c.kind === 'spell' ? 'rgba(251,113,133,0.18)' : 'rgba(103,232,249,0.16)', badUnit || c.kind === 'spell' ? '#fb7185' : '#67e8f9');
@@ -743,7 +790,9 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     const rx = Math.min(24, p.pw || (p.splash ? 7 : 5)) * 0.55;
     const ry = Math.min(24, p.ph || (p.splash ? 7 : 3)) * 0.55;
     const cx = pt.x, cy = pt.y - 10;
-    ctx.fillStyle = (typeof p.color === 'string' && !/^\d+$/.test(p.color)) ? p.color : '#fde047';
+    const color = (typeof p.color === 'string' && !/^\d+$/.test(p.color)) ? p.color : '#fde047';
+    if (p.pw >= 10) { drawCubeCluster(ctx, cx, cy, rx, boomPalette(color), state.time); continue; }
+    ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(cx + rx, cy);
     ctx.lineTo(cx + rx * 0.5, cy + ry);
