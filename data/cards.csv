@@ -20,7 +20,7 @@ range,Archery Range,building,barracks,200,,,,,,,,,,0,0,0,0,0,0,5,0,range,Summons
 shrine,Healing Shrine,building,support,35,,,,,,,,,,0,0,0,0,0,0,7,0,shrine,Heals nearby units. Generates gems.,,,Common,,,,,,,,,,,
 spire,Arcane Spire,building,support,45,,,,,,,,,,0,0,0,0,0,0,3,0,spire,Defensive turret with armor piercing.,,,Common,,,,,,,,,,,
 windmill,Windmill,building,support,45,,,,,,,,,,0,0,0,0,0,0,7,0,windmill,Adjacent economy structures +30% charge rate.,,,Rare,,,,,,,,,,,
-clockwork,Clockwork,building,support,150,,,,,,,,,,0,0,0,0,0,1,10,0,clockwork,Adjacent unit structures gain +20% charge rate.,,,Ultra Rare,,,,,,,,,,,
+clockwork,Clockwork,building,support,150,,,,,,,,,,0,0,0,0,0,1,10,0,clockwork,Adjacent unit structures gain +20% charge rate.,,,Rare,,,,,,,,,,,
 stable,Knight Stable,building,barracks,250,,,,,,,,,,0,0,0,0,0,0,7,0,stable,Summons Armored Knights.,,,Rare,,,,,,,,,,,
 siegeworks,Siege Works,building,barracks,250,,,,,,,,,,0,0,0,0,0,0,5,0,siegeworks,Builds Siege Catapults.,,,Rare,,,,,,,,,,,
 church,Church,building,econ,50,,,,,,,,,,0,0,0,0,0,0,7,0,church,Instill faith in your people. A Priestess works here.,,,Rare,,,,,,,,,,,
