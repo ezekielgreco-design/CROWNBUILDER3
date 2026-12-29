@@ -32,7 +32,7 @@ export const TOWER_DEFS = {
   atkspd:   { name:'Astral Beacon',   desc:'+15% Attack Speed & +15% Ranged/Tower Range.' },
   regen:    { name:'Vitality Shrine', desc:'Regenerates +3 HP/s on all your units & buildings.' },
   draw:     { name:'Scholar Altar',   desc:'+10% Faster Timed Card Draw.' },
-  overheal: { name:'Aegis Totem',     desc:'New troops spawn with +15 Overhealth.' },
+  overheal: { name:'Aegis Totem',     desc:'New troops spawn with +15 Shield (SHD).' },
   bounty:   { name:'Fortune Pillar',  desc:'+50% Gold from unit & wildlife kills.' },
   thorns:   { name:'Bramble Stone',   desc:'Buildings reflect 20% melee damage.' },
   valor:    { name:'Valor Monument',  desc:'+12% Damage & +10% Move Speed.' }
@@ -58,6 +58,15 @@ const hasVal = (v) => v !== undefined && v !== null && v !== '';
 const colVal = (r, ...keys) => { for (const k of keys) if (hasVal(r[k])) return r[k]; return ''; };
 const numVal = (v, def = 0) => (!hasVal(v) || Number.isNaN(Number(v))) ? def : Number(v);
 const boolVal = (v) => ['1', 'true', 'yes', 'y'].includes(String(v || '').trim().toLowerCase());
+
+// Per-second unit production: the gain column plus the older shard and Faith columns
+function unitGain(r) {
+  const out = parseGain(r.gain);
+  const add = (res, v) => { if (v) out[res] = (out[res] || 0) + v; };
+  for (const t of SHARDS) add(`${t}shard`, Math.max(0, shardIncome(r)[`${t}shardIncome`]));
+  add('faith', Math.max(0, numVal(colVal(r, 'Faith', 'faith', 'faithIncome'), 0)));
+  return out;
+}
 
 export function parseCSV(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
@@ -133,9 +142,10 @@ export async function loadGameData() {
       onDeathRad: numVal(r.onDeathRad, r.id === 'dryad' ? 130 : 85),
       burnDps: numVal(r.burnDps, 0), burnDur: numVal(r.burnDur, 0), freeze: numVal(r.freeze, 0),
       chain: numVal(r.chain, 0), chainRange: numVal(r.chainRange, 130), chainMult: numVal(r.chainMult, 0.75),
-      shards: SHARDS.map(t => [t, shardIncome(r)[`${t}shardIncome`]]).filter(([, v]) => v > 0), // [type, per second]
-      mobTier: numVal(r.mobTier, 0), mobWeight: numVal(r.mobWeight, 10), mobBoss: boolVal(r.mobBoss),
-      faithIncome: numVal(colVal(r, 'Faith', 'faith', 'faithIncome'), 0)
+      gain: unitGain(r), // { resource: amount per second }
+      summonGain: parseGain(colVal(r, 'summonGain', 'summongain')), // paid once when the unit appears
+      crater: Math.max(0, numVal(colVal(r, 'crater', 'Crater'), 0)), // levels dug by each splash hit
+      mobTier: numVal(r.mobTier, 0), mobWeight: numVal(r.mobWeight, 10), mobBoss: boolVal(r.mobBoss)
     };
     UNIT_NAMES[r.id] = r.name || r.id;
   }

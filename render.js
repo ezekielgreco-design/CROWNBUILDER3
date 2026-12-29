@@ -127,14 +127,13 @@ function drawEconPopup(ctx, text, color, x, y) {
   }
 }
 
-const OH_COLS = ['#67e8f9', '#a5f3fc', '#e0f2fe', '#f5c451', '#fde047'];
-function drawOverhealthBars(ctx, x, baseY, w, oh, step) {
+const OH_COLS = ['#C8F9FF'];
+// all shield bars stack just above the health bar
+function drawOverhealthBars(ctx, x, barY, barH, baseY, w, oh, step) {
   for (let rem = oh, tier = 0; rem > 0 && tier < 6; rem -= step, tier++) {
-    const by = baseY - tier * 3;
-    ctx.fillStyle = '#090d14';
-    ctx.fillRect(x, by - 0.5, w, 2.5);
+    const by = barY - 2.0 - tier * 2.1;
     ctx.fillStyle = OH_COLS[Math.min(tier, OH_COLS.length - 1)];
-    ctx.fillRect(x, by, w * Math.min(1, rem / step), 2);
+    ctx.fillRect(x, by, w * Math.min(1, rem / step), 1.4);
   }
 }
 
@@ -442,7 +441,7 @@ function drawSparkles(ctx, state, ART, visChunks, cam, vw, vh) {
   ctx.globalAlpha = 1;
 }
 
-export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, paused, lastErr }) {
+export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, paused, lastErr, selBldgId, rally }) {
   const ART = window.ART, ELEV_PX = ART.ELEV_PX || 7;
   const dpr = 1;
   const vw = viewW / cam.zoom, vh = viewH / cam.zoom, effZoom = cam.zoom * dpr;
@@ -577,7 +576,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
         ctx.fillStyle = '#090d14'; ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw, 3.5);
         ctx.fillStyle = b.cardId === 'crystal' ? '#38bdf8' : (b.owner === state.myId ? '#4ade80' : (state.coop && b.owner < 3 ? '#a78bfa' : '#fb7185'));
         ctx.fillRect(top.x - bw / 2, top.y - zOff - 6, bw * Math.max(0, b.hp / b.maxHp), 3.5);
-        if (b.oh > 0) drawOverhealthBars(ctx, top.x - bw / 2, top.y - zOff - 9, bw, b.oh, 50);
+        if (b.oh > 0) drawOverhealthBars(ctx, top.x - bw / 2, top.y - zOff - 6, 3.5, top.y - zOff - 9, bw, b.oh, 50);
         const hasUnitSpawn = c && c.bType === 'barracks' && c.unit;
         const hasCardSpawn = c && c.spawnCard && c.cardInterval > 0;
         if (hasUnitSpawn) {
@@ -613,7 +612,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
           ctx.fillStyle = u.owner === 3 ? (u.isWave ? '#fb7185' : '#f5c451') : (u.owner === state.myId ? '#4ade80' : (state.coop && u.owner < 3 ? '#a78bfa' : '#fb7185'));
           ctx.fillRect(p.x - w / 2, hpY, w * Math.max(0, u.hp / u.maxHp), u.isBoss ? 4.5 : 3);
           if (u.isBoss) { ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 1; ctx.strokeRect(p.x - w / 2, hpY, w, 4.5); }
-          if (u.oh > 0) drawOverhealthBars(ctx, p.x - w / 2, hpY - 2.5, w, u.oh, 25);
+          if (u.oh > 0) drawOverhealthBars(ctx, p.x - w / 2, hpY, u.isBoss ? 4.5 : 3, hpY - 2.5, w, u.oh, 25);
         }
       }
     }
@@ -766,6 +765,30 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     ctx.restore();
   }
 
+  // hexagons for the selected building's attack range and healing radius
+  const sel = selBldgId == null ? null : state.buildings.find(b => b.id === selBldgId);
+  const sd = sel && getStructDef(data, sel.cardId);
+  if (sd) {
+    const z = getHeight(state, sel.gx, sel.gy);
+    const hex = (reach, color) => {
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3 - Math.PI / 4; // points face left and right on screen
+        const p = isoPos((sel.x + Math.cos(a) * reach) / TILE, (sel.y + Math.sin(a) * reach) / TILE, z);
+        ctx[i ? 'lineTo' : 'moveTo'](p.x, p.y);
+      }
+      ctx.closePath();
+      ctx.save();
+      ctx.fillStyle = color; ctx.globalAlpha = 0.07; ctx.fill();
+      ctx.strokeStyle = color; ctx.globalAlpha = 0.63; ctx.lineWidth = 2 / cam.zoom; ctx.stroke();
+      ctx.restore();
+    };
+    if (sd.range > 0) hex(sd.range * (state.bonuses?.[sel.owner]?.range || 1), sel.owner === state.myId ? '#67e8f9' : '#fb7185');
+    if (sd.healPerSec > 0) hex(sd.healRadius || 120, '#4ade80');
+  }
+
+  drawRallyPoints(ctx, data, state, cam, mouse, rally);
+
   if (mouse.dragging && mouse.dragStart) {
     const x = Math.min(mouse.dragStart.ix, mouse.ix), y = Math.min(mouse.dragStart.iy, mouse.iy);
     ctx.fillStyle = 'rgba(74,222,128,0.14)'; ctx.strokeStyle = '#4ade80'; ctx.lineWidth = 1.5 / cam.zoom;
@@ -843,6 +866,64 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
   if (lastErr) {
     ctx.fillStyle = 'rgba(127,29,29,0.9)'; ctx.fillRect(16, 16 + (window.TOP_INSET || 0), 540, 28);
     ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left'; ctx.fillText('ERR: ' + lastErr, 24, 34 + (window.TOP_INSET || 0));
+  }
+}
+
+const RALLY_COLOR = '#99FCFF', RALLY_HOLD_MS = 1000, RALLY_FADE_MS = 500;
+
+// Line from the tile under a building, starting only where it clears the building's sprite
+function drawRallyLine(ctx, data, state, cam, b, to) {
+  const ART = window.ART, z = getHeight(state, b.gx, b.gy);
+  const mid = isoPos(b.gx + b.w / 2, b.gy + b.h / 2, z), front = isoPos(b.gx + b.w, b.gy + b.h, z);
+  const dx = to.x - mid.x, dy = to.y - mid.y, wide = (b.w + b.h) * (ART.ISO_W / 2);
+  const aspect = ART.spriteAspect?.(getStructDef(data, b.cardId)?.sprite || b.cardId);
+  const tall = aspect ? wide * 1.04 * aspect : front.y - mid.y + (b.w >= 4 ? 44 : 30);
+  const top = mid.y - (front.y + 2 - tall); // sprite height above the tile centre
+  const inTile = 1 / (Math.abs(dx) / (wide / 2) + Math.abs(dy) / Math.max(1, front.y - mid.y));
+  const inSprite = Math.min(wide * 0.5 / Math.abs(dx), dy < 0 ? top / -dy : 0);
+  const t = Math.max(inTile, inSprite);
+  if (!(t < 1)) return; // the end is still on the building
+  ctx.beginPath(); ctx.moveTo(mid.x + dx * t, mid.y + dy * t); ctx.lineTo(to.x, to.y);
+  ctx.strokeStyle = RALLY_COLOR; ctx.lineWidth = 2 / cam.zoom; ctx.stroke();
+}
+
+function drawRallyHex(ctx, p) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) ctx[i ? 'lineTo' : 'moveTo'](p.x + Math.cos(i * Math.PI / 3) * 6, p.y + Math.sin(i * Math.PI / 3) * 4);
+  ctx.closePath();
+  ctx.fillStyle = RALLY_COLOR; ctx.fill();
+
+  // little flag floating just above the hexagon, gently bobbing
+  const y = p.y - 6 + Math.sin(performance.now() / 300) * 1.5; // bottom of the pole
+  ctx.fillRect(p.x - 0.5, y - 10, 1, 10); // pole
+  ctx.beginPath();
+  ctx.moveTo(p.x + 0.5, y - 10); ctx.lineTo(p.x + 8, y - 7.5); ctx.lineTo(p.x + 0.5, y - 5);
+  ctx.closePath(); ctx.fill();
+}
+
+function drawRallyPoints(ctx, data, state, cam, mouse, rally) {
+  if (!rally) return;
+  const now = performance.now();
+  for (const b of state.buildings) {
+    if (b.owner !== state.myId) continue;
+    if (b.id === rally.dragId) { // held on the cursor
+      const to = { x: mouse.sx / cam.zoom + cam.x, y: mouse.sy / cam.zoom + cam.y };
+      drawRallyLine(ctx, data, state, cam, b, to);
+      drawRallyHex(ctx, to);
+      continue;
+    }
+    const rp = b.rallyPoint;
+    if (!rp) continue;
+    const selected = b.id === rally.selId;
+    const age = now - (rally.flash.get(b.id) ?? -Infinity);
+    const alpha = selected ? 1 : Math.min(1, (RALLY_HOLD_MS + RALLY_FADE_MS - age) / RALLY_FADE_MS);
+    if (!(alpha > 0)) continue;
+    const gx = rp.x / TILE, gy = rp.y / TILE, p = isoPos(gx, gy, getHeight(state, Math.floor(gx), Math.floor(gy)));
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (selected) drawRallyLine(ctx, data, state, cam, b, p);
+    drawRallyHex(ctx, p);
+    ctx.restore();
   }
 }
 

@@ -5,7 +5,7 @@ import {
   burnCardAtBldg, buyShopCard, demolishBuilding, flattenFootprint, getUnitTotemMult, giveCardToHand, killPropById,
   playHandCard, removeFromHand, reorderHandCard, rerollShopCards, sfxAt, spawnDust
 } from './sim.js';
-import { castGem, moveGem } from './sim.js';
+import { castGem, moveGem, setRallyPoint } from './sim.js';
 
 function packUnitsB64(data, units) {
   const buf = new Uint8Array(units.length * 15), dv = new DataView(buf.buffer);
@@ -36,7 +36,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
   window.NET.send({
     type: 'SNAP', seed: state.seed, time: state.time, bns: state.bonuses, p2Peace: state.peaceful[me],
     td: state.coop ? (({ wave, tier, phase, phaseTimer, waveDur, portals }) => ({ wave, tier, phase, phaseTimer, waveDur, portals }))(state.td) : undefined,
-    b: state.buildings.map(b => [b.id, b.owner, data.BLDG_IDX[b.cardId] ?? b.cardId, b.gx, b.gy, b.w, b.h, b.lvl, Math.round(b.hp), b.maxHp, Math.round(b.oh || 0), +(b.timer.toFixed(2)), +((b.cardTimer || 0).toFixed(2)), b.rot ? 1 : 0, b.isWave ? 1 : 0]),
+    b: state.buildings.map(b => [b.id, b.owner, data.BLDG_IDX[b.cardId] ?? b.cardId, b.gx, b.gy, b.w, b.h, b.lvl, Math.round(b.hp), b.maxHp, Math.round(b.oh || 0), +(b.timer.toFixed(2)), +((b.cardTimer || 0).toFixed(2)), b.rot ? 1 : 0, b.isWave ? 1 : 0, b.rallyPoint ? [Math.round(b.rallyPoint.x), Math.round(b.rallyPoint.y), b.rallyPoint.bldgId || 0] : 0]),
     ub: packUnitsB64(data, state.units),
     pr: state.projectiles.map(p => [Math.round(p.x), Math.round(p.y), p.splash ? 1 : 0, p.color, p.pw || 5, p.ph || 3]),
     ch: state.chests.map(c => [c.id, Math.round(c.x), Math.round(c.y)]),
@@ -60,11 +60,12 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   if (m.p2Peace !== undefined) state.peaceful[me] = m.p2Peace;
 
   const oldBldgs = new Map(state.buildings.map(b => [b.id, b])), isWarm = state.time > 0.5 && oldBldgs.size > 0;
-  state.buildings = m.b.map(([id, owner, cRef, gx, gy, w, h, lvl, hp, maxHp, oh, timer, cardTimer, rot, isWave]) => {
+  state.buildings = m.b.map(([id, owner, cRef, gx, gy, w, h, lvl, hp, maxHp, oh, timer, cardTimer, rot, isWave, rp]) => {
     const cardId = typeof cRef === 'number' ? (data.BLDG_LIST[cRef] || 'barracks') : cRef, prev = oldBldgs.get(id);
     return {
       id, owner, cardId, gx, gy, w, h, isWave: !!isWave, rot: rot ? 1 : 0, x:(gx + w / 2) * TILE, y:(gy + h / 2) * TILE,
       lvl, hp, maxHp, oh, timer, cardTimer: cardTimer || 0,
+      rallyPoint: rp ? { x:rp[0], y:rp[1], bldgId:rp[2] || null } : null,
       dropT: prev ? prev.dropT : (isWarm ? 0 : 1), dropDur: 0.28, landed: prev ? prev.landed : !isWarm
     };
   });
@@ -150,7 +151,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     else if (ev.t === 'boom') addExplosion(state, ev.x, ev.y, ev.r, ev.col, ev.sh, ev.own, false);
     else if (ev.t === 'arrows') addArrows(state, ev.x, ev.y, ev.r, false);
     else if (ev.t === 'bolt') addBolt(state, ev.x1, ev.y1, ev.x2, ev.y2, ev.col, false);
-    else if (ev.t === 'crater') applyCrater(data, state, ev.x, ev.y, ev.r, ev.lv || 1, false);
+    else if (ev.t === 'crater') applyCrater(data, state, ev.x, ev.y, ev.r, ev.lv || 1, false, 0, !!ev.nh);
     else if (ev.t === 'raise') applyRaise(state, ev.x, ev.y, ev.r, ev.lv || 1, false);
     else if (ev.t === 'flood') applyFlood(data, state, ev.x, ev.y, ev.r, false);
     else if (ev.t === 'flat') flattenFootprint(state, ev.gx, ev.gy, ev.w, ev.h, ev.z, false);
@@ -180,6 +181,9 @@ export function handleHostAction(data, state, ui, msg) {
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'DEMOLISH') {
     demolishBuilding(data, state, ui, me, msg.id);
+    sendHostSnapshot(data, state, true);
+  } else if (msg.type === 'RALLY') {
+    setRallyPoint(data, state, me, msg.id, msg.point);
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'BURN_CARD') {
     const idx = p2.hand[msg.idx] === msg.id ? msg.idx : p2.hand.indexOf(msg.id);

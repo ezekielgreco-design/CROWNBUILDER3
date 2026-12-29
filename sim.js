@@ -60,9 +60,13 @@ export const getHeight = (state, gx, gy) => (state?.heights && gx >= 0 && gx < s
 export const getRerollCost = (ps) => REROLL_BASE + 1 * (ps?.rerollTier || 0);
 export const getTierMult = (tier = 1) => Math.pow(1.08, Math.max(0, tier - 14));
 
-// faithdmg:N in spellEffect = current Faith x N (N is 3 if left off)
-export const getFaithDmg = (state, owner, effs) =>
-  effs.has('faithdmg') ? Math.floor(state.faith?.[owner] || 0) * (effs.get('faithdmg') ?? 3) : 0;
+// faithdmg:N, gemdmg:N, appledmg:N, stonedmg:N, wheatdmg:N or golddmg:N in spellEffect = current stock x N (N is 3 if left off)
+const DMG_SCALERS = { faithdmg:['faith', 'Faith'], gemdmg:['gem', 'Gems'], appledmg:['food', 'Apples'], stonedmg:['stone', 'Stone'], wheatdmg:['wheat', 'Wheat'], golddmg:['gold', 'Gold'] };
+export const hasScaleDmg = effs => Object.keys(DMG_SCALERS).some(k => effs.has(k));
+export const getScaleDmg = (state, owner, effs) => Math.round(Object.entries(DMG_SCALERS).reduce((sum, [k, [res]]) =>
+  sum + (effs.has(k) ? Math.floor(state[res]?.[owner] || 0) * (effs.get(k) ?? 3) : 0), 0));
+export const scaleDmgLabel = (state, owner, effs) =>
+  `(${Object.entries(DMG_SCALERS).filter(([k]) => effs.has(k)).map(([, v]) => v[1]).join(' + ')}: ${getScaleDmg(state, owner, effs)} dmg)`;
 
 export function getCardBuffs(data, state, owner, cardId) {
   let dmg = 0, rad = 0;
@@ -534,6 +538,43 @@ export function placeBuilding(data, state, owner, structId, gx, gy, free = false
   return true;
 }
 
+export const isTroopSpawner = (data, b) => { const c = getStructDef(data, b.cardId); return c?.bType === 'barracks' && !!data.UNITS[c.unit]; };
+
+// point = { x, y, bldgId } to set, or null to clear. A friendly bldgId means "patrol that building".
+export function setRallyPoint(data, state, owner, spawnerId, point) {
+  const b = state.buildings.find(o => o.id === spawnerId && o.owner === owner);
+  if (!b || !isTroopSpawner(data, b)) return false;
+  if (!point) { b.rallyPoint = null; return true; }
+  const target = point.bldgId ? state.buildings.find(o => o.id === point.bldgId && o.owner === owner) : null;
+  b.rallyPoint = target ? { x: target.x, y: target.y, bldgId: target.id } : { x: point.x, y: point.y, bldgId: null };
+  return true;
+}
+
+function sendToRally(u, rp) {
+  // dest marks a rally march: trees and rocks in the way get attacked
+  u.order = rp.bldgId
+    ? { type:'patrol', bldgId: rp.bldgId, angle: Math.random() * Math.PI * 2, dest: { x: rp.x, y: rp.y } }
+    : { type:'move', x: rp.x + (Math.random() - 0.5) * 40, y: rp.y + (Math.random() - 0.5) * 40 };
+  if (!rp.bldgId) u.order.dest = { x: u.order.x, y: u.order.y };
+}
+
+// first tree or rock just ahead on the straight line to (tx, ty), looking no further than a cliff
+function propInWay(state, u, tx, ty, maxStep) {
+  const dx = tx - u.x, dy = ty - u.y, dist = Math.hypot(dx, dy);
+  if (!dist) return null;
+  const nx = dx / dist, ny = dy / dist, h0 = getHeight(state, Math.floor(u.x / TILE), Math.floor(u.y / TILE));
+  for (let d = 6; d <= Math.min(dist, TILE * 1.6); d += 6) {
+    for (const side of [0, 7, -7]) {
+      const gx = Math.floor((u.x + nx * d - ny * side) / TILE), gy = Math.floor((u.y + ny * d + nx * side) / TILE);
+      const pr = getPropAt(state, gx, gy);
+      if (pr && pr.hp > 0 && Math.abs(getHeight(state, gx, gy) - h0) <= maxStep) return pr;
+    }
+    const gx = Math.floor((u.x + nx * d) / TILE), gy = Math.floor((u.y + ny * d) / TILE);
+    if (isBlocked(state, gx, gy)) return null;
+  }
+  return null;
+}
+
 export function demolishBuilding(data, state, ui, owner, bldgId) {
   const idx = state.buildings.findIndex(b => b.id === bldgId && b.owner === owner);
   if (idx === -1) return false;
@@ -710,7 +751,7 @@ export function recomputeFlow(state, data = null) {
   if (needT2) runFlowJob(state, 't2'); else { state.flowTitan[2] = null; state.flowTitan[3] = null; }
 }
 
-const adjBldgs = (state, b, fn) => {
+export const adjBldgs = (state, b, fn) => {
   const ver = state.bldgVer || 0;
   let rec = B_ADJ.get(b);
   if (!rec || rec.ver !== ver) {
@@ -888,6 +929,14 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
   state.units.push(u);
   insertUnitInGrid(state, u);
   if (spentSteel) addResText(state, ux, uy, '-3 Steel', '#94a3b8', owner, 0);
+  if (owner === 1 || owner === 2) {
+    let oy = spentSteel ? 14 : 0;
+    for (const [res, amt] of Object.entries(def.summonGain || {})) {
+      const total = Math.max(0, (state[res]?.[owner] || 0) + amt);
+      (state[res] ||= { 1: 0, 2: 0 })[owner] = res === 'faith' ? Math.min(FAITH_MAX, total) : total;
+      addResText(state, ux, uy, `${amt > 0 ? '+' : ''}${amt} ${RES_INFO[res][0]}`, RES_INFO[res][1], owner, oy); oy += 14;
+    }
+  }
   return u;
 }
 
@@ -1508,9 +1557,9 @@ function triggerChainLightning(data, state, startTgt, isBStart, baseDmg, attOwne
   }
 }
 
-export function applyCrater(data, state, wx, wy, rad, levels = 1, netEv = true, attOwner = 0) {
+export function applyCrater(data, state, wx, wy, rad, levels = 1, netEv = true, attOwner = 0, noHole = false) {
   const lv = Math.max(1, Math.round(levels || 1));
-  if (netEv && state.pvpMode === 'host') state.netEvents.push({ t:'crater', x:Math.round(wx), y:Math.round(wy), r:Math.round(rad), lv });
+  if (netEv && state.pvpMode === 'host') state.netEvents.push({ t:'crater', x:Math.round(wx), y:Math.round(wy), r:Math.round(rad), lv, nh:noHole });
   const gx0 = Math.max(2, Math.floor((wx - rad) / TILE) & ~1), gx1 = Math.min(state.cols - 4, Math.ceil((wx + rad) / TILE) | 1);
   const gy0 = Math.max(2, Math.floor((wy - rad) / TILE) & ~1), gy1 = Math.min(state.rows - 4, Math.ceil((wy + rad) / TILE) | 1);
   let changed = false;
@@ -1523,7 +1572,12 @@ export function applyCrater(data, state, wx, wy, rad, levels = 1, netEv = true, 
 
     let maxZ = 0;
     for (const [x, y] of pts) if (state.land[y]?.[x]) maxZ = Math.max(maxZ, state.heights[y][x]);
-    if (maxZ - lv >= 2) {
+    if (noHole) {
+      // unit craters stop at height 1 and never remove ground
+      let dug = false;
+      for (const [x, y] of pts) if (state.land[y]?.[x] && state.heights[y][x] > 1) { state.heights[y][x] = Math.max(1, state.heights[y][x] - lv); dug = true; }
+      if (!dug) continue;
+    } else if (maxZ - lv >= 2) {
       for (const [x, y] of pts) if (state.land[y]?.[x]) state.heights[y][x] = Math.max(2, state.heights[y][x] - lv);
     } else {
       for (const [x, y] of pts) { state.land[y][x] = false; state.water[y][x] = false; state.roads[y][x] = false; state.rocks[y][x] = false; }
@@ -1545,6 +1599,11 @@ export function applyCrater(data, state, wx, wy, rad, levels = 1, netEv = true, 
       }
     });
   }
+}
+
+// a small splash is widened just enough to always reach one terrain block
+function unitCrater(data, state, def, x, y, owner) {
+  if (def?.crater > 0 && def.splash > 0) applyCrater(data, state, x, y, Math.max(def.splash, TILE * 1.5), def.crater, true, owner, true);
 }
 
 export function applyFlood(data, state, wx, wy, rad, netEv = true) {
@@ -1720,7 +1779,7 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
   if (c.kind === 'spell') {
     const cb = getCardBuffs(data, state, owner, cardId);
     const effs = parseSpellEffects(c), rad = Math.min(260, (c.radius || 90) + cb.rad);
-    const hurts = effs.has('damage') || effs.has('faithdmg');
+    const hurts = effs.has('damage') || hasScaleDmg(effs);
     let copyId = null;
     if (effs.has('copy')) {
       const b = getBldgAt(state, Math.floor(wx / TILE), Math.floor(wy / TILE));
@@ -1735,7 +1794,7 @@ export function deployCard(data, state, ui, owner, cardId, wx, wy, exactGx = nul
     }
     if (hurts) {
       const n = Math.max(1, c.ripples || 1);
-      const base = (effs.has('damage') ? (c.dmg !== undefined ? c.dmg : 80) : 0) + getFaithDmg(state, owner, effs);
+      const base = (effs.has('damage') ? (c.dmg !== undefined ? c.dmg : 80) : 0) + getScaleDmg(state, owner, effs);
       const r = { id: cardId, x: wx, y: wy, rad, dmg: base + cb.dmg, owner, left: n, t: 0, boom };
       rippleHit(data, state, r);
       if (r.left > 0) (state.ripples ||= []).push(r);
@@ -1913,10 +1972,10 @@ function aiTryPlayCard(data, state, ui, cardId, prof) {
   if (c.kind === 'spell') {
     const effs = parseSpellEffects(c);
     if (state.diff === 'chill' && !state.pvpMode && [...effs.keys()].every(k => k === 'crater' || k === 'raise' || k === 'flood')) return false;
-    if (effs.has('faithdmg') && !effs.has('damage') && !(state.faith[2] >= 1)) return false;
-    if (effs.has('damage') || effs.has('faithdmg') || effs.has('burn') || effs.has('convert') || effs.has('freeze') || effs.has('lightning') || effs.has('crater') || effs.has('flood') || effs.has('transform')) {
+    if (hasScaleDmg(effs) && !effs.has('damage') && getScaleDmg(state, 2, effs) < 1) return false;
+    if (effs.has('damage') || hasScaleDmg(effs) || effs.has('burn') || effs.has('convert') || effs.has('freeze') || effs.has('lightning') || effs.has('crater') || effs.has('flood') || effs.has('transform')) {
       const pu = state.units.filter(u => u.owner === 1);
-      const tgt = pu.length ? pu[Math.floor(Math.random() * pu.length)] : (effs.has('damage') || effs.has('faithdmg') ? state.buildings.find(b => b.owner === 1) : null);
+      const tgt = pu.length ? pu[Math.floor(Math.random() * pu.length)] : (effs.has('damage') || hasScaleDmg(effs) ? state.buildings.find(b => b.owner === 1) : null);
       return tgt ? deployCard(data, state, ui, 2, cardId, tgt.x, tgt.y) : false;
     }
     if (effs.has('raise')) {
@@ -1939,6 +1998,23 @@ function applyGems(state, ow, interval) {
   state.gem[ow] -= used;
   ps.gemsUsed = (ps.gemsUsed || 0) + used;
   ps.drawTimer += used * GEM_CHARGE * interval;
+}
+
+// with nothing left to draw, the meter waits at 99% and no gems are spent
+function stepDraw(data, state, ui, ow, interval, step, animate) {
+  const ps = state.p[ow];
+  if (!ps.drawPile.length && !ps.discardPile.length) {
+    ps.drawTimer = Math.min(interval * 0.99, ps.drawTimer + step);
+    return;
+  }
+  if (!ps.gemsChecked) { applyGems(state, ow, interval); ps.gemsChecked = true; }
+  if ((ps.drawTimer += step) >= interval) { ps.drawTimer -= interval; ps.gemsChecked = false; drawCardToHand(data, state, ui, ow, animate, false, true); }
+}
+
+// units get the same Gold bonus and AI economy multiplier as structures
+export function unitGainMult(state, owner, res) {
+  const ai = !state.pvpMode && owner === 2 ? AI_PROFILES[state.diff].econMult : 1;
+  return ai * (res === 'gold' ? state.bonuses[owner]?.gold || 1 : 1);
 }
 
 const APPLE_HP = 20;
@@ -1977,10 +2053,8 @@ function updateAI(data, state, ui, dt) {
   }
   state.aiRebuildTimer = AI_REBUILD_DELAY;
   const aiSlow = Math.max(0.25, state.drawMult?.[2] ?? 1);
-  if (ps.hand.length < SOFT_HAND) {
-    if (!ps.gemsChecked) { applyGems(state, 2, prof.drawInt); ps.gemsChecked = true; }
-    if ((ps.drawTimer += dt * aiSlow) >= prof.drawInt) { ps.drawTimer -= prof.drawInt; ps.gemsChecked = false; drawCardToHand(data, state, ui, 2, false, false, true); }
-  } else ps.gemsChecked = false;
+  if (ps.hand.length < SOFT_HAND) stepDraw(data, state, ui, 2, prof.drawInt, dt * aiSlow, false);
+  else ps.gemsChecked = false;
   if ((state.aiPlayTimer -= dt) <= 0 && ps.hand.length > 0) {
     state.aiPlayTimer = prof.playInt * (0.8 + Math.random() * 0.4);
     let played = false;
@@ -2306,13 +2380,18 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     if (c.bType === 'barracks' && c.unit && data.UNITS[c.unit]) {
       const cl = adjBldgs(state, b, o => (getStructDef(data, o.cardId)?.adjSpawn || 0) > 0), iv = c.interval || 9.0;
       b.timer += dt * (1 + cl.reduce((s, x) => s + getStructDef(data, x.cardId).adjSpawn, 0)) * bns[b.owner].spawn;
+      // a patrol rally ends with the building it guards
+      if (b.rallyPoint?.bldgId && !state.buildings.some(o => o.id === b.rallyPoint.bldgId && o.owner === b.owner)) b.rallyPoint = null;
       if (b.timer >= iv) {
         b.timer -= iv;
         const fg = adjBldgs(state, b, o => { const sd = getStructDef(data, o.cardId); return (sd?.adjDmg || 0) > 0 || (sd?.adjArmor || 0) > 0; });
         const dmgM = 1 + fg.reduce((s, f) => s + (getStructDef(data, f.cardId).adjDmg || 0), 0);
         const armB = fg.reduce((s, f) => s + (getStructDef(data, f.cardId).adjArmor || 0), 0);
         const sx = b.x + (b.owner === 1 ? (b.w * TILE / 2 + 12) : -(b.w * TILE / 2 + 12));
-        for (let i = 0; i < (c.count || 1); i++) spawnUnit(data, state, b.owner, c.unit, sx, b.y, { dmgMult:dmgM, armor:armB }, null, false);
+        for (let i = 0; i < (c.count || 1); i++) {
+          const spawned = spawnUnit(data, state, b.owner, c.unit, sx, b.y, { dmgMult:dmgM, armor:armB }, null, false);
+          if (spawned && b.rallyPoint) sendToRally(spawned, b.rallyPoint);
+        }
 
         let boosted = false, oy = 0, totalChargeGain = 0;
         if (state.wheat[b.owner] >= 6) {
@@ -2395,13 +2474,15 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     }
   }
 
+  // where each resource's per-second total is tracked, for unit production
+  const unitInc = { gold:inc, wheat:whInc, stone:stInc, lumber:lbInc, food:fdInc, gem:gmInc, faith:faInc, steel:slInc,
+    ...Object.fromEntries(SHARDS.map(t => [`${t}shard`, shInc[t]])) };
+
   state.drawMult = drawMult;
   for (const ow of (state.pvpMode ? [1, 2] : [1])) {
     const ps = state.p[ow], effDraw = Math.max(0.25, bns[ow].drawSpd * drawMult[ow]);
-    if (ps.hand.length < SOFT_HAND) {
-      if (!ps.gemsChecked) { applyGems(state, ow, DRAW_INT); ps.gemsChecked = true; }
-      if ((ps.drawTimer += dt * effDraw) >= DRAW_INT) { ps.drawTimer -= DRAW_INT; ps.gemsChecked = false; drawCardToHand(data, state, ui, ow, true, false, true); }
-    } else { ps.drawTimer = 0; ps.gemsChecked = false; }
+    if (ps.hand.length < SOFT_HAND) stepDraw(data, state, ui, ow, DRAW_INT, dt * effDraw, true);
+    else { ps.drawTimer = 0; ps.gemsChecked = false; }
   }
 
   inc[1] *= bns[1].gold; inc[2] *= bns[2].gold;
@@ -2462,24 +2543,30 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     }
   }
 
-  if ((state.stoneTick += dt) >= 0.5) {
-    state.stoneTick -= 0.5;
+  if ((state.stoneTick += dt) >= 3) {
+    state.stoneTick -= 3;
     for (const ow of [1, 2]) {
-      let budget = Math.min(10, Math.floor(state.stone[ow]));
-      while (budget >= 1) {
-        let tgtB = null, lowPct = 1;
-        for (const b of state.buildings) if ((b.owner === ow || (COOP && b.cardId === 'crystal')) && b.hp < b.maxHp) { const pct = b.hp / b.maxHp; if (pct < lowPct) { lowPct = pct; tgtB = b; } }
-        if (!tgtB) break;
-        const missing = tgtB.maxHp - tgtB.hp;
-        const needed = Math.max(1, Math.ceil(missing / 9));
-        const used = Math.min(budget, needed);
-        const healed = Math.min(missing, used * 9);
+      let budget = Math.min(20, Math.floor(state.stone[ow]));
+      if (budget < 1) continue;
+      const hurt = state.buildings.filter(b => (b.owner === ow || (COOP && b.cardId === 'crystal')) && b.hp < b.maxHp)
+        .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
+      // deal one stone at a time around the damaged buildings, worst first
+      const share = new Map();
+      for (let dealt = true; budget > 0 && dealt;) {
+        dealt = false;
+        for (const b of hurt) {
+          const n = share.get(b) || 0;
+          if (budget < 1 || n * 9 >= b.maxHp - b.hp) continue;
+          share.set(b, n + 1); budget--; dealt = true;
+        }
+      }
+      for (const [b, used] of share) {
+        const healed = Math.min(b.maxHp - b.hp, used * 9);
         state.stone[ow] -= used;
-        budget -= used;
-        tgtB.hp += healed;
-        addRing(state, tgtB.x, tgtB.y, Math.max(tgtB.w, tgtB.h) * 0.5, '#cbd5e1');
-        addResText(state, tgtB.x, tgtB.y, `-${used} Stone`, '#cbd5e1', ow, 0);
-        addHealNum(state, tgtB, healed, true);
+        b.hp += healed;
+        addRing(state, b.x, b.y, Math.max(b.w, b.h) * 0.5, '#cbd5e1');
+        addResText(state, b.x, b.y, `-${used} Stone`, '#cbd5e1', ow, 0);
+        addHealNum(state, b, healed, true);
       }
     }
   }
@@ -2574,29 +2661,26 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
     if (frozen) { u._px = u.x; u._py = u.y; continue; }
 
-    if ((u.owner === 1 || u.owner === 2) && def.faithIncome > 0) {
-      faInc[u.owner] += def.faithIncome;
-      state.faith[u.owner] = Math.min(FAITH_MAX, Math.max(0, state.faith[u.owner] + def.faithIncome * dt));
-      u._faAcc = (u._faAcc || 0) + def.faithIncome * dt;
-      if ((u._prodT = (u._prodT || 0) + dt) >= 1.2) {
-        u._prodT -= 3.0;
-        if (u._faAcc >= 1) { const v = Math.floor(u._faAcc); u._faAcc -= v; addResText(state, u.x, u.y, `+${v} Faith`, '#fef08a', u.owner, 0); }
+    if (u.owner === 1 || u.owner === 2) {
+      let producing = false;
+      const acc = u._rAcc || {};
+      for (const res in def.gain) {
+        const rate = def.gain[res] * unitGainMult(state, u.owner, res);
+        unitInc[res][u.owner] += rate;
+        const total = Math.max(0, (state[res][u.owner] || 0) + rate * dt);
+        state[res][u.owner] = res === 'faith' ? Math.min(FAITH_MAX, total) : total;
+        acc[res] = (acc[res] || 0) + rate * dt;
+        producing = true;
       }
-    }
-
-    if ((u.owner === 1 || u.owner === 2) && def.shards?.length) {
-      const acc = (u._shAcc ||= {});
-      for (const [t, rate] of def.shards) {
-        shInc[t][u.owner] += rate;
-        state[`${t}shard`][u.owner] += rate * dt;
-        acc[t] = (acc[t] || 0) + rate * dt;
-      }
-      if ((u._shT = (u._shT || 0) + dt) >= 3) {
-        u._shT -= 3;
-        let oy = 14;
-        for (const [t] of def.shards) if (acc[t] >= 1) {
-          const v = Math.floor(acc[t]), [label, color] = RES_INFO[`${t}shard`]; acc[t] -= v;
-          addResText(state, u.x, u.y, `+${v} ${label}`, color, u.owner, oy); oy += 14;
+      if (producing) {
+        u._rAcc = acc;
+        if ((u._prodT = (u._prodT || 0) + dt) >= 3) {
+          u._prodT -= 3;
+          let oy = 0;
+          for (const res in acc) if (Math.abs(acc[res]) >= 1) {
+            const v = Math.trunc(acc[res]), [label, color] = RES_INFO[res]; acc[res] -= v;
+            addResText(state, u.x, u.y, `${v > 0 ? '+' : ''}${v} ${label}`, color, u.owner, oy); oy += 14;
+          }
         }
       }
     }
@@ -2761,6 +2845,15 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
     if (!bsBusy) {
       let tgt = null, isB = false, isProp = false, patrolGoal = null, movedByOrder = false;
       if (u.order) u.targetPropId = null;
+      if (u.order?.dest) {
+        const dest = u.order.dest, pb = u.order.type === 'patrol' ? bById.get(u.order.bldgId) : null;
+        const near = pb ? (Math.max(pb.w, pb.h) * 0.5 + 2.4) * TILE + 2 * TILE : 12;
+        if (Math.hypot(dest.x - u.x, dest.y - u.y) <= near) delete u.order.dest;
+        else if (!def.flying && u.dmg > 0) {
+          const block = propInWay(state, u, dest.x, dest.y, maxStep);
+          if (block) { u.order = { type:'attackProp', id: block.id, then: u.order }; u.path = null; u.stallT = 0; }
+        }
+      }
       if (u.order && u.order.type === 'move') {
         const dx = u.order.x - u.x, dy = u.order.y - u.y, d = Math.hypot(dx, dy);
         if (d < 12) { u.order = null; u.stallT = 0; u.wanderX = u.x; u.wanderY = u.y; if (!u.homeId) { u.homeX = u.x; u.homeY = u.y; } }
@@ -2779,7 +2872,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         if (!f) u.order = null; else { tgt = f; isB = !!f.cardId; }
       } else if (u.order && u.order.type === 'attackProp') {
         const pr = propById.get(u.order.id);
-        if (!pr || pr.hp <= 0) u.order = null; else { tgt = pr; isProp = true; }
+        if (!pr || pr.hp <= 0) { u.order = u.order.then || null; u.path = null; } else { tgt = pr; isProp = true; }
       } else if (u.order && u.order.type === 'patrol') {
         const pb = bById.get(u.order.bldgId);
         if (!pb) u.order = null;
@@ -2856,6 +2949,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
                 forEachUnitInRadius(state, tgt.x, tgt.y, def.splash, e => { if (foe(e.owner, u.owner)) applyDmg(data, state, e, e === tgt ? dmg : dmg * splashMult(def), def.ap, false, u.owner, false, u); });
                 for (const b of state.buildings) if (foe(b.owner, u.owner) && distToBldg(b, tgt.x, tgt.y) <= def.splash) applyDmg(data, state, b, b === tgt ? dmg : dmg * splashMult(def), def.ap, true, u.owner, false, u);
                 if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75, def, u);
+                unitCrater(data, state, def, tgt.x, tgt.y, u.owner);
               } else {
                 applyDmg(data, state, tgt, dmg, def.ap, isB, u.owner, true, u);
                 if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75, def, u);
@@ -3021,6 +3115,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         });
         for (const b of state.buildings) if (foe(b.owner, p.owner) && distToBldg(b, p.tx, p.ty) <= p.splash) applyDmg(data, state, b, b === p.target ? p.dmg : p.dmg * (p.sm ?? 1), p.ap, true, p.owner, false, p.attUnit);
         if (p.chain > 0 && p.target && !p.isProp) triggerChainLightning(data, state, p.target, p.isB, p.dmg, p.owner, p.chain, p.chainRange || 130, p.chainMult || 0.75, p, p.attUnit || null);
+        unitCrater(data, state, data.UNITS[p.attUnit?.unitId], p.tx, p.ty, p.owner);
       } else if (p.isProp) {
         if (p.target && p.target.hp > 0) applyPropDmg(state, p.target, p.dmg, p.ap, p.owner, p.attUnit, data);
       } else if (p.target && p.target.hp > 0 && foe(p.target.owner, p.owner)) {

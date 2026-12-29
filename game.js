@@ -2,13 +2,13 @@
 import { createGLContext } from './glcanvas.js';
 import { TILE, SOFT_HAND, DRAW_INT, RES_INFO, PROP_DEFS, loadGameData, parseSpellEffects } from './data.js';
 import {
-  FAITH_DMG_PER, getStructDef, getCardBuffs, getUnitTotemMult, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein, getFaithDmg,
+  FAITH_DMG_PER, getStructDef, getCardBuffs, getUnitTotemMult, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein, hasScaleDmg, scaleDmgLabel, unitGainMult, adjBldgs,
   findOpenSpot, canPlace, demolishBuilding, initMatch, giveCardToHand, playHandCard, reorderHandCard, removeFromHand,
   burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, addRing, sfxAt, stepSimulation
 } from './sim.js';
 import { encodeWorld, decodeWorld } from './share.js';
 import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
-import { castGem, moveGem, bldgRates } from './sim.js';
+import { castGem, moveGem, bldgRates, isTroopSpawner, setRallyPoint } from './sim.js';
 import { isoToGridH, draw } from './render.js';
 
 const cvs = document.getElementById('game'), ctx = createGLContext(cvs) || cvs.getContext('2d');
@@ -25,7 +25,12 @@ let keys = {}, dragCard = null, rightDrag = null, shopOpen = false, chestOpen = 
 let mouse = { sx:0, sy:0, ix:0, iy:0, wx:0, wy:0, gx:-1, gy:-1, down:false, dragStart:null, dragging:false };
 let lastErr = '';
 let rotateHintCount = 0, unitHoverHintCount = 0, hoveredFriendly = false, showUnitHoverHint = false;
-let selectedBldgId = null;
+let selectedBldgId = null, rangeBldgId = null;
+let rallyDrag = null; // { id, x, y, active }: a rally point being dragged out of a spawner
+let rallyAtPress = null; // building whose rally point was on screen when the button went down
+const rallyFlash = new Map(); // spawner id -> when its rally point was placed
+let lastSpawnerClick = { id:null, t:0 };
+const DOUBLE_CLICK_MS = 400;
 
 for (const el of document.querySelectorAll('#topbar [data-icon], #b-shop [data-icon]')) {
   const img = new Image();
@@ -130,7 +135,7 @@ function openChestModal(choices) {
     const art = makeArt(c);
     const tag = document.createElement('div'); tag.className = 'ctag';
     tag.innerHTML = `<span>${c.kind === 'building' ? 'structure' : c.kind}</span>${rarityTag(c)}`;
-    const desc = document.createElement('div'); desc.className = 'cdesc'; desc.textContent = c.desc;
+    const desc = document.createElement('div'); desc.className = 'cdesc'; desc.innerHTML = `<span>${c.desc}</span>`;
     const scan = document.createElement('div'); scan.className = 'crt-scan';
     if (MOTE_RARITIES.has(rarityKey(c))) {
       const motes = document.createElement('div'); motes.className = 'card-motes';
@@ -199,6 +204,7 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   dragCard = null; shopOpen = false; chestOpen = false; paused = false; speedMult = 1;
   hoveredFriendly = false; showUnitHoverHint = false;
   closeBldgPanel();
+  rallyDrag = null; rallyFlash.clear(); lastSpawnerClick = { id:null, t:0 };
   rematch = { me:false, op:false };
   clearTimeout(toastTimer);
   const toastEl = document.getElementById('tier-toast'); if (toastEl) toastEl.style.display = 'none';
@@ -302,15 +308,15 @@ function buildCardEl(c, isShop = false) {
     if (cb.rad > 0) parts.push(`+${cb.rad} AoE`);
     desc.innerHTML = `<span>${c.desc} <span style="color:var(--grn);font-weight:700">(${parts.join(', ')})</span></span>`;
   } else {
-    desc.textContent = c.desc;
+    desc.innerHTML = `<span>${c.desc}</span>`;
   }
   const effs = c.kind === 'spell' ? parseSpellEffects(c) : null;
-  if (effs?.has('faithdmg')) { // live damage number, refreshed with the HUD
+  if (effs && hasScaleDmg(effs)) { // live damage number, refreshed with the HUD
     const live = document.createElement('span');
     live.className = 'faith-dmg';
     live.dataset.cid = c.id;
     live.style.cssText = 'color:var(--gold);font-weight:700';
-    live.textContent = state ? `(Faith: ${getFaithDmg(state, state.myId, effs)} dmg)` : '';
+    live.textContent = state ? scaleDmgLabel(state, state.myId, effs) : '';
     desc.append(live);
   }
   const scan = document.createElement('div'); scan.className = 'crt-scan';
@@ -638,7 +644,7 @@ function bldgInfoHtml(b) {
   const sDef = data.STRUCTURES[b.cardId], cDef = data.CARDS[b.cardId], sd = sDef || cDef;
   const name = sDef?.name || cDef?.name || b.cardId, desc = cDef?.desc || '';
   const own = b.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : (state.coop && b.owner < 3 ? '<span style="color:#a78bfa">Partner</span>' : '<span style="color:var(--red)">Enemy</span>');
-  const ohStr = b.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(b.oh)} OH)</span>` : '';
+  const ohStr = b.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(b.oh)} SHD)</span>` : '';
   let extra = '';
   if (b.cardId === 'crystal') extra += '<br><span style="color:var(--cyn)">Keep at least 1 Crystal alive!</span>';
   if (sd?.veinHalf || b.cardId === 'mine') extra += mineOnVein(state, b) ? '<br><span style="color:var(--gold)">On Vein (100% yield)</span>' : '<br><span style="color:var(--mut)">Off Vein (50% yield)</span>';
@@ -663,11 +669,19 @@ function bldgInfoHtml(b) {
     const spName = data.CARDS[sd.spawnCard]?.name || sd.spawnCard;
     extra += `<br><span style="color:var(--cyn)">Spawns ${sd.cardCount > 1 ? `${sd.cardCount}× ` : ''}${spName} every ${sd.cardInterval}s (${rem}s)</span>`;
   }
-  return `<b>${name}</b> — ${own}<br>HP: ${Math.ceil(b.hp)}/${b.maxHp}${ohStr}` + (desc ? `<br><span style="color:#d0e0da">${desc}</span>` : '') + extra;
+  let atk = '';
+  if (sDef?.range > 0) {
+    // same damage and cooldown the simulation fires with, including neighbor and attack speed bonuses
+    const boost = b.owner === 3 ? 1 : 1 + adjBldgs(state, b, o => (getStructDef(data, o.cardId)?.adjDmg || 0) > 0).reduce((t, f) => t + getStructDef(data, f.cardId).adjDmg, 0);
+    const dmg = (sDef.dmg || 15) * boost, every = (sDef.cd || 1) / (state.bonuses[b.owner]?.atkSpd || 1);
+    atk = `<br>DMG: <b>${Math.round(dmg)}</b> / <b>${+every.toFixed(2)}s</b>`;
+    if (sDef.splash > 0) atk += ` • Cleave <b>${Math.round(dmg * (sDef.splashDmg == null ? 1 : sDef.splashDmg / (sDef.dmg || 15)))}</b>`;
+  }
+  return `<b>${name}</b> — ${own}<br>HP: ${Math.ceil(b.hp)}/${b.maxHp}${ohStr}` + atk + (desc ? `<br><span style="color:#d0e0da">${desc}</span>` : '') + extra;
 }
 
 function closeBldgPanel() {
-  selectedBldgId = null;
+  selectedBldgId = rangeBldgId = null;
   const panel = document.getElementById('bldg-panel');
   if (panel) panel.style.display = 'none';
 }
@@ -731,14 +745,18 @@ function cardStatsHtml(c) {
   if (!sd && !ud) return '';
   const rows = [];
   const add = (label, value) => rows.push(`<tr><td style="color:var(--mut);padding-right:10px">${label}</td><td><b>${value}</b></td></tr>`);
-  const addRes = (res, v) => rows.push(`<tr><td style="color:${RES_INFO[res][1]};padding-right:10px">${RES_INFO[res][0]}</td><td><b>+${v}/s</b></td></tr>`);
+  const addRes = (res, v) => rows.push(`<tr><td style="color:${RES_INFO[res][1]};padding-right:10px">${RES_INFO[res][0]}</td><td><b>${v > 0 ? '+' : ''}${v}/s</b></td></tr>`);
   if (ud) {
     add('HP', ud.hp); add('DMG', `${ud.dmg}/${ud.cd}s`); add('Armor', ud.armor); add('Spd', ud.spd);
-    if (ud.rally > 0) add('Rally', `+15 OH, +15% Spd (radius ${ud.rally})`);
-    for (const [t, v] of ud.shards || []) addRes(`${t}shard`, v);
+    if (ud.splash > 0) add('Cleave', ud.splashDmg ?? ud.dmg);
+    if (ud.ap) add('Armor Piercing', '✓');
+    if (ud.rally > 0) add('Rally', '+15 SHD, +15% Spd');
+    for (const [res, v] of Object.entries(ud.gain)) addRes(res, v);
+    for (const [res, v] of Object.entries(ud.summonGain)) add('On summon', `<span style="color:${RES_INFO[res][1]}">${v > 0 ? '+' : ''}${v} ${RES_INFO[res][0]}</span>`);
   } else {
     add('HP', sd.hp); add('Size', `${sd.w}×${sd.h}`);
     if (sd.range > 0) add('DMG', `${sd.dmg || 15}/${sd.cd || 1}s`);
+    if (sd.range > 0 && sd.splash > 0) add('Cleave', sd.splashDmg ?? (sd.dmg || 15));
     if (sd.buffUnits?.length && sd.buffUnitPct) {
       const names = sd.buffUnits.map(id => data.UNIT_NAMES[id] || id).join(', ');
       add('Aura', `+${sd.buffUnitPct}% ATK/HP (${names})`);
@@ -764,7 +782,7 @@ function bldgRatesHtml(b) {
 
 let pendingTip = null, tipRaf = 0;
 function scheduleTooltip(e) {
-  if (!state || dragCard || mouse.dragging || rightDrag?.moved || chestOpen) {
+  if (!state || dragCard || mouse.dragging || rallyDrag?.active || rightDrag?.moved || chestOpen) {
     pendingTip = null;
     if (tipRaf) { cancelAnimationFrame(tipRaf); tipRaf = 0; }
     hoveredFriendly = false; showUnitHoverHint = false;
@@ -839,14 +857,17 @@ function showTooltip(e) {
     const spd = hovU.slowTimer > 0 ? 0 : Math.round(def.spd * bns.move * (hovU.inWater ? 0.5 : (hovU.onRoad ? 1.12 : 1)) * (hovU.bannerTimer > 0 ? 1.5 : 1) * (hovU.rallyTimer > 0 ? 1.15 : 1));
     const atkEvery = def.cd ? +(def.cd / ((hovU.bannerTimer > 0 ? 1.5 : 1) * (bns.atkSpd || 1))).toFixed(2) : null;
     const tags = [];
+    if (hovU.owner === 1 || hovU.owner === 2) for (const [res, base] of Object.entries(def.gain)) {
+      const v = +(base * unitGainMult(state, hovU.owner, res)).toFixed(2);
+      tags.push(`<span style="color:${RES_INFO[res][1]}">${v > 0 ? '+' : ''}${v} ${RES_INFO[res][0]}/s</span>`);
+    }
     if (def.lifelink > 0) tags.push(`<span style="color:var(--red)">Lifelink ${def.lifelink}%</span>`);
     if (faithMult > 1) tags.push(`<span style="color:var(--gold)">Faith +${Math.round((faithMult - 1) * 100)}% DMG</span>`);
     if (tMult > 1) tags.push(`<span style="color:#a3e635">Totem +${Math.round((tMult - 1) * 1000) / 10}% ATK/HP</span>`);
     if (hovU.isBoss) tags.push('<span style="color:var(--gold)">★ 3× Boss</span>');
-    for (const [t, v] of def.shards || []) tags.push(`<span style="color:${RES_INFO[`${t}shard`][1]}">+${v} ${RES_INFO[`${t}shard`][0]}/s</span>`);
-    if (def.ap) tags.push('AP'); if (def.splash > 0) tags.push('Splash');
+    if (def.ap) tags.push('Armor Piercing'); if (def.splash > 0) tags.push(`Cleave ${Math.round(dmg * (def.splashDmg == null ? 1 : def.splashDmg / (def.dmg || 15)))}`);
     if (def.flying) tags.push('<span style="color:var(--cyn)">Flying</span>');
-    if (hovU.unitId === 'blacksmith' || String(hovU.unitId).replace(/[_\s-]/g, '').toLowerCase() === 'dwarfknight') tags.push('<span style="color:var(--gold)">Repairs & +50 OH</span>');
+    if (hovU.unitId === 'blacksmith' || String(hovU.unitId).replace(/[_\s-]/g, '').toLowerCase() === 'dwarfknight') tags.push('<span style="color:var(--gold)">Repairs & +50 SHD</span>');
     if (hovU.order?.type === 'patrol') tags.push('<span style="color:var(--cyn)">Patrolling</span>');
     if (hovU.bannerTimer > 0) tags.push('<span style="color:var(--gold)">Banner!</span>');
     if (hovU.rallyTimer > 0) tags.push('<span style="color:var(--gold)">Rallied +15% Spd</span>');
@@ -855,7 +876,7 @@ function showTooltip(e) {
     if (hovU.slowTimer > 0) tags.push('<span style="color:var(--cyn)">Frozen Solid</span>');
     if (hovU.inWater) tags.push('<span style="color:var(--cyn)">Water -50% Spd</span>');
     else if (hovU.onRoad) tags.push('<span style="color:#d6b37c">Road +12% Spd</span>');
-    const ohStr = hovU.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(hovU.oh)} OH)</span>` : '';
+    const ohStr = hovU.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(hovU.oh)} SHD)</span>` : '';
     const controlHint = (hovU.owner === state.myId && showUnitHoverHint)
       ? `<div style="margin-top:6px;padding-top:5px;border-top:1px solid var(--bd);color:var(--cyn);font-size:11px">Select units and click to direct them. Click and drag over an area to select multiple.</div>`
       : '';
@@ -897,11 +918,58 @@ function showTooltip(e) {
   tip.style.display = 'none';
 }
 
+function sendRally(spawnerId, point) {
+  if (state.pvpMode === 'guest') {
+    window.NET.send({ type:'RALLY', id: spawnerId, point });
+    setRallyPoint(data, state, state.myId, spawnerId, point); // show it before the next snapshot
+  } else setRallyPoint(data, state, state.myId, spawnerId, point);
+  if (point) rallyFlash.set(spawnerId, performance.now()); else rallyFlash.delete(spawnerId);
+  sfxUI('order');
+}
+
+function dropRally(spawnerId) {
+  const hit = pickTarget({ bldg: b => b.owner === state.myId, prop: true });
+  const target = hit?.type === 'bldg' ? hit.obj : null;
+  if (target?.id === spawnerId) return; // dragged back onto its own building: cancel
+  // dropping on a tree or rock's sprite means that tree or rock, not the ground hidden behind it
+  const at = hit?.type === 'prop' && hit.direct ? hit.obj : { x: mouse.wx, y: mouse.wy };
+  sendRally(spawnerId, target ? { x: target.x, y: target.y, bldgId: target.id } : { x: Math.round(at.x), y: Math.round(at.y), bldgId: null });
+}
+
+const isMySpawner = b => b.owner === state.myId && isTroopSpawner(data, b);
+
+// Returns true when the left-click was used up by a rally point action
+function handleRallyClick() {
+  // clicking a rally hexagon that is on screen clears it
+  const onHex = state.buildings.filter(b => {
+    const rp = b.owner === state.myId && b.rallyPoint;
+    if (!rp || !(b.id === rallyAtPress || performance.now() - (rallyFlash.get(b.id) ?? -Infinity) < 1500)) return false;
+    const pt = liftAt(rp.x / TILE, rp.y / TILE);
+    return Math.hypot(mouse.ix - pt.x, mouse.iy - pt.y) <= 9;
+  });
+  if (onHex.length) {
+    for (const b of onHex) sendRally(b.id, null);
+    lastSpawnerClick = { id:null, t:0 };
+    return true;
+  }
+
+  // double-click on a spawner clears its rally point and never sets one
+  const hit = pickTarget({ bldg: isMySpawner })?.obj, now = performance.now();
+  const double = hit && lastSpawnerClick.id === hit.id && now - lastSpawnerClick.t <= DOUBLE_CLICK_MS;
+  lastSpawnerClick = { id: double ? null : (hit?.id ?? null), t: now };
+  if (double) {
+    if (hit.rallyPoint) sendRally(hit.id, null);
+    return true;
+  }
+  return false;
+}
+
 window.addEventListener('pointerdown', e => {
   pendingTip = null;
   if (tipRaf) { cancelAnimationFrame(tipRaf); tipRaf = 0; }
   hoveredFriendly = false; showUnitHoverHint = false;
   document.getElementById('tip').style.display = 'none';
+  rallyAtPress = selectedBldgId ?? rangeBldgId;
   if (!e.target.closest?.('#bldg-panel')) closeBldgPanel();
 }, true);
 
@@ -971,7 +1039,8 @@ window.addEventListener('mousemove', e => {
       }
     }
   }
-  if (mouse.down && mouse.dragStart && Math.hypot(mouse.ix - mouse.dragStart.ix, mouse.iy - mouse.dragStart.iy) > 6 / cam.zoom) mouse.dragging = true;
+  if (rallyDrag && !rallyDrag.active && Math.hypot(e.clientX - rallyDrag.x, e.clientY - rallyDrag.y) > 8) rallyDrag.active = true;
+  if (!rallyDrag && mouse.down && mouse.dragStart && Math.hypot(mouse.ix - mouse.dragStart.ix, mouse.iy - mouse.dragStart.iy) > 6 / cam.zoom) mouse.dragging = true;
   scheduleTooltip(e);
 });
 
@@ -979,11 +1048,19 @@ cvs.addEventListener('mousedown', e => {
   if (!state || shopOpen || (!state.pvpMode && chestOpen)) return;
   updateCoords(e);
   if (e.button === 2) { rightDrag = { mx:e.clientX, my:e.clientY, cx:cam.x, cy:cam.y, moved:false }; return; }
-  if (e.button === 0 && !dragCard) { mouse.down = true; mouse.dragStart = { ix:mouse.ix, iy:mouse.iy }; mouse.dragging = false; }
+  if (e.button === 0 && !dragCard) {
+    mouse.down = true; mouse.dragStart = { ix:mouse.ix, iy:mouse.iy }; mouse.dragging = false;
+    const hit = pickTarget({ bldg: isMySpawner });
+    rallyDrag = hit?.direct ? { id: hit.obj.id, x: e.clientX, y: e.clientY, active: false } : null;
+  }
 });
 
 window.addEventListener('mouseup', e => {
   if (!state) return;
+  if (e.button === 2 && rallyDrag?.active && !rightDrag?.moved) { // a right-click cancels, a right-drag only pans
+    rallyDrag = null; rightDrag = null; mouse.down = false; mouse.dragStart = null;
+    return;
+  }
   if (e.button === 2 && rightDrag) { if (!rightDrag.moved && !dragCard) {
       state.selectedUnits.clear();
       if (e.target === cvs) { updateCoords(e); const b = pickTarget({ bldg: () => true })?.obj; if (b) openBldgPanel(b.id); }
@@ -1043,6 +1120,13 @@ window.addEventListener('mouseup', e => {
   }
 
   if (e.button === 0 && mouse.down) {
+    const held = rallyDrag;
+    rallyDrag = null;
+    if (held?.active) {
+      if (e.target === cvs) { updateCoords(e); dropRally(held.id); }
+      mouse.down = false; mouse.dragStart = null;
+      return;
+    }
     if (mouse.dragging && mouse.dragStart && Math.hypot(mouse.ix - mouse.dragStart.ix, mouse.iy - mouse.dragStart.iy) * cam.zoom < 18) mouse.dragging = false;
     if (mouse.dragging && mouse.dragStart) {
       const x1 = Math.min(mouse.dragStart.ix, mouse.ix), x2 = Math.max(mouse.dragStart.ix, mouse.ix);
@@ -1054,7 +1138,8 @@ window.addEventListener('mouseup', e => {
         if (pt.x >= x1 && pt.x <= x2 && ((pt.y >= y1 && pt.y <= y2) || (cy >= y1 && cy <= y2))) state.selectedUnits.add(u.id);
       }
     } else if (e.target === cvs) {
-      if (state.selectedUnits.size > 0) {
+      if (handleRallyClick()) { /* rally point set or cleared */ }
+      else if (state.selectedUnits.size > 0) {
         const hostile = o => o.owner === state.opId || o.owner === 3;
         const hit = pickTarget({ unit: hostile, chest: true, bldg: b => hostile(b) || b.owner === state.myId, prop: true });
         const type = hit?.type, mine = type === 'bldg' && hit.obj.owner === state.myId;
@@ -1077,8 +1162,14 @@ window.addEventListener('mouseup', e => {
         else addRing(state, tgt ? tgt.x : dest.x, tgt ? tgt.y : dest.y, 0.8, tgt ? '#fb7185' : '#4ade80', false);
         sfxUI('order');
       } else {
-        const own = pickTarget({ unit: u => u.owner === state.myId });
-        if (own) state.selectedUnits.add(own.obj.id);
+        const own = pickTarget({ unit: u => u.owner === state.myId, bldg: isMySpawner });
+        if (own?.type === 'unit') state.selectedUnits.add(own.obj.id);
+        else {
+          if (own) rangeBldgId = own.obj.id; // shows its rally point
+          // left-click on an attacking or healing structure shows its reach, without the menu
+          const turret = pickTarget({ bldg: b => { const d = getStructDef(data, b.cardId); return d?.range > 0 || d?.healPerSec > 0; } });
+          if (!own && turret?.type === 'bldg') rangeBldgId = turret.obj.id;
+        }
       }
     }
     mouse.down = false; mouse.dragging = false; mouse.dragStart = null;
@@ -1252,10 +1343,10 @@ window.addEventListener('keydown', e => {
     ctx.setDither(ditherMode);
     try { localStorage.setItem('dither', ditherMode); } catch {}
   }
-  if (e.code === 'Escape') { if (shopOpen) toggleShop(false); else { closeBldgPanel(); if (state) state.selectedUnits.clear(); } }
+  if (e.code === 'Escape') { if (shopOpen) toggleShop(false); else { closeBldgPanel(); rallyDrag = null; mouse.down = false; if (state) state.selectedUnits.clear(); } }
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'AltLeft' || e.code === 'AltRight') e.preventDefault(); });
-window.addEventListener('blur', () => { keys = {}; });
+window.addEventListener('blur', () => { keys = {}; rallyDrag = null; });
 
 document.getElementById('b-reroll').onclick = rerollShop;
 document.getElementById('b-pause').onclick = () => { if (state && !state.pvpMode) { paused = !paused; document.getElementById('b-pause').classList.toggle('active', paused); } };
@@ -1352,7 +1443,7 @@ function drawFrame() {
   if (resizeCanvas()) clampCam();
   try {
     ctx.begin?.();
-    draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH, dragCard, mouse, paused, lastErr });
+    draw({ ctx, data, state, terrainCvs, worldSz, cam, viewW, viewH, dragCard, mouse, paused, lastErr, selBldgId: selectedBldgId ?? rangeBldgId, rally: { selId: selectedBldgId ?? rangeBldgId, dragId: rallyDrag?.active ? rallyDrag.id : null, flash: rallyFlash } });
     ctx.flush?.();
   } catch (err) {
     if (!lastErr) { lastErr = String(err?.message || err); console.error(err); }
@@ -1469,7 +1560,7 @@ function loop(now) {
     }
     for (const el of document.querySelectorAll('.faith-dmg')) {
       const c = data.CARDS[el.dataset.cid];
-      if (c) el.textContent = `(Faith: ${getFaithDmg(state, myId, parseSpellEffects(c))} dmg)`;
+      if (c) el.textContent = scaleDmgLabel(state, myId, parseSpellEffects(c));
     }
     gemPopup(ps);
     renderGems();
