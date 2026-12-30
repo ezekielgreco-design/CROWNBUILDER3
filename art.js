@@ -160,7 +160,7 @@ window.ART = (() => {
     return c;
   }
 
-  function getBakedUnitSlot(key, im, owner, isWave, dw, dh) {
+  function getBakedUnitSlot(key, im, owner, isWave, dw, dh, smooth = false) {
     if (dw < 1 || dh < 1) return null;
     const side = (owner === 1 || owner === 2 || (owner === 3 && isWave)) ? (owner === LOCAL_OWNER || (window.CO_OP && owner < 3) ? 1 : 2) : 0;
     if (!side) {
@@ -168,24 +168,25 @@ window.ART = (() => {
       const packed = packAtlas(UNIT_ATLAS, ck, im, im.naturalWidth, im.naturalHeight, 1);
       return packed ? { slot: packed, padded: false } : null;
     }
-    const ck = `${key}_${side}_${dw}x${dh}`;
+    const ck = `${key}_${side}_${dw}x${dh}${smooth ? '_s' : ''}`;
     const atlasHit = UNIT_ATLAS.entries.get(ck);
     if (atlasHit) return { slot: atlasHit, padded: true };
     if (OUTLINE_CACHE[ck]) return { slot: OUTLINE_CACHE[ck], padded: true };
     const mask = getGlowMask(key, owner, isWave);
     if (!mask) return null;
-    const pad = 2, S = 2;
+    const pad = 2, S = smooth ? 4 : 2; // bigger units keep more detail
     const c = document.createElement('canvas');
     c.width = (dw + pad * 2) * S;
     c.height = (dh + pad * 2) * S;
     const mg = c.getContext('2d');
     mg.scale(S, S);
-    mg.imageSmoothingEnabled = false;
+    mg.imageSmoothingEnabled = false; // the outline stays crisp
     mg.globalAlpha = 0.28;
     for (const [ox, oy] of [[-1.1,-1.1],[1.1,-1.1],[-1.1,1.1],[1.1,1.1]]) mg.drawImage(mask, pad + ox, pad + oy, dw, dh);
     mg.globalAlpha = 0.75;
     for (const [ox, oy] of [[-0.6,0],[0.6,0],[0,-0.6],[0,0.6]]) mg.drawImage(mask, pad + ox, pad + oy, dw, dh);
     mg.globalAlpha = 1;
+    if (smooth) { mg.imageSmoothingEnabled = true; mg.imageSmoothingQuality = 'high'; }
     mg.drawImage(im, pad, pad, dw, dh);
     const packed = packAtlas(UNIT_ATLAS, ck, c, c.width, c.height, 1);
     if (packed) return { slot: packed, padded: true };
@@ -968,7 +969,7 @@ window.ART = (() => {
       const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
       const lift = isAir ? 7 : 0;
       const dx = Math.round(-w / 2), dy = Math.round(-h + 3 - lift), dw = Math.round(w), dh = Math.round(h);
-      const baked = getBakedUnitSlot(spriteKey, im, u.owner, isWave, dw, dh);
+      const baked = getBakedUnitSlot(spriteKey, im, u.owner, isWave, dw, dh, def.sz >= 27);
 
       g.save();
       g.translate(Math.round(ix), Math.round(iy + bob));

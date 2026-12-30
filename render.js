@@ -502,7 +502,7 @@ function drawSparkles(ctx, state, ART, visChunks, cam, vw, vh) {
 }
 
 // ---- Cube fog: one repeating cloud picture, built once ----
-const FOG = { alpha: 0.22, clear: 0.69, full: 1.0, lift: 56, drift: 17, cover: 0.57, ragged: 0.0, steps: 7};
+const FOG = { alpha: 0.35, clear: 0.69, full: 1.0, lift: 56, drift: 17, cover: 0.57, ragged: 0.0, steps: 7};
 const FOG_U = 64, FOG_V = 96, FOG_W = FOG_U * 28, FOG_H = FOG_V * 14; // repeat size in world px
 let fogTile = null;
 function makeFogTile() {
