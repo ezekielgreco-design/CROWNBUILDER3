@@ -37,15 +37,29 @@ function drawCube(ctx, x, y, r, c) {
   poly(ctx, CUBE_TOP, x, y, r, c.face);
 }
 
+// each cube color is drawn once, then stamped as an image however many shots are flying
+const CUBE_RES = 24, cubeSprites = new Map();
+function cubeSprite(color) {
+  let s = cubeSprites.get(color);
+  if (!s) {
+    s = document.createElement('canvas'); s.width = s.height = CUBE_RES * 2;
+    drawCube(s.getContext('2d'), CUBE_RES, CUBE_RES, CUBE_RES, color);
+    cubeSprites.set(color, s);
+  }
+  return s;
+}
+
 // big shots: one cube with two small ones circling it
 function drawCubeCluster(ctx, x, y, r, pal, time) {
   const sats = [0, Math.PI].map(phase => {
     const a = time * 9 + phase;
     return { x: x + Math.cos(a) * r * 1.2, y: y + Math.sin(a) * r * 0.6, front: Math.sin(a) > 0 };
   });
-  const small = front => { for (const s of sats) if (s.front === front) drawCube(ctx, s.x, s.y, r * 0.4, pal.main); };
+  const img = cubeSprite(pal.main);
+  const stamp = (cx, cy, size) => ctx.drawImage(img, cx - size, cy - size, size * 2, size * 2);
+  const small = front => { for (const s of sats) if (s.front === front) stamp(s.x, s.y, r * 0.4); };
   small(false);
-  drawCube(ctx, x, y, r, pal.main);
+  stamp(x, y, r);
   small(true);
 }
 

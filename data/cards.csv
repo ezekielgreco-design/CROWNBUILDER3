@@ -43,7 +43,7 @@ dwarvenfortress,Dwarven Outpost,building,econ,150,,,,,,,,,,0,0,0,0,0,0,1,0,dwarv
 elvenpalace,Elven Palace,building,econ,300,,,,,,,,,,0,0,0,0,0,0,4,1,elvenpalace,A modest elven outpost. 3 Elven Archers work here and empower your arrows.,,,Ultra Rare,,,,,,,,,,,,,
 lotustemple,Lotus Pavilion,building,econ,55,,,,,,,,,,0,0,0,0,0,0,1,1,lotustemple,A place of worship. 2 Lotus Dancers work here.,,,Ultra Rare,,,,,,,,,,,,,
 blindwell,Blind Well,building,econ,100,,,,,,,,,,0,0,0,0,0,0,2,0,blindwell,Drop cards in well to remove from deck.,,,Ultra Rare,,,,,,,,,,,,,
-pot_of_greed,Pot of Greed,spell,spell,60,,,,36,,,,2,draw,0,0,0,0,0,0,1,1,pot_of_greed,Draw 2 cards.,,,Mythic Rare,,,,,,,,,,,,,
+pot_of_greed,Pot of Greed,spell,spell,100,,,,36,,,,2,draw,0,0,0,0,0,0,7,1,pot_of_greed,Draw 2 cards.,,,Mythic Rare,,,,,,,,,,,,,
 sanctum,Blossom Sanctum,building,support,75,,,,,,,,,,0,0,0,0,1,0,1,1,sanctum,Big AoE heal + buffs adj. +35% Dmg!,,,Ultra Rare,,,,,,,,,,,,,
 assassins,Shadow Blades,unit,titan,77,assassin,3,,,,,,,,0,0,0,0,0,0,1,0,assassin,ELITE: 3 AP Assassins.,,,Ultra Rare,,,,,,,,,,,,,
 wyvern,Crimson Wyvern,unit,titan,105,wyvern,1,,,,,,,,0,0,0,1,0,0,1,0,wyvern,TITAN: Splash flyer.,,,Ultra Rare,,,,,,,,,,,,,
@@ -85,4 +85,4 @@ gembeam,Prismatic Beam,spell,spell,250,,,10,40,,,,1,damage+draw+gemdmg:15,0,0,0,
 goldenpunch,Midas Fist,spell,spell,150,,,15,60,,,,,damage+golddmg:1,0,0,0,0,0,0,2,1,goldenpunch,Deal damage equal to your Gold.,,,Ultra Rare,1,0.3,#FFD983,,,,,,,,,,
 ddassailant,Dark Moon Assassain,unit,unit,250,ddassailant,1,,,,,,,,0,0,0,0,0,0,1,1,ddassailant,Assassinates a target on summon.,,,Mythic Rare,,,,,,,,,,,,,
 chickencoop,Chicken Coop,building,barracks,12,,,,,,,,,,0,0,0,0,0,0,7,0,chickencoop,Summons chickens.,,,Common,,,,,,,,,,,,,
-applebarrage,Apple Barrage,spell,spell,25,,,1,165,,,,,damage+appledmg:1,0,0,0,0,0,0,3,0,applebarrage,Barrage an area with damage equal to your apples.,,,Rare,1,0.3,#96777D,1,,,,25,,,,,#FF596D
+applebarrage,Apple Barrage,spell,spell,25,,,1,130,,,,,damage+appledmg:1,0,0,0,0,0,0,1,0,applebarrage,Barrage an area with damage equal to your apples.,,,Common,1,0.3,#96777D,1,,,,25,,,,,#FF596D

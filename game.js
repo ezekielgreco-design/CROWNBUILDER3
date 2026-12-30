@@ -557,12 +557,22 @@ function getBurnTargetBldg() {
   return (b && b.owner === state.myId && getStructDef(data, b.cardId)?.cardBurner) ? b : null;
 }
 
+// a copy card held over a burner can clone it (default) or be removed there; Space switches
+const isCopyCard = c => c?.kind === 'spell' && parseSpellEffects(c).has('copy');
+
 function refreshPlayGhost() {
   if (!dragCard || dragCard.mode !== 'play') return;
   const c = data.CARDS[dragCard.id];
   const g = document.getElementById('ghost');
   const burnB = getBurnTargetBldg();
-  if (burnB) {
+  if (!burnB) dragCard.remove = false; // every new visit to a burner starts on clone
+  if (burnB && isCopyCard(c)) {
+    const bName = getStructDef(data, burnB.cardId)?.name || burnB.cardId, col = dragCard.remove ? '#fb923c' : '#67e8f9';
+    const main = dragCard.remove ? 'Drop to REMOVE from deck' : `Drop to CLONE ${bName}`;
+    const other = dragCard.remove ? 'clone' : 'remove';
+    g.innerHTML = `<div style="color:${col}">${c.name || dragCard.id}</div><div style="color:${col};font-size:10px;font-family:var(--px-body)">${main}<br>Space: switch to ${other}</div>`;
+    g.style.borderColor = col;
+  } else if (burnB) {
     g.innerHTML = `<div style="color:#fb923c">${c?.name || dragCard.id}</div><div style="color:#fdba74;font-size:10px;font-family:var(--px-body)">Drop to REMOVE from deck</div>`;
     g.style.borderColor = '#fb923c';
   } else {
@@ -579,6 +589,12 @@ function refreshPlayGhost() {
 function rotateHeldBuilding() {
   if (!dragCard || !dragCard.started || dragCard.mode !== 'play') return false;
   const c = data?.CARDS[dragCard.id];
+  if (isCopyCard(c) && getBurnTargetBldg()) {
+    dragCard.remove = !dragCard.remove;
+    sfxUI('order');
+    refreshPlayGhost();
+    return true;
+  }
   if (!c || c.kind !== 'building') return false;
   dragCard.rot = dragCard.rot ? 0 : 1;
   sfxUI('order');
@@ -1095,7 +1111,8 @@ window.addEventListener('mouseup', e => {
     if (dragCard.mode === 'play' && onMap) {
       updateCoords(e);
       const c = data.CARDS[dragCard.id];
-      const burnB = getBurnTargetBldg();
+      // a copy card clones the burner unless it was switched to remove
+      const burnB = isCopyCard(c) && !dragCard.remove ? null : getBurnTargetBldg();
       if (burnB) {
         if (state.pvpMode === 'guest') {
           if (dragCard.curIdx !== dragCard.origIdx) window.NET.send({ type:'REORDER', from: dragCard.origIdx, to: dragCard.curIdx, id: dragCard.id });
