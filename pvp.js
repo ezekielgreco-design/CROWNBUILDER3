@@ -5,6 +5,7 @@ import {
   burnCardAtBldg, buyShopCard, demolishBuilding, flattenFootprint, getUnitTotemMult, giveCardToHand, killPropById,
   playHandCard, removeFromHand, reorderHandCard, rerollShopCards, sfxAt, spawnDust
 } from './sim.js';
+import { packUps, unpackUps, choose } from './upgrades.js';
 import { castEarth, moveEarth, shiftBlocks } from './earth.js';
 import { castGem, moveGem, setRallyPoint } from './sim.js';
 
@@ -47,6 +48,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
     st: state.stone[me], sti: state.stoneInc[me], lb: state.lumber[me], lbi: state.lumberInc[me], fd: state.food[me], fdi: state.foodInc[me], gm: state.gem[me], gmi: state.gemInc[me], fa: state.faith[me], fai: state.faithInc[me], sl: state.steel[me], sli: state.steelInc[me], gu: p2.gemsUsed || 0, tb: state.towerBonus[me],
     p2: { h:p2.hand, hl:p2.hl || 0, la:p2.la || 0, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop, jt:p2.jit, rt:p2.rerollTier || 0 },
     shd: SHARDS.map(t => [state[`${t}shard`]?.[me] || 0, state[`${t}shardInc`]?.[me] || 0]), gst: state.gems?.[me] || [], er: state.earth?.[me] || [],
+    up: packUps(data, state),
     ev: state.netEvents, over: state.over ? (state.coop || state.buildings.some(b => b.owner === 1) ? 1 : 2) : 0
   }, !hasCrit);
   state.netEvents = [];
@@ -109,6 +111,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     state.units = nextU;
   }
 
+  unpackUps(state, m.up);
   state.projectiles = m.pr.map(([x, y, splash, color, pw, ph]) => ({ x, y, splash, color, pw: pw || 5, ph: ph || 3 }));
   state.chests = m.ch.map(([id, x, y]) => ({ id, x, y }));
   m.tw.forEach(([p1, p2, bonus], i) => {
@@ -183,6 +186,9 @@ export function handleHostAction(data, state, ui, msg) {
         addText(state, msg.wx, msg.wy, 'Blocked!', '#fb7185');
       }
     }
+    sendHostSnapshot(data, state, true);
+  } else if (msg.type === 'UPGRADE') {
+    choose(data, state, me, msg.id, msg.uid);
     sendHostSnapshot(data, state, true);
   } else if (msg.type === 'DEMOLISH') {
     demolishBuilding(data, state, ui, me, msg.id);

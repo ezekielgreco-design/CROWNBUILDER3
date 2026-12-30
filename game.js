@@ -3,9 +3,10 @@ import { createGLContext } from './glcanvas.js';
 import { TILE, SOFT_HAND, DRAW_INT, RES_INFO, PROP_DEFS, loadGameData, parseSpellEffects } from './data.js';
 import {
   FAITH_DMG_PER, getStructDef, getCardBuffs, getUnitTotemMult, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein, hasScaleDmg, scaleDmgLabel, unitGainMult, adjBldgs,
-  findOpenSpot, canPlace, demolishBuilding, initMatch, giveCardToHand, playHandCard, reorderHandCard, removeFromHand,
+  findOpenSpot, canPlace, demolishBuilding, initMatch, giveCardToHand, playHandCard, reorderHandCard, removeFromHand, isWorker,
   burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, shopPrice, addRing, sfxAt, stepSimulation
 } from './sim.js';
+import { mountTray, tipIcons, unitDef, unitUpsTip } from './upgrades.js';
 import { encodeWorld, decodeWorld } from './share.js';
 import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js';
 import { castEarth, moveEarth } from './earth.js';
@@ -163,6 +164,8 @@ function openChestModal(choices) {
   }
   document.getElementById('chest-modal').style.display = 'flex';
 }
+
+mountTray(() => ({ data, state }));
 
 const ui = {
   onHudDirty: () => renderHUD(),
@@ -433,6 +436,7 @@ function renderHUD() {
   ps.hand.forEach((id, idx) => {
     const c = data.CARDS[id]; if (!c) return;
     const div = buildCardEl(c, false);
+    div.dataset.uid = id;
     div.oncontextmenu = (e) => e.preventDefault();
     div.onmousedown = (e) => {
       if (e.button !== 0 || shopOpen || chestOpen) return;
@@ -833,7 +837,7 @@ function showTooltip(e) {
   const html = card && !dragCard ? cardStatsHtml(card) : '';
   if (html) {
     hoveredFriendly = false; showUnitHoverHint = false;
-    tip.innerHTML = html;
+    tip.innerHTML = tipIcons(data, state, cardEl.dataset.uid) + html;
     tip.style.display = 'block';
     const r = cardEl.getBoundingClientRect(), tr = tip.getBoundingClientRect();
     const above = r.top - tr.height - 14 * uiScale;
@@ -862,8 +866,11 @@ function showTooltip(e) {
     tip.style.display = 'block';
     tip.innerHTML = html;
     const tr = tip.getBoundingClientRect();
-    tip.style.left = Math.min(window.innerWidth - tr.width - 8, e.clientX + 12 * uiScale) + 'px';
-    tip.style.top = Math.max(8, Math.min(window.innerHeight - tr.height - 8, e.clientY - 10 * uiScale)) + 'px';
+    const upsEl = tip.querySelector('.tip-ups');
+    const upsH = upsEl ? upsEl.getBoundingClientRect().height : 0;
+    const minTop = tr.height + 16 <= window.innerHeight ? 8 : 8 - upsH;
+    tip.style.left = Math.max(8, Math.min(window.innerWidth - tr.width - 8, e.clientX + 12 * uiScale)) + 'px';
+    tip.style.top = Math.max(minTop, Math.min(window.innerHeight - tr.height - 8, e.clientY - 10 * uiScale - upsH)) + 'px';
   };
 
   const hit = pickTarget({ unit: () => true, chest: true, bldg: () => true, prop: true });
@@ -878,7 +885,7 @@ function showTooltip(e) {
     } else {
       hoveredFriendly = false; showUnitHoverHint = false;
     }
-    const def = data.UNITS[hovU.unitId], bns = state.bonuses[hovU.owner] || { dmg:1, move:1 };
+    const def = unitDef(data, hovU), bns = state.bonuses[hovU.owner] || { dmg:1, move:1 };
     const own = hovU.isWave ? '<span style="color:var(--red)">Wave Mob</span>' : (hovU.owner === 3 ? '<span style="color:var(--gold)">Neutral</span>' : (hovU.owner === state.myId ? '<span style="color:var(--blue)">Yours</span>' : (state.coop && hovU.owner < 3 ? '<span style="color:#a78bfa">Partner</span>' : '<span style="color:var(--red)">Enemy</span>')));
     const faithMult = (hovU.owner === 1 || hovU.owner === 2) ? (1 + Math.max(0, state.faith?.[hovU.owner] || 0) * FAITH_DMG_PER) : 1;
     const tMult = getUnitTotemMult(data, state, hovU.owner, hovU.unitId);
@@ -887,11 +894,13 @@ function showTooltip(e) {
     const spd = hovU.slowTimer > 0 ? 0 : Math.round(def.spd * bns.move * (hovU.inWater ? 0.5 : (hovU.onRoad ? 1.12 : 1)) * (hovU.bannerTimer > 0 ? 1.5 : 1) * (hovU.rallyTimer > 0 ? 1.15 : 1));
     const atkEvery = def.cd ? +(def.cd / ((hovU.bannerTimer > 0 ? 1.5 : 1) * (bns.atkSpd || 1))).toFixed(2) : null;
     const tags = [];
-    if (hovU.owner === 1 || hovU.owner === 2) for (const [res, base] of Object.entries(def.gain)) {
+    if ((hovU.owner === 1 || hovU.owner === 2) && def.gain && typeof def.gain === 'object') for (const [res, base] of Object.entries(def.gain)) {
+      if (!RES_INFO[res]) continue;
       const v = +(base * unitGainMult(state, hovU.owner, res)).toFixed(2);
       tags.push(`<span style="color:${RES_INFO[res][1]}">${v > 0 ? '+' : ''}${v} ${RES_INFO[res][0]}/s</span>`);
     }
     if (def.lifelink > 0) tags.push(`<span style="color:var(--red)">Lifelink ${def.lifelink}%</span>`);
+    if (def.altDmg > 0) tags.push(`<span style="color:var(--cyn)">Bonus Shot ${Math.round(def.altDmg)}/${+(Math.max(0.15, def.altCd || 2.5) / ((hovU.bannerTimer > 0 ? 1.5 : 1) * (bns.atkSpd || 1))).toFixed(2)}s</span>`);
     if (faithMult > 1) tags.push(`<span style="color:var(--gold)">Faith +${Math.round((faithMult - 1) * 100)}% DMG</span>`);
     if (tMult > 1) tags.push(`<span style="color:#a3e635">Totem +${Math.round((tMult - 1) * 1000) / 10}% ATK/HP</span>`);
     if (hovU.isBoss) tags.push('<span style="color:var(--gold)">★ 3× Boss</span>');
@@ -911,7 +920,7 @@ function showTooltip(e) {
       ? `<div style="margin-top:6px;padding-top:5px;border-top:1px solid var(--bd);color:var(--cyn);font-size:11px">Select units and click to direct them. Click and drag over an area to select multiple.</div>`
       : '';
 
-    placeTip(`<b>${hovU.isBoss ? '★ ' : ''}${data.UNIT_NAMES[hovU.unitId] || hovU.unitId}</b> — ${own}<br>HP: <b>${Math.ceil(hovU.hp)}/${hovU.maxHp}</b>${ohStr} • DMG: <b>${dmg}</b>${atkEvery ? ` / <b>${atkEvery}s</b>` : ''}<br>Armor: <b>${arm}</b> • Spd: <b>${spd}</b>` + (tags.length ? `<br><span style="font-size:11px">${tags.join(' • ')}</span>` : '') + controlHint);
+    placeTip(unitUpsTip(data, hovU) + `<b>${hovU.isBoss ? '★ ' : ''}${data.UNIT_NAMES[hovU.unitId] || hovU.unitId}</b> — ${own}<br>HP: <b>${Math.ceil(hovU.hp)}/${hovU.maxHp}</b>${ohStr} • DMG: <b>${dmg}</b>${atkEvery ? ` / <b>${atkEvery}s</b>` : ''}<br>Armor: <b>${arm}</b> • Spd: <b>${spd}</b>` + (tags.length ? `<br><span style="font-size:11px">${tags.join(' • ')}</span>` : '') + controlHint);
     return;
   }
   hoveredFriendly = false; showUnitHoverHint = false;
@@ -1280,8 +1289,7 @@ const toggleMute = () => { if (!window.SFX) return; window.SFX.toggleMute(); doc
 
 function rerollShop() {
   if (!state) return;
-  const rCost = getRerollCost(state.p[state.myId]);
-  if (state.gold[state.myId] < rCost) return;
+  const rCost = getRerollCost(state.p[state.myId]);  if (state.gold[state.myId] < rCost) return;
   sfxUI('reroll');
   document.getElementById('tip').style.display = 'none';
   if (state.pvpMode === 'guest') window.NET.send({ type:'REROLL' });
@@ -1363,7 +1371,7 @@ window.addEventListener('keydown', e => {
     if (!e.repeat && state) {
       closeBldgPanel();
       state.selectedUnits.clear();
-      for (const u of state.units) if (u.owner === state.myId && !data.UNITS[u.unitId]?.worker) state.selectedUnits.add(u.id);
+      for (const u of state.units) if (u.owner === state.myId && !isWorker(data, state, u)) state.selectedUnits.add(u.id);
       sfxUI('order');
     }
   }

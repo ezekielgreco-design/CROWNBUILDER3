@@ -1,4 +1,3 @@
-
 // data.js — Constants, CSV Parsing & Game Data Registry
 export const TILE = 20;
 export const SOFT_HAND = 9;
@@ -11,7 +10,7 @@ export const FAITH_MAX = 100;
 export const RES_INFO = { gold:['Gold','#f5c451'], wheat:['Wheat','#fde047'], stone:['Stone','#cbd5e1'], lumber:['Lumber','#a3e635'], food:['Apples','#f87171'], gem:['Prisms','#e879f9'], faith:['Faith','#fef08a'], steel:['Steel','#94a3b8'], fireshard:['Fire Shards','#fb923c'], iceshard:['Ice Shards','#67e8f9'], lightningshard:['Lightning Shards','#facc15'], watershard:['Water Shards','#3b82f6'] };
 export const SHARDS = ['fire', 'ice', 'lightning', 'water'];
 const shardIncome = r => Object.fromEntries(SHARDS.map(t => [`${t}shardIncome`, numVal(colVal(r, `${t}shard`, `${t}Shard`, `${t[0].toUpperCase()}${t.slice(1)}Shard`, `${t}shardIncome`), 0)]));
-const RES_ALIAS = { wood:'lumber', apple:'food', apples:'food', gems:'gem', prism:'gem', prisms:'gem', fireshards:'fireshard', iceshards:'iceshard', lightningshards:'lightningshard', watershards:'watershard' };
+export const RES_ALIAS = { wood:'lumber', apple:'food', apples:'food', gems:'gem', prism:'gem', prisms:'gem', fireshards:'fireshard', iceshards:'iceshard', lightningshards:'lightningshard', watershards:'watershard' };
 // "gold:50|wood:10" -> { gold:50, lumber:10 }
 function parseGain(v) {
   const out = {};
@@ -73,6 +72,8 @@ function unitGain(r) {
   add('faith', Math.max(0, numVal(colVal(r, 'Faith', 'faith', 'faithIncome'), 0)));
   return out;
 }
+
+import { instanceCards } from './upgrades.js';
 
 export function parseCSV(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
@@ -155,6 +156,12 @@ export async function loadGameData() {
       gain: unitGain(r), // { resource: amount per second }
       summonGain: parseGain(colVal(r, 'summonGain', 'summongain')), // paid once when the unit appears
       crater: Math.max(0, numVal(colVal(r, 'crater', 'Crater'), 0)), // levels dug by each splash hit
+      altDmg: numVal(r.altDmg, 0), altCd: numVal(r.altCd, 0), altRange: numVal(r.altRange, 0),
+      altSplash: numVal(r.altSplash, 0), altAp: boolVal(r.altAp), altColor: r.altColor || '',
+      altSize: numVal(r.altSize, 0), altSpd: numVal(r.altSpd, 0),
+      altBurnDps: numVal(r.altBurnDps, 0), altBurnDur: numVal(r.altBurnDur, 0),
+      altFreeze: numVal(r.altFreeze, 0), altChain: numVal(r.altChain, 0),
+      altMode: String(r.altMode || '').trim().toLowerCase(),
       mobTier: numVal(r.mobTier, 0), mobWeight: numVal(r.mobWeight, 10), mobBoss: boolVal(r.mobBoss)
     };
     UNIT_NAMES[r.id] = r.name || r.id;
@@ -346,5 +353,12 @@ export async function loadGameData() {
     return [t, card?.id || null];
   }));
 
-  return { GEM_CARDS, UNITS, UNIT_NAMES, STRUCTURES, CARDS, STARTER_DECK, SHOP_WEIGHTS, CHEST_POOL, UNIT_LIST, UNIT_IDX, BLDG_LIST, BLDG_IDX };
+  const UPGRADES = {};
+  const upRes = await fetch('data/upgrades.csv', { cache:'no-store' }).catch(() => null);
+  for (const r of upRes?.ok ? parseCSV(await upRes.text()) : []) {
+    if (!r.id) continue;
+    UPGRADES[r.id] = { ...r, rarity: r.rarity.toLowerCase(), weight: numVal(r.weight, 5), excludes: String(r.excludes || '').split('|').filter(Boolean),
+      mods: String(r.mods || '').split('|').map(m => { const i = m.indexOf(':'); return i < 0 ? [] : [m.slice(0, i).trim(), m.slice(i + 1).trim()]; }).filter(m => m.length === 2 && m[0]) };
+  }
+  return { UPGRADES, GEM_CARDS, UNITS, UNIT_NAMES, STRUCTURES, CARDS: instanceCards(CARDS), STARTER_DECK, SHOP_WEIGHTS, CHEST_POOL, UNIT_LIST, UNIT_IDX, BLDG_LIST, BLDG_IDX };
 }

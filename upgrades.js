@@ -1,0 +1,168 @@
+// upgrades.js — per-card-copy upgrades: card instances, picks, stats and the pick tray
+import { RES_INFO, RES_ALIAS } from './data.js';
+export const RARITY = { common:'#cbd5e1', rare:'#60a5fa', epic:'#c084fc', legendary:'#f5c451' };
+const base = id => String(id).split('#')[0];
+
+// "militia#k3f9a" resolves to the militia card without appearing in Object.keys
+export const instanceCards = cards => new Proxy(cards, {
+  get: (t, k) => t[k] ?? (typeof k === 'string' && k.includes('#') ? t[base(k)] : undefined)
+});
+export const mintCard = (data, id) => data.CARDS[base(id)]?.kind === 'unit' ? `${base(id)}#${Math.random().toString(36).slice(2, 8)}` : id;
+
+export function unitDef(data, u) {
+  const d = data.UNITS[u?.unitId];
+  if (!d || !u.ups?.length) return d;
+  if (u._def) return u._def;
+  const out = { ...d };
+  for (const id of u.ups) for (const [k, v] of data.UPGRADES[id]?.mods || []) {
+    if (k === 'gain' || k === 'summonGain') {
+      const baseGain = d[k] || {}, cur = (out[k] = out[k] === d[k] ? { ...baseGain } : { ...out[k] });
+      for (const part of String(v).toLowerCase().split(/[+|;,]/)) {
+        const [rawName, rawAmt] = part.split(/[:=]/).map(s => s.trim());
+        const res = RES_ALIAS[rawName] || rawName, n = parseFloat(rawAmt);
+        if (!RES_INFO[res] || !rawAmt || Number.isNaN(n)) continue;
+        const next = (cur[res] || 0) + (rawAmt.endsWith('%') ? (baseGain[res] || 0) * n / 100 : n);
+        if (Math.abs(next) > 1e-6) cur[res] = next; else delete cur[res];
+      }
+      continue;
+    }
+    const low = v.toLowerCase(), n = parseFloat(v);
+    if (low === 'true' || low === 'false') out[k] = low === 'true';
+    else if (typeof d[k] === 'boolean' && !Number.isNaN(n)) out[k] = n > 0;
+    else if (Number.isNaN(n)) out[k] = v;
+    else if (k === 'cd') out.cd = Math.max(0.1, out.cd * (1 + n / 100));
+    else if (k === 'altCd' && v.endsWith('%')) out.altCd = Math.max(0.15, (out.altCd || 2.5) * (1 + n / 100));
+    else out[k] = (out[k] || 0) + (v.endsWith('%') ? (d[k] || 0) * n / 100 : n);
+  }
+  return (u._def = out);
+}
+
+// adds one upgrade to a living unit; HP upgrades add only the extra amount
+function apply(data, u, id) {
+  const was = unitDef(data, u);
+  (u.ups ||= []).push(id); delete u._def;
+  const now = unitDef(data, u), hp = Math.round(now.hp - was.hp), mult = u.totemHpMult || 1;
+  if (hp) { u.baseMaxHp = (u.baseMaxHp || u.maxHp / mult) + hp; u.maxHp += Math.round(hp * mult); u.hp += Math.round(hp * mult); }
+  u.dmg += Math.round(now.dmg - was.dmg);
+  u.armor += now.armor - was.armor;
+}
+
+// the oldest pick's options are rolled only when it reaches the front, then locked
+export function frontPick(data, state, owner) {
+  const q = state.picks?.[owner];
+  while (q?.length) {
+    const p = q[0];
+    if (p.opts) return p;
+    const d = data.UNITS[data.CARDS[p.uid]?.unit], have = state.ups?.[p.uid] || [];
+    const pool = d ? Object.values(data.UPGRADES).filter(g =>
+      (!g.requires || g.requires === (g.requires === 'ranged' || g.requires === 'melee' ? (d.range > 40 ? 'ranged' : 'melee') : (d.flying ? 'flying' : 'ground'))) &&
+      !have.some(h => g.excludes.includes(h) || data.UPGRADES[h]?.excludes.includes(g.id))) : [];
+    p.opts = [];
+    while (pool.length && p.opts.length < 3) {
+      let r = Math.random() * pool.reduce((s, g) => s + g.weight, 0), i = 0;
+      while (i < pool.length - 1 && (r -= pool[i].weight) > 0) i++;
+      p.opts.push(pool.splice(i, 1)[0].id);
+    }
+    if (p.opts.length) return p;
+    q.shift();
+  }
+  return null;
+}
+
+export function choose(data, state, owner, id, uid) {
+  const p = frontPick(data, state, owner);
+  if (!p || p.uid !== uid || !p.opts.includes(id)) return;
+  state.picks[owner].shift();
+  ((state.ups ||= {})[uid] ||= []).push(id);
+  for (const u of state.units) if (u.champ === uid && u.owner === owner && u.hp > 0) apply(data, u, id);
+}
+
+// called for the tracked unit of every unit card deployed
+export function onDeploy(data, state, owner, uid, u) {
+  if (data.UNITS[u.unitId]?.worker && !(u.unitId?.toLowerCase() === 'chicken' && (state.bonuses?.[owner]?.chickenMult || 1) > 1)) return;
+  u.champ = uid;
+  for (const id of state.ups?.[uid] || []) apply(data, u, id);
+  const n = ((state.plays ||= {})[uid] = (state.plays[uid] || 0) + 1);
+  if (n < 2) return;
+  ((state.picks ||= { 1: [], 2: [] })[owner]).push({ uid });
+  if (owner !== state.myId && state.pvpMode !== 'host') { // AI picks at once
+    const p = frontPick(data, state, owner);
+    if (p) choose(data, state, owner, p.opts[Math.floor(Math.random() * p.opts.length)], uid);
+  }
+}
+
+export const packUps = (data, state) => (frontPick(data, state, 2), {
+  u: state.ups || {}, k: state.picks?.[2] || [],
+  c: state.units.filter(u => u.champ).map(u => [u.id, u.champ, u.maxHp])
+});
+export function unpackUps(state, m) {
+  if (!m) return;
+  state.ups = m.u; (state.picks ||= { 1: [], 2: [] })[state.myId] = m.k;
+  const byId = new Map(state.units.map(u => [u.id, u]));
+  for (const [id, uid, maxHp] of m.c) { const u = byId.get(id); if (u) Object.assign(u, { champ: uid, ups: [...(m.u[uid] || [])], maxHp }); }
+}
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+const square = (g, s = 22) => `<i style="display:inline-block;width:${s}px;height:${s}px;margin:0 2px;vertical-align:middle;background:${RARITY[g.rarity] || RARITY.common};border:1px solid #000"></i>`;
+function upgradeIcon(g, s = 22) {
+  const icon = String(g?.icon || '').trim();
+  if (!icon) return square(g, s);
+  const src = /[/\\.]/.test(icon) ? icon : `assets/${icon}.png`;
+  const bg = RARITY[g.rarity] || RARITY.common;
+  return `<img src="${esc(src)}" alt="" style="display:inline-block;width:${s}px;height:${s}px;margin:0 2px;object-fit:contain;vertical-align:middle;image-rendering:pixelated" onerror="const i=document.createElement('i');i.style.cssText='display:inline-block;width:${s}px;height:${s}px;margin:0 2px;vertical-align:middle;background:${bg};border:1px solid #000';this.replaceWith(i)">`;
+}
+
+export const tipIcons = (data, state, uid) => {
+  const list = (state?.ups?.[uid] || []).map(id => data.UPGRADES[id]).filter(Boolean);
+  return list.length ? `<div style="margin-bottom:4px">${list.map(g => `${upgradeIcon(g, 22)}${esc(g.name)}`).join(' ')}</div>` : '';
+};
+
+export const unitUpsTip = (data, u) => {
+  const list = (u?.ups || []).map(id => data.UPGRADES[id]).filter(Boolean);
+  if (!list.length) return '';
+  return `<div class="tip-ups" style="border-bottom:1px solid var(--bd);margin-bottom:6px;padding-bottom:3px">${list.map(g =>
+    `<div style="display:flex;align-items:flex-start;gap:6px;margin-bottom:4px"><span style="flex-shrink:0;margin-top:2px">${upgradeIcon(g, 22)}</span><div><b>${esc(g.name)}</b>${g.desc ? `<br><span style="color:var(--mut);font-size:10.5px">${esc(g.desc)}</span>` : ''}</div></div>`
+  ).join('')}</div>`;
+};
+
+export function mountTray(get) {
+  const el = document.createElement('div');
+  el.style.cssText = 'position:fixed;right:10px;top:30%;z-index:30;width:232px;display:none;background:var(--panel);border:2px solid var(--bd-hi);border-radius:0;padding:8px;color:var(--txt);font-family:var(--px-body);font-size:11.5px;transform:scale(var(--ui, 1));transform-origin:top right;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), 5px 5px 0 rgba(0,0,0,0.8)';
+  document.body.appendChild(el);
+  let sig = '', open = true;
+  const draw = () => {
+    const { data, state } = get();
+    const p = data && state && !state.over ? (state.pvpMode === 'guest' ? state.picks?.[state.myId]?.[0] : frontPick(data, state, state.myId)) : null;
+    el.style.display = p?.opts ? 'block' : 'none';
+    if (!p?.opts) { sig = ''; return; }
+    const next = `${p.uid}|${p.opts}|${state.picks[state.myId].length}|${open}`;
+    if (next === sig) return;
+    sig = next;
+    const row = (html, fn) => { const b = document.createElement('button'); b.className = 'btn'; b.innerHTML = html; b.onclick = fn; b.style.cssText = 'display:block;width:100%;text-align:left;margin-top:6px;padding:6px 8px;border-radius:0;font-family:var(--px-body);font-size:11.5px;line-height:1.28;letter-spacing:0'; el.appendChild(b); };
+    el.innerHTML = '';
+    const card = data.CARDS[p.uid], uDef = data.UNITS[card?.unit], sk = card?.sprite || uDef?.sprite || card?.unit;
+    if (sk) {
+      const img = document.createElement('img');
+      img.src = `assets/${sk}.png`;
+      img.alt = card?.name || '';
+      img.style.cssText = 'display:block;margin:0 auto 2px;height:52px;max-width:100%;object-fit:contain;image-rendering:pixelated';
+      img.onerror = () => {
+        const c = document.createElement('canvas'); c.width = 96; c.height = 56;
+        c.style.cssText = 'display:block;margin:0 auto 2px';
+        if (window.ART?.drawUnit && uDef) window.ART.drawUnit(c.getContext('2d'), { owner: state.myId, unitId: card.unit, facing: 1, walkPhase: 0 }, uDef, 48, 44);
+        img.replaceWith(c);
+      };
+      el.appendChild(img);
+    }
+    row(`<div style="font-family:var(--px-head);font-size:16px;color:var(--gold);letter-spacing:0.03em;line-height:1">Resummon Upgrade</div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px"><b>${esc(card.name)}</b><span>×${state.picks[state.myId].length} ${open ? '▾' : '▸'}</span></div>`, () => { open = !open; draw(); });
+    if (open) for (const id of p.opts) {
+      const g = data.UPGRADES[id];
+      row(`<div style="display:flex;align-items:flex-start;gap:8px"><span style="flex-shrink:0;margin-top:2px">${upgradeIcon(g, 28)}</span><div><b>${esc(g.name)}</b><br><span style="color:var(--mut);font-size:11px">${esc(g.desc)}</span></div></div>`, () => {
+        if (state.pvpMode === 'guest') { window.NET.send({ type:'UPGRADE', id, uid:p.uid }); state.picks[state.myId].shift(); }
+        else choose(data, state, state.myId, id, p.uid);
+        draw();
+      });
+    }
+  };
+  setInterval(draw, 250);
+}

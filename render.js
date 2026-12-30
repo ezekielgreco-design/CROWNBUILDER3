@@ -1,6 +1,7 @@
 // render.js — Isometric World Renderer, Pruned Topological Sort, Sparse Sparkles, Glyph Atlas & Offscreen Alerts
 import { TILE, MAX_HEIGHT } from './data.js';
 import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
+import { RARITY } from './upgrades.js';
 import { earthCells } from './earth.js';
 
 // Palette built from your main color: your color plus a light tint
@@ -717,14 +718,25 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
         ctx.restore();
       } else {
         ART.drawUnit(ctx, u, def, p.x, p.y);
-        if (u.isBoss || u.hp < u.maxHp || u.oh > 0 || def.titan || def.flying) {
-          const w = u.isBoss ? 52 : (def.r * 2 + 2);
+        if (u.isBoss || u.hp < u.maxHp || u.oh > 0 || u.ups?.length || def.titan || def.flying) {
+          const w = u.isBoss ? 52 : (def.r * 2 + 2), barH = u.isBoss ? 4.5 : 3, barX = p.x - w / 2;
           const hpY = p.y - (u.unitId === 'airship' ? def.sz * 1.06 : def.sz * (u.isBoss ? 0.72 : 0.95));
-          ctx.fillStyle = '#090d14'; ctx.fillRect(p.x - w / 2, hpY, w, u.isBoss ? 4.5 : 3);
+          ctx.fillStyle = '#090d14'; ctx.fillRect(barX, hpY, w, barH);
           ctx.fillStyle = u.owner === 3 ? (u.isWave ? '#fb7185' : '#f5c451') : (u.owner === state.myId ? '#4ade80' : (state.coop && u.owner < 3 ? '#a78bfa' : '#fb7185'));
-          ctx.fillRect(p.x - w / 2, hpY, w * Math.max(0, u.hp / u.maxHp), u.isBoss ? 4.5 : 3);
-          if (u.isBoss) { ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 1; ctx.strokeRect(p.x - w / 2, hpY, w, 4.5); }
-          if (u.oh > 0) drawOverhealthBars(ctx, p.x - w / 2, hpY, u.isBoss ? 4.5 : 3, hpY - 2.5, w, u.oh, 25);
+          ctx.fillRect(barX, hpY, w * Math.max(0, u.hp / u.maxHp), barH);
+          if (u.isBoss) { ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 1; ctx.strokeRect(barX, hpY, w, barH); }
+       if (u.ups?.length) {
+            const gap = 0, step = barH + gap, cols = Math.max(1, Math.floor((w + gap) / step));
+            const ohOffset = u.oh > 0 ? 1 + Math.min(6, Math.ceil(u.oh / 25)) * 2.1 : 0;
+            u.ups.forEach((id, i) => {
+              const sx = barX + (i % cols) * step;
+              const sy = hpY - 1 - barH - ohOffset - Math.floor(i / cols) * step;
+              ctx.fillStyle = '#090d14'; ctx.fillRect(sx, sy, barH, barH);
+              ctx.fillStyle = RARITY[data.UPGRADES[id]?.rarity] || RARITY.common;
+              ctx.fillRect(sx + 0.5, sy + 0.5, barH - 1, barH - 1);
+            });
+          }
+          if (u.oh > 0) drawOverhealthBars(ctx, barX, hpY, barH, hpY - 2.5, w, u.oh, 25);
         }
       }
     }

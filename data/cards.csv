@@ -54,7 +54,7 @@ werewolf,Werewolf,unit,titan,120,werewolf,1,,,,,,,,0,0,0,1,0,0,1,0,werewolf,Sava
 library,Grand Library,building,econ,150,,,,,,,,,,0,0,0,0,0,0,1,1,library,Gain +5% draw speed.,,,Ultra Rare,,,,,,,,,,,,,
 suntitan,Sun Titan,unit,titan,333,suntitan,1,,,,,,,,0,0,0,1,0,0,1,1,suntitan,TITAN: The moving fortress.,,,Ultra Rare,,,,,,,,,,,,,
 angel,Baneslayer Angel,unit,titan,200,angel,1,,,,,,,,0,0,0,1,0,0,1,1,angel,Flying.,,,Ultra Rare,,,,,,,,,,,,,
-pharaoh,Dark Pharaoh,unit,titan,200,pharaoh,1,,,,,,,,0,0,0,1,0,5,1,1,pharaoh,Cast volleys of dark magic.,,,Ultra Rare,,,,,,,,,,,,,
+pharaoh,Dark Pharaoh,unit,titan,200,pharaoh,1,,,,,,,,0,0,0,1,0,0,1,1,pharaoh,Cast volleys of dark magic.,,,Ultra Rare,,,,,,,,,,,,,
 samuraihome,Temple of the Ion Blade,building,barracks,300,,,,,,,,,,0,0,0,0,0,0,1,1,samuraihome,Summons Neon Samurai.,,,Ultra Rare,,,,,,,,,,,,,
 lotuspalace,Grand Lotus Plaza,building,barracks,325,,,,,,,,,,0,0,0,0,0,0,1,1,lotuspalace,Summons Lotus Dancers.,,,Ultra Rare,,,,,,,,,,,,,
 hammerofdawn,Hammer of Dawn,spell,spell,777,,,777,150,,,,,damage+crater,3,0,0,0,0,0,0.2,1,hammerofdawn,Call down God's wrath.,1,100,Secret Rare,1,2,#FF667D,5,,fireshard:7|faith:20,,,,,,,
@@ -83,6 +83,6 @@ prayer,Prayer,spell,spell,150,,,,,,,,1,draw+gain,0,0,0,0,0,0,1,1,prayer,Gain <b>
 fireball,Fireball,spell,spell,100,,,300,135,,,,,damage,0,0,0,0,0,0,7,0,fireball,Deal 350 damage in an area.,1,25,Ultra Rare,1,1.4,#FF667D,5,,,,,,,,,
 gembeam,Prismatic Beam,spell,spell,250,,,10,40,,,,1,damage+draw+gemdmg:15,0,0,0,0,0,0,1,1,gembeam,Deal damage equal to 15x your Prisms. Draw 1 card.,,,Secret Rare,,,,,,,,,,,,,
 goldenpunch,Midas Fist,spell,spell,150,,,15,60,,,,,damage+golddmg:1,0,0,0,0,0,0,2,1,goldenpunch,Deal damage equal to your Gold.,,,Ultra Rare,1,0.3,#FFD983,,,,,,,,,,
-ddassailant,Dark Moon Assassain,unit,unit,250,ddassailant,1,,,,,,,,0,0,0,1,0,5,1,1,ddassailant,Assassinates a target on summon.,,,Mythic Rare,,,,,,,,,,,,,
+ddassailant,Dark Moon Assassain,unit,unit,250,ddassailant,1,,,,,,,,0,0,0,1,0,1,1,1,ddassailant,Assassinates a target on summon.,,,Mythic Rare,,,,,,,,,,,,,
 chickencoop,Chicken Coop,building,barracks,12,,,,,,,,,,0,0,0,0,0,0,7,0,chickencoop,Summons chickens.,,,Common,,,,,,,,,,,,,
 applebarrage,Apple Barrage,spell,spell,25,,,1,130,,,,,damage+appledmg:1,0,0,0,0,0,0,1,0,applebarrage,Barrage an area with damage equal to your apples.,,,Common,1,0.3,#96777D,1,,,,25,,,,,#FF596D
