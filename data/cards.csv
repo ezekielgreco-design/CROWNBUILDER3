@@ -1,6 +1,6 @@
 id,name,kind,bType,cost,unit,count,dmg,radius,dur,heal,freeze,drawCount,spellEffect,crater,raise,exhaust,titan,rare,starterQty,shopWeight,chest,sprite,desc,burnDps,burnDur,rarity,boom,boomSize,boomColor,boomShake,transform,gain,arrows,ripples,chain,chainRange,chainMult,spawn,pelt
 watchtower,Watchtower,building,support,35,,,,,,,,,,0,0,0,0,0,3,7,0,watchtower,Defensive turret.,,,Common,,,,,,,,,,,,,
-barracks,Barracks,building,barracks,200,,,,,,,,,,0,0,0,0,0,2,7,0,barracks,Summons Militia.,,,Common,,,,,,,,,,,,,
+barracks,Barracks,building,barracks,200,,,,,,,,,,0,0,0,0,0,3,7,0,barracks,Summons Militia.,,,Common,,,,,,,,,,,,,
 farm,Farm,building,econ,55,,,,,,,,,,0,0,0,0,0,2,5,0,farm,"Produces wheat, food, and gold.",,,Common,,,,,,,,,,,,,
 hailofarrows,Hail of Arrows,spell,spell,7,,,19,110,,,,,damage,0,0,0,0,0,2,9,0,hailofarrows,Fire a volley of arrows.,,,Common,1,0.2,#96777D,,,,1,8,,,,,
 wall,Stone Wall,building,support,40,,,,,,,,,,0,0,0,0,0,1,7,0,wall,Taunts nearby enemy troops.,,,Common,,,,,,,,,,,,,
@@ -12,6 +12,7 @@ market,Market,building,econ,30,,,,,,,,,,0,0,0,0,0,1,5,0,market,Wares from all ov
 mine,Gold Mine,building,econ,37,,,,,,,,,,0,0,0,0,0,1,5,0,mine,Place on a gold vein. ,,,Common,,,,,,,,,,,,,
 yourhouse,Your House,building,econ,55,,,,,,,,,,0,0,1,0,0,1,0,0,yourhouse,A nice place to live. Exhaust.,,,Common,,,,,,,,,,,,,
 knightcaptain,Knight Captain,unit,titan,200,knightcaptain,1,,,,,,,,0,0,0,0,1,1,0,0,knightcaptain,Rally nearby units on summon.,,,Ultra Rare,,,,,,,,,,,,,
+clockwork,Clockwork,building,support,150,,,,,,,,,,0,0,0,0,0,1,10,0,clockwork,Adjacent unit structures gain +20% charge rate.,,,Rare,,,,,,,,,,,,,
 banner,War Banner,spell,spell,15,,,,110,9,,,,buff,0,0,0,0,0,0,3,0,banner,45% Atk & Speed in area.,,,Common,,,,,,,,,,,,,
 repair,Field Repair,spell,spell,15,,,,250,,190,,,repair+heal,0,0,0,0,0,0,3,0,repair,Heal 190 HP to buildings. ,,,Common,,,,,,,,,,,,,
 forge,Rune Forge,building,support,35,,,,,,,,,,0,0,0,0,0,0,8,0,forge,Adjacent structures get +30% damage. A blacksmith works here.,,,Common,,,,,,,,,,,,,
@@ -20,7 +21,6 @@ range,Archery Range,building,barracks,200,,,,,,,,,,0,0,0,0,0,0,5,0,range,Summons
 shrine,Healing Shrine,building,support,35,,,,,,,,,,0,0,0,0,0,0,7,0,shrine,Heals nearby units. Generates prisms.,,,Common,,,,,,,,,,,,,
 spire,Arcane Spire,building,support,45,,,,,,,,,,0,0,0,0,0,0,3,0,spire,Defensive turret with armor piercing.,,,Common,,,,,,,,,,,,,
 windmill,Windmill,building,support,45,,,,,,,,,,0,0,0,0,0,0,7,0,windmill,Adjacent economy structures +30% charge rate.,,,Rare,,,,,,,,,,,,,
-clockwork,Clockwork,building,support,150,,,,,,,,,,0,0,0,0,0,1,10,0,clockwork,Adjacent unit structures gain +20% charge rate.,,,Rare,,,,,,,,,,,,,
 stable,Knight Stable,building,barracks,250,,,,,,,,,,0,0,0,0,0,0,7,0,stable,Summons Armored Knights.,,,Rare,,,,,,,,,,,,,
 siegeworks,Siege Works,building,barracks,250,,,,,,,,,,0,0,0,0,0,0,5,0,siegeworks,Builds Siege Catapults.,,,Rare,,,,,,,,,,,,,
 church,Church,building,econ,50,,,,,,,,,,0,0,0,0,0,0,7,0,church,Instill faith in your people. A Priestess works here.,,,Rare,,,,,,,,,,,,,
