@@ -4,7 +4,7 @@ import { TILE, SOFT_HAND, DRAW_INT, RES_INFO, PROP_DEFS, loadGameData, parseSpel
 import {
   FAITH_DMG_PER, getStructDef, getCardBuffs, getUnitTotemMult, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein, hasScaleDmg, scaleDmgLabel, unitGainMult, adjBldgs,
   findOpenSpot, canPlace, demolishBuilding, initMatch, giveCardToHand, playHandCard, reorderHandCard, removeFromHand, isWorker,
-  burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, shopPrice, addRing, sfxAt, stepSimulation
+  burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, shopPrice, addPing, addRing, sfxAt, stepSimulation
 } from './sim.js';
 import { mountTray, tipIcons, unitDef, unitUpsTip } from './upgrades.js';
 import { encodeWorld, decodeWorld } from './share.js';
@@ -180,6 +180,10 @@ const ui = {
   onTierUp: (tier, dropped, leftC) => {
     if (state?.coop && state.pvpMode === 'host') state.netEvents.push({ t:'tier', a:[tier, dropped, leftC] });
     showTierToast(tier, dropped, leftC);
+  },
+  onWaveClear: (wave) => {
+    if (state?.coop && state.pvpMode === 'host') state.netEvents.push({ t:'wclear', w: wave });
+    showToast(`Wave ${wave} Cleared`, '#4ade80', '#dcfce7', 'Next wave incoming soon...', 2800);
   },
   onKingdom: (m) => {
     const msgs = {
@@ -1400,6 +1404,20 @@ window.addEventListener('keydown', e => {
       sfxUI('order');
     }
   }
+  if ((e.code === 'ControlLeft' || e.code === 'ControlRight') && !e.repeat && state?.coop && !state.over) {
+    const sx = mouse.sx || viewW / 2, sy = mouse.sy || viewH / 2;
+    const ix = sx / cam.zoom + cam.x, iy = sy / cam.zoom + cam.y;
+    const g = isoToGridH(state, ix, iy);
+    const wx = g.gx * TILE, wy = g.gy * TILE;
+    if (state.pvpMode === 'guest') {
+      addPing(state, state.myId, wx, wy, false);
+      window.NET.send({ type:'PING_POS', x: Math.round(wx), y: Math.round(wy) });
+    } else {
+      addPing(state, state.myId, wx, wy, true);
+    }
+    addRing(state, wx, wy, 2.2, '#38bdf8', false, 'rgba(56,189,248,0.28)', 0.65);
+    sfxUI('order');
+  }
   if (e.code === 'KeyP' && !e.repeat && state) { state.peaceful[state.myId] = !state.peaceful[state.myId]; if (state.pvpMode === 'guest') window.NET.send({ type:'PEACE', val: state.peaceful[state.myId] }); sfxUI('order'); }
   if ((e.code === 'Tab' && !e.altKey) || e.code === 'KeyB') { e.preventDefault(); if (!chestOpen && !e.repeat) { if (!shopOpen) sfxUI('shopOpen'); toggleShop(); } }
   if (e.code === 'KeyM') toggleMute();
@@ -1469,7 +1487,7 @@ function tickFrame(dt) {
     stepCam(dt);
     if (state) state.view = { x: cam.x, y: cam.y, w: viewW / cam.zoom, h: viewH / cam.zoom };
     if (state.pvpMode === 'host' && state.over && (pingT += dt) >= 3.0) { pingT = 0; window.NET.send({ type:'PING' }); }
-    if (state.pvpMode === 'guest' && !state.over && (snapTimer -= dt) <= 0) { snapTimer = 0.25; window.NET?.send({ type:'VIEW', v: state.view }, true); }
+    if (state.pvpMode === 'guest' && !state.over && (snapTimer -= dt) <= 0) { snapTimer = 0.1; window.NET?.send({ type:'VIEW', v: state.view }, true); }
     if (chestOpen && state.pvpMode && (chestAutoTimer -= dt) <= 0) { chestOpen = false; document.getElementById('chest-modal').style.display = 'none'; }
     if (paused || (!state.pvpMode && (chestOpen || shopOpen)) || state.over) return;
     stepSimulation(data, state, ui, dt, speedMult);
@@ -1776,9 +1794,21 @@ setInterval(() => {
   }
 }, 50);
 
+const loadingEl = document.createElement('div');
+loadingEl.innerHTML = '<div>LOADING...</div><div style="width:260px;height:18px;padding:2px;border:2px solid #4d7082;background:#0b141a;box-shadow:4px 4px 0 #000"><div id="loadingBar" style="height:100%;background:#3b82f6;box-shadow:inset 0 3px 0 #93c5fd;transform-origin:left"></div></div>';
+loadingEl.style.cssText = "position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;background:#091015;color:#f5c451;font:700 24px 'Silkscreen', monospace";
+// not tied to real progress; it eases toward full while the game loads
+loadingEl.querySelector('#loadingBar').animate([{ transform:'scaleX(0.05)' }, { transform:'scaleX(0.95)' }], { duration:1200, easing:'ease-out', fill:'forwards' });
+document.body.appendChild(loadingEl);
+
 loadGameData()
-  .then((loaded) => { data = loaded; initGame(null, null, 'defense'); last = performance.now(); requestAnimationFrame(loop); })
+  .then(async (loaded) => {
+    await window.ART.terrainReady;
+    data = loaded; initGame(null, null, 'defense'); last = performance.now(); requestAnimationFrame(loop);
+    requestAnimationFrame(() => loadingEl.remove());
+  })
   .catch((err) => {
+    loadingEl.remove();
     console.error(err);
     document.getElementById('otitle').textContent = 'STARTUP ERROR';
     document.getElementById('otitle').style.color = '#fb7185';

@@ -1,7 +1,7 @@
 // pvp.js — Binary Unit Packing & Host/Guest PvP Synchronization
 import { TILE, TOWER_DEFS, SHARDS } from './data.js';
 import {
-  addArrows, addBolt, addPelt, addDmgNum, addExplosion, addHealNum, addResText, addRing, addText, applyCrater, applyFlood, applyRaise,
+  addArrows, addBeam, addBolt, addLaser, addPelt, addDmgNum, addExplosion, addHealNum, addResText, addPing, addRing, addText, applyCrater, applyFlood, applyRaise,
   burnCardAtBldg, buyShopCard, demolishBuilding, flattenFootprint, getUnitTotemMult, giveCardToHand, killPropById,
   playHandCard, removeFromHand, reorderHandCard, rerollShopCards, sfxAt, spawnDust
 } from './sim.js';
@@ -37,6 +37,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
   const hasCrit = forceReliable || state.netEvents.some(e => ['boom','draw','chest','dust','crater','raise','flood','flat','propKill','pads','tier'].includes(e.t));
   window.NET.send({
     type: 'SNAP', seed: state.seed, time: state.time, bns: state.bonuses, p2Peace: state.peaceful[me],
+    hv: state.coop && state.view ? { x:Math.round(state.view.x), y:Math.round(state.view.y), w:Math.round(state.view.w), h:Math.round(state.view.h) } : undefined,
     td: state.coop ? (({ wave, tier, phase, phaseTimer, waveDur, portals }) => ({ wave, tier, phase, phaseTimer, waveDur, portals }))(state.td) : undefined,
     b: state.buildings.map(b => [b.id, b.owner, data.BLDG_IDX[b.cardId] ?? b.cardId, b.gx, b.gy, b.w, b.h, b.lvl, Math.round(b.hp), b.maxHp, Math.round(b.oh || 0), +(b.timer.toFixed(2)), +((b.cardTimer || 0).toFixed(2)), b.rot ? 1 : 0, b.isWave ? 1 : 0, b.rallyPoint ? [Math.round(b.rallyPoint.x), Math.round(b.rallyPoint.y), b.rallyPoint.bldgId || 0] : 0]),
     ub: packUnitsB64(data, state.units),
@@ -59,6 +60,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   const me = state.myId;
   state.time = m.time;
   if (m.td) Object.assign(state.td, m.td);
+  if (m.hv) (state.views ||= {})[1] = m.hv;
   if (m.bns) state.bonuses = m.bns;
   if (m.p2Peace !== undefined) state.peaceful[me] = m.p2Peace;
 
@@ -100,8 +102,9 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
       const hostDropping = !!(f2 & 4);
       const dropT = prev ? prev.dropT : (hostDropping ? 0 : 1);
       const landed = prev ? prev.landed : !hostDropping;
+      const snap = !prev || Math.hypot(x - prev.x, y - prev.y) > 180;
       nextU[i] = {
-        id, owner, unitId, x: prev ? prev.x + (x - prev.x) * 0.45 : x, y: prev ? prev.y + (y - prev.y) * 0.45 : y, tx: x, ty: y,
+        id, owner, unitId, x: snap ? x : prev.x, y: snap ? y : prev.y, tx: x, ty: y,
         hp, maxHp, oh, facing: (f1 & 4) ? 1 : -1, inWater: !!(f1 & 8), dmg: def.dmg, armor: def.armor + (def.worker ? 0 : (state.bonuses[owner]?.armor || 0)),
         bannerTimer: (f1 & 32) ? 1 : 0, slowTimer: (f1 & 64) ? 1 : 0, burnTimer: (f1 & 128) ? 1 : 0, charmTimer: (f2 & 1) ? 1 : 0, onRoad: !!(f2 & 2), rallyTimer: (f2 & 8) ? 1 : 0,
         order: (f1 & 16) ? { type:'patrol' } : null, walkPhase: prev ? prev.walkPhase : Math.random() * 6,
@@ -144,6 +147,12 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
 
   for (const ev of m.ev) {
     if (ev.t === 'tier') ui.onTierUp?.(...ev.a);
+    else if (ev.t === 'wclear') ui.onWaveClear?.(ev.w);
+    else if (ev.t === 'ping') {
+      addPing(state, ev.ow, ev.x, ev.y, false);
+      addRing(state, ev.x, ev.y, 2.2, '#a78bfa', false, 'rgba(167,139,250,0.28)', 0.65);
+      ui.onSfxUI?.('order');
+    }
     else if (ev.t === 'pads') {
       for (let i = 0; i < ev.c.length; i += 2) {
         const x = ev.c[i], y = ev.c[i + 1];
@@ -159,6 +168,8 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     else if (ev.t === 'arrows') addArrows(state, ev.x, ev.y, ev.r, false);
     else if (ev.t === 'pelt') addPelt(state, ev.x, ev.y, ev.r, ev.col, false);
     else if (ev.t === 'bolt') addBolt(state, ev.x1, ev.y1, ev.x2, ev.y2, ev.col, false);
+    else if (ev.t === 'beam') addBeam(state, ev.x, ev.y, ev.col, ev.c2, ev.h, ev.w, ev.d, false);
+    else if (ev.t === 'laser') addLaser(state, ev.x, ev.y, ev.col, ev.c2, ev.d, false);
     else if (ev.t === 'crater') applyCrater(data, state, ev.x, ev.y, ev.r, ev.lv || 1, false, 0, !!ev.nh);
     else if (ev.t === 'raise') applyRaise(state, ev.x, ev.y, ev.r, ev.lv || 1, false);
     else if (ev.t === 'earth') shiftBlocks(state, ev.blocks, ev.d, false);
@@ -166,6 +177,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     else if (ev.t === 'flat') flattenFootprint(state, ev.gx, ev.gy, ev.w, ev.h, ev.z, false);
     else if (ev.t === 'propKill') killPropById(state, ev.id, 0, false, true);
     else if (ev.t === 'txt') addText(state, ev.x, ev.y, ev.s, ev.col, false);
+    else if (ev.t === 'boom') (state.booms ||= []).push({ uid:ev.u, o:ev.o, a:ev.a, born:performance.now() / 1000 });
     else if (ev.t === 'rtxt') addResText(state, ev.x, ev.y, ev.s, ev.col, state.myId, ev.oy || 0, false);
     else if (ev.t === 'dust') spawnDust(state, ev.x, ev.y, false, ev.c ?? 7, ev.s ?? 7);
     else if (ev.t === 'sfx') sfxAt(state, ev.k, ev.x, ev.y, false);
@@ -239,4 +251,9 @@ export function handleHostAction(data, state, ui, msg) {
     p2.pendingChest = null; sendHostSnapshot(data, state, true);
   } else if (msg.type === 'PEACE') state.peaceful[me] = !!msg.val;
   else if (msg.type === 'VIEW' && msg.v) (state.views ||= {})[me] = msg.v;
+  else if (msg.type === 'PING_POS') {
+    addPing(state, me, msg.x, msg.y, false);
+    addRing(state, msg.x, msg.y, 2.2, '#a78bfa', false, 'rgba(167,139,250,0.28)', 0.65);
+    ui.onSfxUI?.('order');
+  }
 }

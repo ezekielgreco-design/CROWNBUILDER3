@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CROWNBUILD — Upgrade Mods Builder</title>
+<link href="https://fonts.googleapis.com/css2?family=Jersey+10&family=Quantico:wght@400;700&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#091015;--panel:#121c24;--panel2:#192731;--bd:#344e5c;--bd-hi:#4d7082;--txt:#eef6f2;--mut:#8ea8a1;--gold:#f5c451;--cyn:#67e8f9;--grn:#4ade80;--red:#fb7185;--ora:#fb923c;--head:'Jersey 10',monospace;--body:'Quantico',monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:12.5px/1.4 var(--body)}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:10px 18px;background:var(--panel);border-bottom:2px solid var(--bd-hi)}
+h1{margin:0;font:700 22px 'Silkscreen',var(--head);color:var(--gold);text-shadow:3px 3px 0 #000}
+h2,h3{font-family:var(--head);font-weight:400;letter-spacing:.03em;color:var(--gold);margin:0 0 8px;font-size:22px;display:flex;justify-content:space-between;align-items:center;gap:8px}h3{font-size:18px;color:var(--cyn);margin-top:10px}
+.layout{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:16px;max-width:1280px;margin:auto;padding:16px;align-items:start}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}@media(max-width:900px){.layout{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:2px solid var(--bd-hi);padding:12px;box-shadow:inset 2px 2px 0 rgba(255,255,255,.08),5px 5px 0 rgba(0,0,0,.8)}
+input,select{width:100%;background:#0b141a;color:var(--txt);border:2px solid var(--bd);padding:6px 8px;font:12px var(--body)}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--cyn)}
+label{display:block;color:var(--mut);margin:6px 0 3px}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}.grow{flex:1;min-width:130px}
+.btn,.toggle-group button{font:16px/1.15 var(--head);background:var(--panel2);color:var(--txt);border:2px solid var(--bd);padding:4px 11px;cursor:pointer;box-shadow:inset 2px 2px 0 rgba(255,255,255,.12),inset -2px -2px 0 rgba(0,0,0,.5),0 3px 0 #060b0e}
+.btn:hover{border-color:var(--cyn)}.btn:active{transform:translateY(2px)}
+.btn.gold,.btn.primary,.toggle-group .active{background:var(--gold);border-color:#fff3c4;color:#2b1d03}.btn.danger{color:var(--red)}
+.toggle-group{display:flex}
+.desc-box,.output-box{background:#0b141a;border:2px solid var(--bd);padding:8px;margin-top:10px}.note{color:var(--ora)}
+.output-box{display:flex;gap:8px;align-items:center;justify-content:space-between;color:var(--cyn);word-break:break-all}.output-empty{color:var(--mut)}
+.warn{color:var(--ora);border-left:4px solid var(--ora);padding-left:8px;margin-top:6px}
+.mod-item,.ref-row{display:flex;justify-content:space-between;gap:8px;align-items:center;border:2px solid var(--bd);background:var(--panel2);padding:6px 8px;margin-top:6px}
+.mod-item input{width:130px;color:var(--cyn)}.meta,.ref-row p{color:var(--mut);margin:2px 0 0;font-size:11px}
+.ref-row{cursor:pointer}.ref-row:hover{border-color:var(--cyn)}.ref-row.selected{border-color:var(--gold)}.ref-row strong,code{color:var(--cyn)}.tag{font-size:10px;color:var(--mut);white-space:nowrap}
+.res-pill{display:inline-block;border:2px solid var(--bd);padding:1px 6px;margin:6px 6px 0 0}.res-pill button{background:none;border:0;color:var(--red);cursor:pointer}
+.toast{font-size:14px;color:var(--grn);opacity:0}.toast.show{opacity:1}
+#preview{width:232px;margin:6px auto 0;border:2px solid var(--rar);padding:8px;background:var(--panel2);display:flex;gap:8px;box-shadow:4px 4px 0 #000}
+#preview img,#preview i{width:28px;height:28px;flex:none;object-fit:contain;image-rendering:pixelated}#preview i{background:var(--rar)}
+#gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:12px;max-width:1280px;margin:auto;padding:16px}
+#gallery[hidden]{display:none}
+.up{display:flex;gap:8px;align-items:flex-start;text-align:left;font:11.5px/1.3 var(--body);background:var(--panel2);color:var(--txt);border:2px solid var(--bd);padding:8px;cursor:pointer;box-shadow:inset 2px 2px 0 rgba(255,255,255,.12),0 3px 0 #060b0e}
+.up:hover{border-color:var(--cyn)}.up.evo{border-color:#f5c451;box-shadow:0 0 12px #f5c451}
+.up img,.up i{width:28px;height:28px;flex:none;object-fit:contain;image-rendering:pixelated}.up span{color:var(--mut);font-size:11px}
+</style>
+</head>
+<body>
+
+<header><h1>CROWNBUILD</h1>
+<div class="row"><label class="btn" style="margin:0">Open upgrades.csv<input id="csv-file" type="file" accept=".csv" hidden></label>
+<select id="up-pick" style="width:220px" aria-label="Upgrade to edit"></select><button class="btn" id="btn-view">View all upgrades</button><button class="btn" id="btn-new">New upgrade</button><button class="btn" id="btn-save">Save to list</button><button class="btn gold" id="btn-dl">Download CSV</button></div></header>
+<div id="gallery" hidden></div>
+<div class="layout"><div class="col">
+<div class="card"><h2>Upgrade card</h2><div class="row"><div class="grow"><label for="f-name">Name</label><input id="f-name" placeholder="Ember Blades"></div><div class="grow"><label for="f-id">ID</label><input id="f-id" placeholder="filled from name"></div></div>
+<div class="row"><div class="grow"><label for="f-rarity">Rarity</label><select id="f-rarity"><option value="common">common</option><option value="rare">rare</option><option value="epic">epic</option><option value="legendary">legendary</option></select></div><div class="grow"><label for="f-weight">Weight</label><input id="f-weight" type="number" value="5"></div><div class="grow"><label for="f-requires">Requires</label><select id="f-requires"><option value="">any</option><option value="melee">melee</option><option value="ranged">ranged</option><option value="flying">flying</option><option value="ground">ground</option></select></div></div>
+<div class="row"><div class="grow"><label for="f-icon">Icon (file in assets/)</label><input id="f-icon" ></div><div class="grow"><label for="f-excludes">Excludes (IDs split by |)</label><input id="f-excludes" ></div></div>
+<div class="grow"><label for="f-desc">Description</label><input id="f-desc" placeholder="written from your mods if left empty"></div>
+<label for="evo-pick">Evolves from (pick fusion components)</label><div class="row"><select id="evo-pick" class="grow" aria-label="Add fusion component"></select><button type="button" class="btn" id="btn-evo-clear">Clear</button></div><div id="evo-pills"></div><input id="f-evolves" type="hidden"><label>In-game preview</label><div id="preview"></div></div>
+<div class="card"><h2>Add a mod</h2><select id="mod-select" aria-label="Stat"></select><div id="control-area"></div><div class="desc-box" id="mod-desc"></div><div class="row" style="margin-top:10px;justify-content:flex-end"><button class="btn primary" id="btn-add">Add mod</button></div></div>
+<div class="card"><h2>Mods <span><span class="toast" id="copy-toast">Copied</span> <button class="btn" id="btn-clear">Clear mods</button></span></h2>
+<div class="row"><input id="import-in" class="grow" placeholder="Paste a mods string"><button class="btn" id="btn-import">Load string</button></div>
+<div class="output-box"><span id="output-str"></span><button class="btn gold" id="btn-copy">Copy mods</button></div><div id="warn-list"></div><div id="active-list"></div>
+<div class="output-box"><span id="csv-row"></span><button class="btn" id="btn-row">Copy row</button></div></div></div>
+<div class="card"><h2>All mods</h2><input id="ref-search" placeholder="Search: burn, gold, flying"><div id="ref-container" style="max-height:80vh;overflow:auto"></div></div></div>
+<script>
+const RESOURCES = [
+  ['gold', 'Gold'],
+  ['wheat', 'Wheat'],
+  ['stone', 'Stone'],
+  ['lumber', 'Lumber (wood)'],
+  ['food', 'Apples (food)'],
+  ['gem', 'Prisms (gem)'],
+  ['faith', 'Faith'],
+  ['steel', 'Steel'],
+  ['fireshard', 'Fire Shards'],
+  ['iceshard', 'Ice Shards'],
+  ['lightningshard', 'Lightning Shards'],
+  ['watershard', 'Water Shards']
+];
+
+const MODS = [
+  { id:'boomerang', cat:'Boomerang', label:'Boomerang Count (boomerang)', kind:'num', def:'1', pct:false, desc:'Gives this upgrade its own set of boomerangs (max 6 per throw).' },
+  { id:'boomDmg', cat:'Boomerang', label:'Boomerang Damage (boomDmg)', kind:'num', def:'12', pct:false, desc:'Damage per hit, once on the way out and once back (default 12).' },
+  { id:'boomRange', cat:'Boomerang', label:'Boomerang Range (boomRange)', kind:'num', def:'140', pct:false, desc:'How far it flies in pixels (default 140).' },
+  { id:'boomCd', cat:'Boomerang', label:'Boomerang Cooldown (boomCd)', kind:'num', def:'2.5', pct:false, desc:'Seconds between throws (default 2.5, minimum 0.4).' },
+  { id:'boomSize', cat:'Boomerang', label:'Boomerang Size (boomSize)', kind:'num', def:'14', pct:false, desc:'Width in pixels (default 14). Bigger hits more easily.' },
+  { id:'boomColor', cat:'Boomerang', label:'Boomerang Color (boomColor)', kind:'color', def:'#f5c451', pct:false, desc:'#rrggbb, a CSS color, or random.' },
+  { id:'orbit', cat:'Orbit', label:'Orb Count (orbit)', kind:'num', def:'2', pct:false, desc:'Gives this upgrade its own ring of orbs (max 8 per ring).' },
+  { id:'orbitDmg', cat:'Orbit', label:'Orb Damage (orbitDmg)', kind:'num', def:'8', pct:false, desc:'Damage per hit for this ring (default 8). Without an orbit count, boosts every ring.' },
+  { id:'orbitRad', cat:'Orbit', label:'Orbit Radius (orbitRad)', kind:'num', def:'40', pct:false, desc:'Ring distance in pixels (default 40). Overlapping rings are pushed outward.' },
+  { id:'orbitSize', cat:'Orbit', label:'Orb Size (orbitSize)', kind:'num', def:'14', pct:false, desc:'Orb width in pixels (default 10, from 4 to 40).' },
+  { id:'orbitColor', cat:'Orbit', label:'Orb Color (orbitColor)', kind:'color', def:'#c084fc', pct:false, desc:'Color of this ring: #rrggbb, a CSS color, or random.' },
+  { id:'orbitBurn', cat:'Orbit', label:'Orb Burn DPS (orbitBurn)', kind:'num', def:'6', pct:false, desc:'These orbs burn for 3 seconds and leave a flame trail.' },
+  // Combat & Core
+  { id:'hp', cat:'Combat & Core', label:'Max HP (hp)', kind:'num', def:'25', pct:true,
+    desc:'Increases or decreases max HP. Also immediately adds the HP delta to living units of this card (scaled by totem multipliers).' },
+  { id:'dmg', cat:'Combat & Core', label:'Attack Damage (dmg)', kind:'num', def:'20', pct:true,
+    desc:'Increases or decreases attack damage. Applies immediately to living copies and future spawns.' },
+  { id:'armor', cat:'Combat & Core', label:'Armor (armor)', kind:'num', def:'2', pct:false,
+    desc:'Reduces incoming non-AP unit damage by this amount (minimum 2 damage taken). Applies immediately to living copies.' },
+  { id:'cd', cat:'Combat & Core', label:'Attack Cooldown % (cd)', kind:'pctOnly', def:'-20', pct:true,
+    desc:'Multiplicative percentage change to attack cooldown. Negative = faster attacks (e.g. -20% makes attacks 20% quicker). Floored at 0.1s.',
+    note:'Always treated as a percentage in code whether % is written or not.' },
+  { id:'spd', cat:'Combat & Core', label:'Move Speed (spd)', kind:'num', def:'20', pct:true,
+    desc:'Increases or decreases movement speed.' },
+  { id:'range', cat:'Combat & Core', label:'Attack Range (range)', kind:'num', def:'40', pct:false,
+    desc:'Increases or decreases attack range in pixels. Base melee units (range <= 40) keep instant melee/cleave hits even above 40.' },
+  { id:'ap', cat:'Combat & Core', label:'Armor Piercing (ap)', kind:'bool', def:'true',
+    desc:'When true, attacks ignore target armor.' },
+  { id:'lifelink', cat:'Combat & Core', label:'Lifelink % (lifelink)', kind:'num', def:'25', pct:false,
+    desc:'Heals the attacker for this percentage of actual damage dealt.' },
+  { id:'r', cat:'Combat & Core', label:'Hitbox Radius (r)', kind:'num', def:'3', pct:false,
+    desc:'Collision/hitbox radius in pixels (ground clamping caps effective wall radius at 9).' },
+  { id:'oh', cat:'Combat & Core', label:'Shield / Overhealth (oh)', kind:'num', def:'20', pct:false,
+    desc:'Grants Shield (SHD) on spawn and immediately adds the delta to living copies.',
+    note:'Use a flat number (base units without oh treat % as 0).' },
+  { id:'thorns', cat:'Combat & Core', label:'Thorns % (thorns)', kind:'num', def:'25', pct:false,
+    desc:'Reflects this percentage of incoming melee damage back at the attacker.' },
+  { id:'knockback', cat:'Combat & Core', label:'Knockback (knockback)', kind:'num', def:'18', pct:false,
+    desc:'Pushes hit ground targets away by this many pixels (0.5x on titans, 0.35x on bosses).' },
+  { id:'critChance', cat:'Combat & Core', label:'Crit Chance % (critChance)', kind:'num', def:'25', pct:false,
+    desc:'Critical hit chance percentage (default is 10% if unset).',
+    note:'First critChance mod replaces the default 10%; additional critChance mods stack additively.' },
+  { id:'critDmg', cat:'Combat & Core', label:'Crit Bonus Damage % (critDmg)', kind:'num', def:'100', pct:false,
+    desc:'Extra percentage damage dealt on critical hits (default is +50% if unset).',
+    note:'First critDmg mod replaces the default 50%; additional critDmg mods stack additively.' },
+
+  // Splash, Elemental & Terrain
+  { id:'splash', cat:'Splash & Elements', label:'Splash Radius (splash)', kind:'num', def:'55', pct:false,
+    desc:'Splash AoE radius in pixels (0 = single target). Works on melee, ranged, and projectile attacks.' },
+  { id:'splashDmg', cat:'Splash & Elements', label:'Secondary Splash Damage (splashDmg)', kind:'num', def:'20', pct:false,
+    desc:'Damage dealt to secondary units/buildings caught in splash. If unset on the base unit, splash defaults to 100% of dmg.',
+    note:'Scales as u.dmg * (splashDmg / upgradedDmg).' },
+  { id:'burnDps', cat:'Splash & Elements', label:'Burn DPS (burnDps)', kind:'num', def:'10', pct:false,
+    desc:'Fire damage per second applied to hit enemies. Washed off if the target enters water.' },
+  { id:'burnDur', cat:'Splash & Elements', label:'Burn Duration (burnDur)', kind:'num', def:'4', pct:false,
+    desc:'Duration of burn in seconds (defaults to 4s if burnDps > 0 and burnDur is 0).' },
+  { id:'freeze', cat:'Splash & Elements', label:'Freeze Duration (freeze)', kind:'num', def:'2.5', pct:false,
+    desc:'Freezes hit enemies solid (cannot move or attack) for this many seconds.' },
+  { id:'chain', cat:'Splash & Elements', label:'Chain Lightning Bounces (chain)', kind:'num', def:'2', pct:false,
+    desc:'Number of chain lightning bounces per attack. Also shocks all enemy ground units in connected water.' },
+  { id:'chainRange', cat:'Splash & Elements', label:'Chain Range (chainRange)', kind:'num', def:'50', pct:false,
+    desc:'Maximum bounce distance in pixels (base default is 130).' },
+  { id:'chainMult', cat:'Splash & Elements', label:'Chain Damage Multiplier (chainMult)', kind:'num', def:'0.15', pct:false,
+    desc:'Adds to the damage multiplier per lightning bounce (base default is 0.75).' },
+  { id:'crater', cat:'Splash & Elements', label:'Crater Depth (crater)', kind:'num', def:'1', pct:false,
+    desc:'Terrain height levels dug per splash hit (stops at height 1; never removes ground completely).',
+    note:'Requires splash > 0 to trigger.' },
+
+  // Resource Production
+  { id:'gain', cat:'Resources', label:'Per-Second Income (gain)', kind:'gain', def:'',
+    desc:'Produces resources every second while the unit is alive and unfrozen. Supports flat numbers or % of the unit\'s base gain.' },
+  { id:'summonGain', cat:'Resources', label:'On-Summon Gain (summonGain)', kind:'gain', def:'',
+    desc:'One-time resources granted when the unit card is deployed.',
+    note:'Paid once when picked, then on each later deployment of this card.' },
+
+  // On-Death
+  { id:'onDeath', cat:'On-Death Effects', label:'On-Death Trigger (onDeath)', kind:'onDeath', def:'explode',
+    desc:'Sets a trigger when this unit dies. Pair with onDeathVal, onDeathRad, and (for transform) transform.' },
+  { id:'onDeathVal', cat:'On-Death Effects', label:'On-Death Value / Count (onDeathVal)', kind:'num', def:'80', pct:false,
+    desc:'Damage (explode/burn), heal amount (heal_allies/heal_killer), duration in sec (freeze/charm), or spawn count (spawn:unitId).' },
+  { id:'onDeathRad', cat:'On-Death Effects', label:'On-Death Radius (onDeathRad)', kind:'num', def:'100', pct:false,
+    desc:'Pixel radius for the onDeath effect (default is 85, or 130 for dryads).' },
+  { id:'transform', cat:'On-Death Effects', label:'Transform Target Unit (transform)', kind:'text', def:'deer',
+    desc:'Unit ID (e.g. deer, skeleton) or "random" used when onDeath is set to transform.' },
+
+  // Spawn Damage
+  { id:'spawnDmg', cat:'Spawn Effects', label:'Spawn AoE Damage (spawnDmg)', kind:'num', def:'60', pct:false,
+    desc:'Deals AoE damage at the landing spot when the unit spawns.',
+    note:'Applies on future deployments of this card (not retroactively when picked).' },
+  { id:'spawnDmgRad', cat:'Spawn Effects', label:'Spawn AoE Radius (spawnDmgRad)', kind:'num', def:'100', pct:false,
+    desc:'Pixel radius for spawnDmg (default is 90).' },
+  { id:'spawnDmgTarget', cat:'Spawn Effects', label:'Spawn AoE Target (spawnDmgTarget)', kind:'target', def:'all',
+    desc:'Choose whether spawnDmg hits all targets, only units, or only buildings.' },
+
+  // Unit Type Flags
+  { id:'flying', cat:'Unit Flags', label:'Flying (flying)', kind:'bool', def:'true',
+    desc:'When true, unit flies over cliffs, water, and obstacles, and takes 50% melee damage.',
+    note:'Note: sprite draw-sorting layer still uses the base units.csv flying setting.' },
+  { id:'titan', cat:'Unit Flags', label:'Titan Cliff-Climbing (titan)', kind:'bool', def:'true',
+    desc:'When true, ground units can climb 3-level cliffs instead of 1-level steps (also raises kill bounty).' },
+  { id:'vehicle', cat:'Unit Flags', label:'Vehicle Flag (vehicle)', kind:'bool', def:'false',
+    desc:'When true, the unit cannot eat Apples to heal. Set to false to allow healing from Apples.' },
+
+  // Projectiles
+  { id:'projColor', cat:'Projectiles', label:'Projectile Color (projColor)', kind:'color', def:'#67e8f9',
+    desc:'Sets projectile color (for units with base range > 40). Use CSS colors or #rrggbb.' },
+  { id:'projSize', cat:'Projectiles', label:'Projectile Size (projSize)', kind:'num', def:'10', pct:false,
+    desc:'Projectile visual size in pixels. Sizes >= 10 render as an orbiting 3-cube cluster.' },
+  { id:'projSpd', cat:'Projectiles', label:'Projectile Speed (projSpd)', kind:'num', def:'120', pct:false,
+    desc:'Projectile travel speed in px/sec.' },
+
+  // Secondary Timer Projectile Attack
+  { id:'altDmg', cat:'2nd Attack (Timer)', label:'2nd Attack Damage (altDmg)', kind:'num', def:'25', pct:false,
+    desc:'Enables an independent secondary projectile attack that fires on a timer (defaults: every 2.5s, 180px range).' },
+  { id:'altCd', cat:'2nd Attack (Timer)', label:'2nd Attack Cooldown (altCd)', kind:'num', def:'2.5', pct:false,
+    desc:'Seconds between secondary shots (default 2.5s; supports % after it is set, e.g. -20%).' },
+  { id:'altRange', cat:'2nd Attack (Timer)', label:'2nd Attack Range (altRange)', kind:'num', def:'180', pct:false,
+    desc:'Search/flight range in pixels for the secondary projectile (default 180).' },
+  { id:'altMode', cat:'2nd Attack (Timer)', label:'2nd Attack Mode (altMode)', kind:'text', def:'chaos',
+    desc:'enemy (random enemy in range), chaos (random elemental bolt per shot), or blind (random direction/spot).' },
+  { id:'altSplash', cat:'2nd Attack (Timer)', label:'2nd Attack Splash (altSplash)', kind:'num', def:'45', pct:false,
+    desc:'AoE splash radius in pixels for the secondary projectile (0 = single target).' },
+  { id:'altAp', cat:'2nd Attack (Timer)', label:'2nd Attack AP (altAp)', kind:'bool', def:'true',
+    desc:'Makes the secondary projectile ignore target armor.' },
+  { id:'altColor', cat:'2nd Attack (Timer)', label:'2nd Attack Color (altColor)', kind:'color', def:'random',
+    desc:'Projectile color (#rrggbb, CSS color, or "random" for a different bright color every shot).' },
+  { id:'altSize', cat:'2nd Attack (Timer)', label:'2nd Attack Size (altSize)', kind:'num', def:'7', pct:false,
+    desc:'Secondary projectile visual size in px (>= 10 renders as a 3-cube cluster).' },
+  { id:'altSpd', cat:'2nd Attack (Timer)', label:'2nd Attack Speed (altSpd)', kind:'num', def:'340', pct:false,
+    desc:'Secondary projectile flight speed in px/sec (default 340).' },
+  { id:'altBurnDps', cat:'2nd Attack (Timer)', label:'2nd Attack Burn DPS (altBurnDps)', kind:'num', def:'10', pct:false,
+    desc:'Fire DPS applied by the secondary projectile.' },
+  { id:'altBurnDur', cat:'2nd Attack (Timer)', label:'2nd Attack Burn Dur (altBurnDur)', kind:'num', def:'4', pct:false,
+    desc:'Burn duration in seconds for the secondary projectile.' },
+  { id:'altFreeze', cat:'2nd Attack (Timer)', label:'2nd Attack Freeze (altFreeze)', kind:'num', def:'2', pct:false,
+    desc:'Freeze duration in seconds applied by the secondary projectile.' },
+  { id:'altChain', cat:'2nd Attack (Timer)', label:'2nd Attack Chain (altChain)', kind:'num', def:'2', pct:false,
+    desc:'Number of Chain Lightning bounces for the secondary projectile.' },
+
+  // Auras & Synergy
+  { id:'empowerarrows', cat:'Auras & Synergy', label:'Empower Arrows (empowerarrows)', kind:'num', def:'20', pct:false,
+    desc:'While alive, adds +DMG and +AoE radius to arrow spells (Hail of Arrows, Fire Arrows, Elven Arrows). Also accepts true (= 20).' },
+  { id:'empowergems', cat:'Auras & Synergy', label:'Empower Gems (empowergems)', kind:'num', def:'20', pct:false,
+    desc:'While alive, adds +DMG and +AoE radius to gem spells (Fire, Ice, Lightning, Water Gem). Also accepts true (= 20).' },
+  { id:'auraHeal', cat:'Auras & Synergy', label:'Medic Aura Heal/s (auraHeal)', kind:'num', def:'10', pct:false,
+    desc:'Heals nearby friendly units by this amount every second.' },
+  { id:'auraRad', cat:'Auras & Synergy', label:'Medic Aura Radius (auraRad)', kind:'num', def:'150', pct:false,
+    desc:'Radius in pixels for auraHeal (default is 110 if unset).',
+    note:'First auraRad mod replaces the default 110; additional auraRad mods stack additively.' },
+  { id:'soulbound', cat:'Auras & Synergy', label:'Soulbound (soulbound)', kind:'bool', def:'true',
+    desc:'When true, the unit card returns directly to your hand on death (if hand < 15) instead of the discard pile.' },
+  { id:'rally', cat:'Auras & Synergy', label:'Rally Radius (rally)', kind:'num', def:'150', pct:false,
+    desc:'Grants a rally pulse (+15 SHD, +15% Speed to nearby allies) on spawn and when picked, or expands existing rally radius.' },
+  { id:'rallyDur', cat:'Auras & Synergy', label:'Rally Duration (rallyDur)', kind:'num', def:'4', pct:false,
+    desc:'Increases the rally speed buff duration in seconds (default 8s on base rally units).' }
+];
+
+const ON_DEATH_TYPES = [
+  ['explode', 'explode — AoE damage to enemy units & buildings'],
+  ['heal_allies', 'heal_allies — Heal nearby friendly units'],
+  ['freeze', 'freeze — Freeze nearby enemies solid'],
+  ['burn', 'burn — Burn nearby enemies'],
+  ['charm', 'charm — Temporarily convert nearby enemies'],
+  ['transform', 'transform — Transform nearby units (uses transform)'],
+  ['heal_killer', 'heal_killer — Neutral: heal killer units'],
+  ['spawn', 'spawn:<unitId> — Spawn units on death']
+];
+
+const byId = Object.fromEntries(MODS.map(m => [m.id, m]));
+let activeMods = []; // [{ id, val }] or for gain/summonGain: [{ id, items:[{ res, amt, pct }] }]
+let gainDraft = [{ res: 'gold', amt: '1', pct: false }];
+
+const selEl = document.getElementById('mod-select');
+const ctrlEl = document.getElementById('control-area');
+const descEl = document.getElementById('mod-desc');
+const outEl = document.getElementById('output-str');
+const listEl = document.getElementById('active-list');
+const warnEl = document.getElementById('warn-list');
+const refEl = document.getElementById('ref-container');
+const searchEl = document.getElementById('ref-search');
+
+// Populate dropdown grouped by category
+const cats = [...new Set(MODS.map(m => m.cat))];
+for (const cat of cats) {
+  const og = document.createElement('optgroup');
+  og.label = cat;
+  for (const m of MODS.filter(x => x.cat === cat)) {
+    const opt = document.createElement('option');
+    opt.value = m.id;
+    opt.textContent = m.label;
+    og.appendChild(opt);
+  }
+  selEl.appendChild(og);
+}
+
+let draftPct = true;
+let draftBool = 'true';
+
+function renderControl() {
+  const m = byId[selEl.value];
+  ctrlEl.innerHTML = '';
+
+  if (m.kind === 'num' || m.kind === 'pctOnly') {
+    draftPct = m.kind === 'pctOnly' ? true : m.pct;
+    ctrlEl.innerHTML = `
+      <div class="row">
+        <div class="grow">
+          <label for="in-num">Amount (negative numbers allowed)</label>
+          <input id="in-num" type="number" step="any" value="${m.def}" />
+        </div>
+        ${m.kind === 'pctOnly'
+          ? `<div><label>Unit</label><div class="toggle-group"><button type="button" class="active">%</button></div></div>`
+          : `<div>
+               <label>Unit</label>
+               <div class="toggle-group" id="pct-toggle">
+                 <button type="button" data-p="0" class="${!draftPct ? 'active' : ''}">Flat</button>
+                 <button type="button" data-p="1" class="${draftPct ? 'active' : ''}">%</button>
+               </div>
+             </div>`
+        }
+      </div>
+    `;
+    ctrlEl.querySelectorAll('#pct-toggle button').forEach(b => {
+      b.onclick = () => {
+        draftPct = b.dataset.p === '1';
+        ctrlEl.querySelectorAll('#pct-toggle button').forEach(x => x.classList.toggle('active', x === b));
+      };
+    });
+  } else if (m.kind === 'bool') {
+    draftBool = m.def || 'true';
+    ctrlEl.innerHTML = `
+      <label>State</label>
+      <div class="toggle-group" id="bool-toggle">
+        <button type="button" data-v="true" class="${draftBool === 'true' ? 'active' : ''}">true (Enable)</button>
+        <button type="button" data-v="false" class="${draftBool === 'false' ? 'active' : ''}">false (Disable)</button>
+      </div>
+    `;
+    ctrlEl.querySelectorAll('#bool-toggle button').forEach(b => {
+      b.onclick = () => {
+        draftBool = b.dataset.v;
+        ctrlEl.querySelectorAll('#bool-toggle button').forEach(x => x.classList.toggle('active', x === b));
+      };
+    });
+  } else if (m.kind === 'target') {
+    ctrlEl.innerHTML = `
+      <label for="in-val">Target Filter</label>
+      <select id="in-val">
+        <option value="all">all (Units, Buildings &amp; Props)</option>
+        <option value="units">units (Units only)</option>
+        <option value="buildings">buildings (Structures only)</option>
+      </select>
+    `;
+  } else if (m.kind === 'color') {
+    ctrlEl.innerHTML = `
+      <div class="row">
+        <div class="grow">
+          <label for="in-val">CSS Color (avoid 0x...)</label>
+          <input id="in-val" type="text" value="${m.def}" />
+        </div>
+        <div>
+          <label for="in-col">Picker</label>
+          <input id="in-col" type="color" value="#67e8f9" style="height:37px;width:54px;padding:2px;background:var(--panel2);border:2px solid var(--bd);cursor:pointer" />
+        </div>
+      </div>
+    `;
+    const txt = ctrlEl.querySelector('#in-val'), pick = ctrlEl.querySelector('#in-col');
+    pick.oninput = () => { txt.value = pick.value; };
+    txt.oninput = () => { if (/^#[0-9a-fA-F]{6}$/.test(txt.value)) pick.value = txt.value; };
+  } else if (m.kind === 'onDeath') {
+    ctrlEl.innerHTML = `
+      <label for="in-od">Effect Type</label>
+      <select id="in-od">
+        ${ON_DEATH_TYPES.map(([k, txt]) => `<option value="${k}">${txt}</option>`).join('')}
+      </select>
+      <div id="od-spawn-wrap" style="display:none; margin-top:10px;">
+        <label for="in-od-unit">Unit ID to Spawn (from units.csv)</label>
+        <input id="in-od-unit" type="text" value="skeleton" placeholder="e.g. skeleton" /><label for="in-od-n">How many</label><input id="in-od-n" type="number" min="1" value="1">
+      </div>
+    `;
+    const odSel = ctrlEl.querySelector('#in-od'), spWrap = ctrlEl.querySelector('#od-spawn-wrap');
+    odSel.onchange = () => { spWrap.style.display = odSel.value === 'spawn' ? 'block' : 'none'; };
+  } else if (m.kind === 'text') {
+    ctrlEl.innerHTML = `
+      <label for="in-val">Value</label>
+      <input id="in-val" type="text" value="${m.def}" placeholder="Unit ID or random" />
+    `;
+  } else if (m.kind === 'gain') {
+    ctrlEl.innerHTML = `
+      <div class="row">
+        <div class="grow">
+          <label for="in-res">Resource</label>
+          <select id="in-res">
+            ${RESOURCES.map(([k, name]) => `<option value="${k}">${name}</option>`).join('')}
+          </select>
+        </div>
+        <div style="width:110px">
+          <label for="in-res-amt">Amount</label>
+          <input id="in-res-amt" type="number" step="any" value="1" />
+        </div>
+        <div>
+          <label>Unit</label>
+          <div class="toggle-group" id="res-pct">
+            <button type="button" data-p="0" class="active">Flat</button>
+            <button type="button" data-p="1">%</button>
+          </div>
+        </div>
+        <button type="button" class="btn" id="btn-add-res">+ Resource</button>
+      </div>
+      <div class="pill-list" id="res-draft-pills"></div>
+    `;
+    let resPct = false;
+    ctrlEl.querySelectorAll('#res-pct button').forEach(b => {
+      b.onclick = () => {
+        resPct = b.dataset.p === '1';
+        ctrlEl.querySelectorAll('#res-pct button').forEach(x => x.classList.toggle('active', x === b));
+      };
+    });
+    const drawDraft = () => {
+      const box = ctrlEl.querySelector('#res-draft-pills');
+      box.innerHTML = '';
+      gainDraft.forEach((it, idx) => {
+        const pill = document.createElement('span');
+        pill.className = 'res-pill';
+        pill.innerHTML = `<span>${it.res}:${it.amt}${it.pct ? '%' : ''}</span>`;
+        const del = document.createElement('button');
+        del.type = 'button'; del.textContent = '×';
+        del.onclick = () => { gainDraft.splice(idx, 1); drawDraft(); };
+        pill.appendChild(del);
+        box.appendChild(pill);
+      });
+    };
+    ctrlEl.querySelector('#btn-add-res').onclick = () => {
+      const res = ctrlEl.querySelector('#in-res').value;
+      const amt = ctrlEl.querySelector('#in-res-amt').value.trim();
+      if (!amt || Number.isNaN(Number(amt))) return;
+      const existing = gainDraft.find(x => x.res === res && x.pct === resPct);
+      if (existing) existing.amt = String(Number(existing.amt) + Number(amt));
+      else gainDraft.push({ res, amt, pct: resPct });
+      drawDraft();
+    };
+    drawDraft();
+  }
+
+  descEl.innerHTML = `<div>${m.desc}</div>${m.note ? `<div class="note">${m.note}</div>` : ''}`;
+  renderReference();
+}
+
+function formatMod(entry) {
+  if (entry.items) {
+    return `${entry.id}:${entry.items.map(i => `${i.res}:${i.amt}${i.pct ? '%' : ''}`).join(',')}`;
+  }
+  return `${entry.id}:${entry.val}`;
+}
+
+function renderOutput() {
+  const str = activeMods.map(formatMod).join('|');
+  if (!str) {
+    outEl.textContent = 'Add mods above to build your string...';
+    outEl.className = 'output-empty';
+  } else {
+    outEl.textContent = str;
+    outEl.className = '';
+  }
+
+  // Warnings
+  const warns = [];
+  const has = id => activeMods.some(x => x.id === id);
+  const find = id => activeMods.find(x => x.id === id);
+  if (has('crater') && !has('splash')) warns.push('crater only triggers when the unit has splash > 0 (either naturally or via a splash mod).');
+  if ((has('onDeathVal') || has('onDeathRad')) && !has('onDeath')) warns.push('You added onDeathVal/onDeathRad without an onDeath trigger (fine if the base unit already has one).');
+  if (find('onDeath')?.val === 'transform' && !has('transform')) warns.push('onDeath:transform requires a transform:<unitId> mod (or base transform on the unit).');
+  if (has('burnDps') && !has('burnDur')) warns.push('burnDur is not set — burn will default to 4 seconds.');
+  if (find('projColor') && /^\d/.test(find('projColor').val)) warns.push('projColor starts with a digit — use #rrggbb or a CSS color name instead of 0x....');
+  if (has('auraRad') && !has('auraHeal')) warns.push('auraRad only applies when the unit has auraHeal > 0 (either naturally or via an auraHeal mod).');
+
+  warnEl.innerHTML = warns.map(w => `<div class="warn">${esc(w)}</div>`).join('');
+
+  // Active list
+  listEl.innerHTML = '';
+  activeMods.forEach((entry, idx) => {
+    const m = byId[entry.id];
+    const row = document.createElement('div');
+    row.className = 'mod-item';
+    const left = document.createElement('div');
+    left.innerHTML = `<code>${esc(entry.items ? formatMod(entry) : entry.id)}</code><div class="meta">${esc(m ? m.label : 'Unknown mod')}</div>`;
+    if (!entry.items) {
+      const inp = document.createElement('input');
+      inp.value = entry.val; inp.setAttribute('aria-label', entry.id + ' value');
+      inp.onchange = () => { entry.val = inp.value.trim(); renderOutput(); };
+      left.appendChild(inp);
+    }
+    const btns = document.createElement('div');
+    btns.style.display = 'flex'; btns.style.gap = '6px';
+
+    if (idx > 0) {
+      const up = document.createElement('button');
+      up.className = 'btn sm'; up.textContent = '↑';
+      up.onclick = () => { [activeMods[idx - 1], activeMods[idx]] = [activeMods[idx], activeMods[idx - 1]]; renderOutput(); };
+      btns.appendChild(up);
+    }
+    const del = document.createElement('button');
+    del.className = 'btn danger'; del.textContent = 'Remove';
+    del.onclick = () => { activeMods.splice(idx, 1); renderOutput(); };
+    btns.appendChild(del);
+
+    row.append(left, btns);
+    listEl.appendChild(row);
+  });
+  window.afterOutput?.();
+}
+
+document.getElementById('btn-add').onclick = () => {
+  const m = byId[selEl.value];
+  if (m.kind === 'num' || m.kind === 'pctOnly') {
+    const raw = ctrlEl.querySelector('#in-num').value.trim();
+    if (!raw || Number.isNaN(Number(raw))) return;
+    const val = `${raw}${draftPct ? '%' : ''}`;
+    activeMods.push({ id: m.id, val });
+  } else if (m.kind === 'bool') {
+    activeMods.push({ id: m.id, val: draftBool });
+  } else if (m.kind === 'onDeath') {
+    const t = ctrlEl.querySelector('#in-od').value;
+    if (t === 'spawn') {
+      const u = ctrlEl.querySelector('#in-od-unit').value.trim();
+      if (!u) return;
+      activeMods.push({ id: m.id, val: `spawn:${u}:${Math.max(1, Math.round(+ctrlEl.querySelector('#in-od-n').value) || 1)}` });
+    } else {
+      activeMods.push({ id: m.id, val: t });
+    }
+  } else if (m.kind === 'gain') {
+    let items = [...gainDraft.map(x => ({ ...x }))];
+    if (!items.length) {
+      const res = ctrlEl.querySelector('#in-res').value;
+      const amt = ctrlEl.querySelector('#in-res-amt').value.trim();
+      if (!amt || Number.isNaN(Number(amt))) return;
+      items = [{ res, amt, pct: false }];
+    }
+    const existing = activeMods.find(x => x.id === m.id);
+    if (existing) existing.items.push(...items);
+    else activeMods.push({ id: m.id, items });
+  } else {
+    const v = ctrlEl.querySelector('#in-val').value.trim();
+    if (!v) return;
+    activeMods.push({ id: m.id, val: v });
+  }
+  renderOutput();
+};
+
+document.getElementById('btn-clear').onclick = () => {
+  activeMods = [];
+  renderOutput();
+};
+
+document.getElementById('btn-copy').onclick = () => {
+  const str = activeMods.map(formatMod).join('|');
+  if (!str) return;
+  const flash = () => {
+    const t = document.getElementById('copy-toast');
+    t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 1400);
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(str).then(flash, fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+  function fallbackCopy() {
+    const ta = document.createElement('textarea');
+    ta.value = str;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    flash();
+  }
+};
+
+function loadMods(raw) {
+  activeMods = [];
+  for (const part of raw.split('|')) {
+    const i = part.indexOf(':');
+    if (i < 0) continue;
+    const k = part.slice(0, i).trim();
+    const v = part.slice(i + 1).trim();
+    if (!k) continue;
+    if (k === 'gain' || k === 'summonGain') {
+      const items = [];
+      for (const seg of v.split(/[+|;,]/)) {
+        const [rn, ra] = seg.split(/[:=]/).map(s => s.trim());
+        if (!rn || !ra) continue;
+        const pct = ra.endsWith('%');
+        const num = pct ? ra.slice(0, -1).trim() : ra;
+        if (num && !Number.isNaN(Number(num))) items.push({ res: rn.toLowerCase(), amt: num, pct });
+      }
+      if (items.length) {
+        const ex = activeMods.find(x => x.id === k);
+        if (ex) ex.items.push(...items);
+        else activeMods.push({ id: k, items });
+      }
+    } else {
+      activeMods.push({ id: k, val: v });
+    }
+  }
+  renderOutput();
+}
+
+function renderReference() {
+  const q = searchEl.value.trim().toLowerCase();
+  refEl.innerHTML = '';
+  for (const cat of cats) {
+    const list = MODS.filter(m => m.cat === cat && (!q || m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q) || m.desc.toLowerCase().includes(q)));
+    if (!list.length) continue;
+    const sec = document.createElement('div');
+    sec.className = 'ref-cat';
+    sec.innerHTML = `<h3>${cat}</h3>`;
+    const grid = document.createElement('div');
+    grid.className = 'ref-grid';
+    for (const m of list) {
+      const row = document.createElement('div');
+      row.className = `ref-row${selEl.value === m.id ? ' selected' : ''}`;
+      const badge = m.kind === 'bool' ? 'true / false'
+        : m.kind === 'pctOnly' ? '% only'
+        : m.kind === 'gain' ? 'res:amt'
+        : m.kind === 'num' ? 'flat / %'
+        : m.kind;
+      row.innerHTML = `
+        <div>
+          <strong>${m.id}</strong>
+          <p>${m.desc}${m.note ? ` <span style="color:var(--ora)">(${m.note})</span>` : ''}</p>
+        </div>
+        <span class="tag">${badge}</span>
+      `;
+      row.onclick = () => {
+        selEl.value = m.id;
+        renderControl();
+      };
+      grid.appendChild(row);
+    }
+    sec.appendChild(grid);
+    refEl.appendChild(sec);
+  }
+}
+
+selEl.onchange = renderControl;
+searchEl.oninput = renderReference;
+
+renderControl();
+renderOutput();
+
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+const $ = id => document.getElementById(id);
+const FIELDS = ['id','name','desc','rarity','weight','icon','requires','excludes','evolves'];
+const RAR = { common:'#cbd5e1', rare:'#60a5fa', epic:'#c084fc', legendary:'#f5c451' };
+let cols = [...FIELDS, 'mods'], rows = [], cur = -1, dirty = false;
+const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+const autoDesc = () => activeMods.map(e => e.items
+  ? `${e.id === 'gain' ? 'Earns' : 'On summon'} ${e.items.map(i => `${i.amt}${i.pct ? '%' : ''} ${i.res}`).join(', ')}${e.id === 'gain' ? ' per second' : ''}`
+  : `${(byId[e.id]?.label || e.id).replace(/ ?%? ?\(.*\)/, '')} ${/^\d/.test(e.val) && byId[e.id]?.kind !== 'color' ? '+' : ''}${e.val}`).join(', ');
+function record() {
+  const r = { ...(rows[cur] || {}) };
+  for (const k of FIELDS) r[k] = $('f-' + k).value.trim();
+  r.id ||= slug(r.name); r.desc ||= autoDesc(); r.mods = activeMods.map(formatMod).join('|');
+  return r;
+}
+const cell = v => /[",\r\n]/.test(v ?? '') ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? '');
+const line = r => cols.map(c => cell(r[c])).join(',');
+function parseCSV(t) {
+  const out = []; let row = [], v = '', q = false;
+  t = t.replace(/^\uFEFF/, '') + '\n';
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c !== '"') v += c; else if (t[i+1] === '"') { v += c; i++; } else q = false; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(v); v = ''; }
+    else if (c === '\n') { row.push(v); if (row.some(x => x !== '')) out.push(row); row = []; v = ''; }
+    else if (c !== '\r') v += c;
+  }
+  return out;
+}
+window.afterOutput = () => {
+  const r = record(), rar = RAR[r.rarity] || RAR.common;
+  $('preview').innerHTML = `<i></i><div><b>${esc(r.name || 'Unnamed upgrade')}</b><br><span style="color:var(--mut);font-size:11px">${esc(r.desc || 'Add a mod to describe it')}</span></div>`;
+  gameIcon($('preview').querySelector('i'), r, rar);
+  $('csv-row').textContent = line(r);
+  try { localStorage.setItem('cb-draft', JSON.stringify(r)); } catch {}
+};
+const evoList = () => $('f-evolves').value.split('+').map(s => s.trim()).filter(Boolean);
+function setEvoList(list) {
+  $('f-evolves').value = list.join('+');
+  renderEvo();
+  window.afterOutput?.();
+}
+function renderEvo() {
+  const list = evoList(), selfId = $('f-id').value.trim() || rows[cur]?.id || '';
+  const pills = $('evo-pills'); pills.innerHTML = '';
+  list.forEach((id, idx) => {
+    const match = rows.find(r => r.id === id);
+    const pill = document.createElement('span'); pill.className = 'res-pill';
+    pill.innerHTML = `<span>${esc(match ? `${match.name || id} (${id})` : id)}</span>`;
+    const del = document.createElement('button'); del.type = 'button'; del.textContent = '×';
+    del.onclick = () => { const next = [...list]; next.splice(idx, 1); setEvoList(next); };
+    pill.appendChild(del); pills.appendChild(pill);
+  });
+  const avail = rows.filter(r => r.id && r.id !== selfId && !list.includes(r.id));
+  const base = avail.filter(r => !r.evolves), evos = avail.filter(r => r.evolves);
+  const opt = r => `<option value="${esc(r.id)}">${esc(r.name || r.id)} (${esc(r.id)})</option>`;
+  let html = `<option value="">${rows.length ? 'Add fusion component...' : 'Open upgrades.csv first...'}</option>`;
+  if (base.length) html += `<optgroup label="Base upgrades">${base.map(opt).join('')}</optgroup>`;
+  if (evos.length) html += `<optgroup label="Evolved upgrades">${evos.map(opt).join('')}</optgroup>`;
+  const sel = $('evo-pick'); sel.innerHTML = html; sel.value = '';
+}
+$('evo-pick').onchange = e => {
+  const id = e.target.value; if (!id) return;
+  const list = evoList(); if (!list.includes(id)) list.push(id);
+  setEvoList(list);
+};
+$('btn-evo-clear').onclick = () => setEvoList([]);
+$('f-id').addEventListener('input', renderEvo);
+function fill(r = {}) {
+  for (const k of FIELDS) $('f-' + k).value = r[k] ?? '';
+  $('f-rarity').value = (r.rarity || 'common').toLowerCase(); $('f-weight').value = r.weight ?? 5;
+  renderEvo();
+  loadMods(r.mods || '');
+}
+function listRows() {
+  $('up-pick').innerHTML = `<option value="-1">${rows.length ? 'New upgrade' : 'No CSV opened'}</option>` + rows.map((r, i) => `<option value="${i}">${esc(r.name || r.id)}</option>`).join('');
+  $('up-pick').value = cur;
+  renderEvo();
+}
+function openCSV(text) {
+  const [head, ...body] = parseCSV(text);
+  if (!head?.includes('id')) return alert('That file has no id column. Choose data/upgrades.csv.');
+  cols = [...new Set([...head, ...FIELDS, 'mods'])];
+  rows = body.map(b => Object.fromEntries(head.map((h, i) => [h, b[i] ?? ''])));
+  cur = -1; listRows();
+}
+function copy(text) { navigator.clipboard?.writeText(text).then(() => { $('copy-toast').classList.add('show'); setTimeout(() => $('copy-toast').classList.remove('show'), 1400); }); }
+$('csv-file').onchange = async e => { const f = e.target.files[0]; if (f) openCSV(await f.text()); e.target.value = ''; };
+$('up-pick').onchange = e => { cur = +e.target.value; fill(rows[cur]); };
+$('btn-new').onclick = () => { cur = -1; fill(); listRows(); };
+$('btn-save').onclick = () => {
+  const r = record();
+  if (!r.id) return alert('Give the upgrade a name or ID first.');
+  if (rows.some((x, i) => i !== cur && x.id === r.id)) return alert(`Another upgrade already uses the ID "${r.id}".`);
+  if (cur < 0) cur = rows.push(r) - 1; else rows[cur] = r;
+  dirty = true; listRows();
+};
+$('btn-dl').onclick = () => {
+  if (!rows.length) return alert('Open upgrades.csv or save an upgrade to the list first.');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([[cols.join(','), ...rows.map(line)].join('\n') + '\n'], { type:'text/csv' }));
+  a.download = 'upgrades.csv'; a.click(); dirty = false;
+};
+$('btn-import').onclick = () => { const v = $('import-in').value.trim(); if (v) loadMods(v); };
+$('btn-row').onclick = () => copy(line(record()));
+for (const k of FIELDS) $('f-' + k).addEventListener('input', window.afterOutput);
+addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
+let draft; try { draft = JSON.parse(localStorage.getItem('cb-draft')); } catch {}
+listRows(); fill(draft || {});
+fetch('data/upgrades.csv', { cache:'no-store' }).then(r => r.ok ? r.text() : null).then(t => t && openCSV(t)).catch(() => {});
+
+// same icon lookup and recolor as the game: rarity color scaled by each pixel's brightness
+function gameIcon(box, r, hex) {
+  box.style.background = hex;
+  const raw = (r.icon || r.id || '').trim();
+  if (!raw) return;
+  const im = new Image();
+  im.onload = () => {
+    let src = im.src;
+    try {
+      const k = Math.min(1, 56 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+      const g = c.getContext('2d'); g.drawImage(im, 0, 0, c.width, c.height);
+      const img = g.getImageData(0, 0, c.width, c.height), d = img.data, n = parseInt(hex.slice(1), 16);
+      for (let i = 0; i < d.length; i += 4) {
+        const v = Math.max(d[i], d[i+1], d[i+2]) / 255;
+        d[i] = (n >> 16) * v; d[i+1] = ((n >> 8) & 255) * v; d[i+2] = (n & 255) * v;
+      }
+      g.putImageData(img, 0, 0); src = c.toDataURL();
+    } catch {} // opened as a file: the browser blocks recoloring, so show the art as is
+    const out = new Image(); out.src = src; out.alt = ''; box.replaceWith(out);
+  };
+  im.src = /[\/\\]/.test(raw) ? raw : `assets/${raw}${raw.includes('.') ? '' : '.png'}`;
+}
+function drawGallery() {
+  const g = $('gallery'); g.innerHTML = rows.length ? '' : 'Open upgrades.csv to see your upgrades.';
+  rows.forEach((r, i) => {
+    const b = document.createElement('button');
+    b.className = r.evolves ? 'up evo' : 'up';
+    b.innerHTML = `<i></i><div><b>${esc(r.name || r.id)}</b><br><span>${esc(r.desc)}</span></div>`;
+    b.onclick = () => { cur = i; fill(r); listRows(); showGallery(false); };
+    g.appendChild(b);
+    gameIcon(b.querySelector('i'), r, RAR[(r.rarity || '').toLowerCase()] || RAR.common);
+  });
+}
+function showGallery(on) {
+  $('gallery').hidden = !on; document.querySelector('.layout').style.display = on ? 'none' : '';
+  $('btn-view').textContent = on ? 'Back to editor' : 'View all upgrades';
+  if (on) drawGallery();
+}
+$('btn-view').onclick = () => showGallery($('gallery').hidden);
+$('csv-file').addEventListener('change', () => setTimeout(() => showGallery(true), 100));
+</script>
+</body>
+</html>

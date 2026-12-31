@@ -1,7 +1,7 @@
 // render.js — Isometric World Renderer, Pruned Topological Sort, Sparse Sparkles, Glyph Atlas & Offscreen Alerts
 import { TILE, MAX_HEIGHT } from './data.js';
 import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
-import { RARITY } from './upgrades.js';
+import { RARITY, unitDef, boomPos } from './upgrades.js';
 import { earthCells } from './earth.js';
 
 // Palette built from your main color: your color plus a light tint
@@ -718,6 +718,8 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
         ctx.restore();
       } else {
         ART.drawUnit(ctx, u, def, p.x, p.y);
+        drawOrbits(ctx, data, state, u, def, p);
+        drawBooms(ctx, state, u, p);
         if (u.isBoss || u.hp < u.maxHp || u.oh > 0 || u.ups?.length || def.titan || def.flying) {
           const w = u.isBoss ? 52 : (def.r * 2 + 2), barH = u.isBoss ? 4.5 : 3, barX = p.x - w / 2;
           const hpY = p.y - (u.unitId === 'airship' ? def.sz * 1.06 : def.sz * (u.isBoss ? 0.72 : 0.95));
@@ -889,7 +891,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     }
     const ez = ef.x !== undefined ? getHeight(state, Math.floor(ef.x / TILE), Math.floor(ef.y / TILE)) : 0;
     const pt = isoPos(ef.x / TILE, ef.y / TILE, ez);
-    const pad = ef.type === 'ring' ? (ef.r || 2) * 32 : ef.type === 'beacon' ? 220 : ef.type === 'boom' ? ef.r * 48 + 90 : 90;
+    const pad = ef.type === 'ring' ? (ef.r || 2) * 32 : ef.type === 'beacon' ? 220 : ef.type === 'beam' ? 120 : ef.type === 'laser' ? 450 : ef.type === 'boom' ? ef.r * 48 + 90 : 90;
     if (pt.x < x0 - pad || pt.x > x1 + pad || pt.y < y0 - pad || pt.y > y1 + pad) continue;
 
     const isEcon = ef.type === 'rtxt' || (ef.type === 'text' && ECON_RE.test(ef.text));
@@ -901,6 +903,35 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       const wave = (p * 3) % 1;
       ctx.globalAlpha = (1 - wave) * (1 - p * 0.45) * 0.9;
       ART.drawIsoEllipse(ctx, ef.x / TILE, ef.y / TILE, 1.0 + wave * 5.4, null, '#fde047');
+    } else if (ef.type === 'beam') {
+      if (ez) ctx.translate(0, -ez * ELEV_PX);
+      const shrink = 1 - p * 0.45, w = (ef.w || 10) * shrink, h = ef.h || 85;
+      ctx.globalAlpha = (1 - p) * 0.45;
+      ctx.fillStyle = ef.color || '#38bdf8';
+      ctx.fillRect(Math.round(pt.x - w / 2), Math.round(pt.y - h), Math.max(1, Math.round(w)), h);
+      ctx.globalAlpha = (1 - p) * 0.85;
+      ctx.fillStyle = ef.core || '#e0f2fe';
+      ctx.fillRect(Math.round(pt.x - w * 0.22), Math.round(pt.y - h), Math.max(1, Math.round(w * 0.44)), h);
+      ctx.globalAlpha = (1 - p) * 0.75;
+      ART.drawIsoEllipse(ctx, ef.x / TILE, ef.y / TILE, 0.75 * (0.6 + 0.5 * p), null, ef.core || '#a5f3fc');
+    } else if (ef.type === 'laser') {
+      if (ez) ctx.translate(0, -ez * ELEV_PX);
+      const tx = pt.x, ty = pt.y - 10, sx = tx - 90, sy = ty - 420;
+      const dx = tx - sx, dy = ty - sy, len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len, ny = dx / len, wOut = 7 * (1 - p * 0.7), wIn = 2.5 * (1 - p * 0.7);
+      ctx.globalAlpha = (1 - p) * 0.78;
+      ctx.fillStyle = ef.color || '#a855f7';
+      ctx.beginPath();
+      ctx.moveTo(sx + nx * wOut, sy + ny * wOut); ctx.lineTo(tx + nx * wOut * 0.7, ty + ny * wOut * 0.7);
+      ctx.lineTo(tx - nx * wOut * 0.7, ty - ny * wOut * 0.7); ctx.lineTo(sx - nx * wOut, sy - ny * wOut);
+      ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = 1 - p;
+      ctx.fillStyle = ef.core || '#f5d0fe';
+      ctx.beginPath();
+      ctx.moveTo(sx + nx * wIn, sy + ny * wIn); ctx.lineTo(tx + nx * wIn * 0.6, ty + ny * wIn * 0.6);
+      ctx.lineTo(tx - nx * wIn * 0.6, ty - ny * wIn * 0.6); ctx.lineTo(sx - nx * wIn, sy - ny * wIn);
+      ctx.closePath(); ctx.fill();
+      ART.drawIsoEllipse(ctx, ef.x / TILE, ef.y / TILE, 0.9 * (1 - p * 0.5), ef.core || '#f5d0fe', null);
     } else if (ef.type === 'ring') {
       if (ez) ctx.translate(0, -ez * ELEV_PX);
       if (ef.fill) {
@@ -957,6 +988,42 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
   }
 
   drawRallyPoints(ctx, data, state, cam, mouse, rally);
+
+  if (state.coop) {
+    const pc = getPartnerCam(state);
+    if (pc) {
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i < 36; i++) {
+        const a = (i / 36) * Math.PI * 2;
+        ctx[i ? 'lineTo' : 'moveTo'](pc.x + Math.cos(a) * 250, pc.y + Math.sin(a) * 250);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(167, 139, 250, 0.30)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(167, 139, 250, 0.55)';
+      ctx.lineWidth = 2 / cam.zoom;
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const pg of state.pings || []) {
+      const col = pg.owner === state.myId ? '#38bdf8' : '#a78bfa';
+      const pz = getHeight(state, Math.floor(pg.x / TILE), Math.floor(pg.y / TILE));
+      const pFrac = pg.t / pg.dur, wave = (pg.t * 1.8) % 1, fade = Math.min(1, (1 - pFrac) * 2.5);
+      const pt = isoPos(pg.x / TILE, pg.y / TILE, pz);
+      ctx.save();
+      if (pz) ctx.translate(0, -pz * ELEV_PX);
+      ctx.globalAlpha = (1 - wave) * fade * 0.9;
+      ART.drawIsoEllipse(ctx, pg.x / TILE, pg.y / TILE, 0.8 + wave * 2.4, null, col);
+      ctx.globalAlpha = fade;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(pt.x, pt.y - 12); ctx.lineTo(pt.x + 6, pt.y - 6);
+      ctx.lineTo(pt.x, pt.y); ctx.lineTo(pt.x - 6, pt.y - 6);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+  }
 
   if (mouse.dragging && mouse.dragStart) {
     const x = Math.min(mouse.dragStart.ix, mouse.ix), y = Math.min(mouse.dragStart.iy, mouse.iy);
@@ -1025,6 +1092,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
   }
 
   drawCrystalAlerts(ctx, state, cam, viewW, viewH);
+  drawCoopIndicators(ctx, state, cam, viewW, viewH);
 
   if (paused) {
     ctx.fillStyle = 'rgba(10,17,22,0.82)'; const py = 18 + (window.TOP_INSET || 0);
@@ -1130,4 +1198,126 @@ function drawCrystalAlerts(ctx, state, cam, viewW, viewH) {
     ctx.fillText('!', x, y + 8);
     ctx.restore();
   }
+}
+let partnerCam = { state: null, x: 0, y: 0, t: 0 };
+function getPartnerCam(state) {
+  if (!state.coop) return null;
+  const partnerId = state.myId === 1 ? 2 : 1, pv = state.views?.[partnerId];
+  if (!pv || !(pv.w > 0) || !(pv.h > 0)) return null;
+  const tx = pv.x + pv.w / 2, ty = pv.y + pv.h / 2, now = performance.now();
+  if (partnerCam.state !== state) {
+    partnerCam = { state, x: tx, y: ty, t: now };
+  } else {
+    const dt = Math.min(0.1, Math.max(0, (now - partnerCam.t) / 1000));
+    partnerCam.t = now;
+    const k = 1 - Math.exp(-dt * 10);
+    partnerCam.x += (tx - partnerCam.x) * k;
+    partnerCam.y += (ty - partnerCam.y) * k;
+  }
+  return { id: partnerId, x: partnerCam.x, y: partnerCam.y };
+}
+
+function drawCoopIndicators(ctx, state, cam, viewW, viewH) {
+  if (!state.coop) return;
+  const now = performance.now(), top = (window.TOP_INSET || 0) + 48, bottom = viewH - (viewH > 500 ? 190 : 80);
+  const cx = viewW / 2, cy = (top + bottom) / 2;
+  const shape = (pts) => {
+    ctx.beginPath(); pts.forEach(([px, py], i) => i ? ctx.lineTo(px, py) : ctx.moveTo(px, py));
+    ctx.closePath(); ctx.fill();
+  };
+
+  const pc = getPartnerCam(state);
+  if (pc) {
+    const label = `P${pc.id}`;
+    const sx = (pc.x - cam.x) * cam.zoom, sy = (pc.y - cam.y) * cam.zoom;
+    ctx.save();
+    if (sx >= 0 && sx <= viewW && sy >= 0 && sy <= viewH) {
+      ctx.fillStyle = 'rgba(18, 28, 36, 0.88)';
+      ctx.fillRect(Math.round(sx - 16), Math.round(sy - 11), 32, 22);
+      ctx.strokeStyle = '#a78bfa'; ctx.lineWidth = 2;
+      ctx.strokeRect(Math.round(sx - 16), Math.round(sy - 11), 32, 22);
+      ctx.fillStyle = '#ddd6fe'; ctx.font = 'bold 12px "Quantico", monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(label, Math.round(sx), Math.round(sy + 1));
+    } else {
+      const dx = sx - cx, dy = sy - cy;
+      const k = Math.min((cx - 48) / Math.max(1, Math.abs(dx)), (bottom - top) / 2 / Math.max(1, Math.abs(dy)));
+      const x = cx + dx * k, y = cy + dy * k, a = Math.atan2(dy, dx);
+      const at = (ang, r) => [x + Math.cos(ang) * r, y + Math.sin(ang) * r];
+      ctx.fillStyle = '#a78bfa';
+      shape(Array.from({ length: 24 }, (_, i) => at(i / 24 * Math.PI * 2, 15)));
+      shape([at(a, 28), at(a - 0.42, 19), at(a + 0.42, 19)]);
+      ctx.fillStyle = '#091015'; ctx.font = 'bold 13px "Quantico", monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(label, x, y + 1);
+    }
+    ctx.restore();
+  }
+
+  for (const pg of state.pings || []) {
+    if (pg.owner === state.myId) continue;
+    const pz = getHeight(state, Math.floor(pg.x / TILE), Math.floor(pg.y / TILE));
+    const pt = isoPos(pg.x / TILE, pg.y / TILE, pz);
+    const sx = (pt.x - cam.x) * cam.zoom, sy = (pt.y - cam.y) * cam.zoom;
+    if (sx >= 0 && sx <= viewW && sy >= 0 && sy <= viewH) continue;
+    const dx = sx - cx, dy = sy - cy;
+    const k = Math.min((cx - 48) / Math.max(1, Math.abs(dx)), (bottom - top) / 2 / Math.max(1, Math.abs(dy)));
+    const x = cx + dx * k, y = cy + dy * k, a = Math.atan2(dy, dx), pulse = 1 + Math.sin(now / 110) * 0.08;
+    const at = (ang, r) => [x + Math.cos(ang) * r * pulse, y + Math.sin(ang) * r * pulse];
+    ctx.save();
+    ctx.fillStyle = '#a78bfa';
+    shape(Array.from({ length: 28 }, (_, i) => at(i / 28 * Math.PI * 2, 18)));
+    shape([at(a, 36), at(a - 0.4, 23), at(a + 0.4, 23)]);
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 24px "Quantico", monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText('!', x, y + 8);
+    ctx.restore();
+  }
+}
+
+function drawOrbits(ctx, data, state, u, def, p) {
+  const up = unitDef(data, u) || def;
+  const t = performance.now() / 1000, clock = state.pvpMode === 'guest' ? t : state.orbClock || 0;
+  ctx.save();
+  if (up.evolved) { // gold sparkle
+    ctx.fillStyle = '#f5c451'; ctx.globalAlpha = 0.5 + 0.5 * Math.sin(t * 6 + u.walkPhase);
+    ctx.fillRect(p.x + def.r - 1, p.y - def.sz * 0.8, 3, 9); ctx.fillRect(p.x + def.r - 4, p.y - def.sz * 0.8 + 3, 9, 3);
+  }
+  const home = isoPos(u.x / TILE, u.y / TILE);
+  (up._orbits || []).forEach((o, r) => {
+    const color = o.color === 'random' ? `hsl(${(t * 120 + r * 90) % 360},90%,65%)` : o.color;
+    const spin = clock * (r % 2 ? -3 : 3), s = o.size / 10; // every other ring spins backwards
+    for (let i = 0; i < o.n; i++) for (let k = o.burn ? 4 : 0; k >= 0; k--) {
+      const a = spin + i * Math.PI * 2 / o.n - k * 0.16 * (r % 2 ? -1 : 1);
+      const q = isoPos((u.x + Math.cos(a) * o.rad) / TILE, (u.y + Math.sin(a) * o.rad) / TILE);
+      const x = p.x + q.x - home.x, y = p.y - 10 + q.y - home.y;
+      ctx.globalAlpha = 1 - k * 0.2; ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(x, y, (5 - k * 0.7) * s, 0, Math.PI * 2); ctx.fill();
+      if (!k) { ctx.fillStyle = '#fff'; ctx.fillRect(x - 1, y - 1, 2, 2); }
+    }
+  });
+  ctx.restore();
+}
+
+function drawBooms(ctx, state, u, p) {
+  if (!state.booms?.length) return;
+  const now = state.pvpMode === 'guest' ? performance.now() / 1000 : state.orbClock || 0;
+  const home = isoPos(u.x / TILE, u.y / TILE);
+  ctx.save();
+  for (const b of state.booms) {
+    if (b.uid !== u.id || now - b.born >= 1.1) continue;
+    const w = boomPos(b, u, now), q = isoPos(w.x / TILE, w.y / TILE);
+    const x = p.x + q.x - home.x, y = p.y - 10 + q.y - home.y, s = b.o.size / 2;
+    ctx.fillStyle = b.o.color === 'random' ? `hsl(${(now * 200) % 360},90%,65%)` : b.o.color;
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const ang = k * Math.PI / 3;
+      const hx = x + Math.cos(ang) * s, hy = y + Math.sin(ang) * s;
+      if (k) ctx.lineTo(hx, hy); else ctx.moveTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  if (state.pvpMode === 'guest') state.booms = state.booms.filter(b => now - b.born < 1.1);
 }
