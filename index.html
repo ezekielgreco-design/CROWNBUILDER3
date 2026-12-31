@@ -10,8 +10,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Jersey+10&family=Quantico:wght@400;700&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg:#091015; --panel:#121c24; --p2:#192731; --bd:#344e5c; --bd-hi:#4d7082;
-    --txt:#eef6f2; --mut:#8ea8a1; --gold:#f5c451; --blue:#5eead4; --red:#fb7185;
+    --bg:#070B14; --panel:#0E1424; --p2:#141D33; --bd:#253457; --bd-hi:#3A5285;
+    --txt:#eef6f2; --mut:#8FA3C7; --gold:#f5c451; --blue:#5eead4; --red:#fb7185;
     --grn:#4ade80; --pur:#c4b5fd; --cyn:#67e8f9;
     --px-head:'Jersey 10', monospace;
     --px-body:'Quantico', monospace;
@@ -33,7 +33,7 @@
   #topbar .pill, #topbar .btn, #topbar strong { pointer-events:auto; }
   #topbar .btn.mode { opacity:0.55; }
   #topbar .btn.mode:hover { opacity:1; }
-  #topbar .btn.mode.selected { opacity:1; background:var(--gold); border-color:#fff; color:#091015; }
+  #topbar .btn.mode.selected { opacity:1; background:var(--gold); border-color:#fff; color:#070B14; }
   #topbar .btn.mode.selected::before { content:"▶ "; }
   #audio-menu { position:relative; pointer-events:auto; }
   #audio-panel {
@@ -71,7 +71,7 @@
   }
   #tier-toast {
     display:none; text-align:center;
-    background:rgba(14,23,29,0.92); border:3px solid var(--red); padding:7px 20px;
+    background:rgba(14,20,36,0.92); border:3px solid var(--red); padding:7px 20px;
     font-family:'Silkscreen', var(--px-head); font-size:16px; letter-spacing:0.04em; color:#fff;
     box-shadow:4px 4px 0 rgba(0,0,0,0.8);
   }
@@ -83,13 +83,13 @@
     display:none; position:absolute; top:50%; left:50%;
     transform:translate(-50%,-50%) scale(var(--ui, 1)); transform-origin:center;
     pointer-events:none; z-index:30; text-align:center; width:max-content; max-width:90%;
-    background:rgba(14,23,29,0.92); border:3px solid #38bdf8; padding:7px 20px;
+    background:rgba(14,20,36,0.92); border:3px solid #38bdf8; padding:7px 20px;
     font-family:'Silkscreen', var(--px-head); font-size:16px; letter-spacing:0.04em; color:#e0f2fe;
     box-shadow:4px 4px 0 rgba(0,0,0,0.8);
   }
   #unit-hint {
     display:none; text-align:center; max-width:540px;
-    background:rgba(14,23,29,0.92); border:2px solid var(--cyn); padding:7px 14px;
+    background:rgba(14,20,36,0.92); border:2px solid var(--cyn); padding:7px 14px;
     font-family:var(--px-body); font-size:12px; font-weight:700; color:#e0f2fe;
     box-shadow:4px 4px 0 rgba(0,0,0,0.8);
   }
@@ -160,7 +160,7 @@
     box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), inset -2px -2px 0 rgba(0,0,0,0.55), 3px 3px 0 rgba(0,0,0,0.7);
   }
   #draw-bar-wrap {
-    width:100%; height:10px; flex-shrink:0; background:#091015; border:2px solid var(--bd); padding:1px; overflow:hidden;
+    width:100%; height:10px; flex-shrink:0; background:#070B14; border:2px solid var(--bd); padding:1px; overflow:hidden;
   }
   #draw-bar {
     height:100%; width:0%;
@@ -184,8 +184,8 @@
   }
   .chunky:hover { filter:brightness(1.12); }
   .chunky:active { transform:translateY(4px); box-shadow:inset 3px 3px 0 rgba(0,0,0,0.3), 0 2px 0 var(--edge); }
-  #b-reroll { --edge:#6b4a0c; background:var(--gold); border-color:#fff3c4; color:#2b1d03; }
-  #b-shop-close { --edge:#8f2438; background:var(--red); border-color:#ffe4e6; color:#3b0610; }
+  
+  
 
   #hand-row {
     display:flex; gap:10px; align-items:flex-end; pointer-events:auto;
@@ -350,7 +350,7 @@
   .gem-pop {
     position:fixed; z-index:96; pointer-events:none; transform:translateX(-50%) scale(var(--ui, 1)); transform-origin:bottom center; white-space:nowrap;
     color:#fff; padding:4px 8px; font:15px 'Silkscreen', monospace;
-    text-shadow:1px 0 #091015, -1px 0 #091015, 0 1px #091015, 0 -1px #091015;
+    text-shadow:1px 0 #070B14, -1px 0 #070B14, 0 1px #070B14, 0 -1px #070B14;
     animation:gem-pop 1.85s linear forwards;
   }
   .gem-pop .res-icon { height:19px; vertical-align:-4px; }
@@ -438,6 +438,48 @@
   .perf .gem-stack i > *, .perf .gem-ghost > * { animation:none !important; filter:none !important; }
   .perf .card::after { animation:none !important; }
   .perf .card-motes { display:none !important; }
+  /* shop + gallery buttons: 10% bigger than .btn */
+  #b-reroll, #b-shop-close, #b-pile-close { font-size:16.5px; padding:3.3px 11px; }
+  #b-reroll { background:var(--gold); border-color:#fff3c4; color:#2b1d03; }
+  #b-shop-close, #b-pile-close { background:#FF5870; border-color:#ffe4e6; color:#3b0610; }
+  #b-reroll:hover, #b-shop-close:hover, #b-pile-close:hover { filter:brightness(1.12); }
+  /* gentle one-off wiggle when hovering the deck or graveyard */
+  @keyframes pile-wiggle { 0%, 100% { rotate:0deg; } 25% { rotate:-4deg; } 75% { rotate:4deg; } }
+  #graveyard-pile img, #deck-pile img { transform-origin:50% 80%; }
+  #graveyard-pile:hover img, #deck-pile:hover > div:last-child img { animation:pile-wiggle 1.2s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { #graveyard-pile:hover img, #deck-pile:hover > div:last-child img { animation:none; } }
+</style>
+<link href="https://fonts.googleapis.com/css2?family=Tomorrow:wght@400&display=swap" rel="stylesheet">
+<style>
+  /* card effect text */
+  .card .cdesc { font-family:'Tomorrow', var(--px-body); font-weight:400; }
+</style>
+<style>
+  /* effect text sits above the scanline overlay (z-index 6) */
+  .card.card .cdesc.cdesc { position:relative; z-index:7; }
+</style>
+<link href="https://fonts.googleapis.com/css2?family=Tomorrow:wght@600&display=swap" rel="stylesheet">
+<style>
+  /* thicker card effect text: 500 = medium, 600 = semibold, 700 = bold */
+  .card.card .cdesc.cdesc { font-family:'Tomorrow', var(--px-body); font-weight:600; }
+</style>
+<style>
+  /* jersey effect text, under the scanline overlay (z-index 6) */
+  .card.card .cdesc.cdesc { font-family:var(--px-head); font-weight:400; font-size:15px; line-height:1.05; position:relative; z-index:4; }
+</style>
+<style>
+  /* soften effect text only */
+  .card .cdesc > span { opacity:0.85; }
+</style>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600&display=swap" rel="stylesheet">
+<style>
+  /* card effect text: Chakra Petch SemiBold */
+  .card.card .cdesc.cdesc { font-family:'Chakra Petch', var(--px-body); font-weight:600; font-size:11.5px; line-height:1.18; }
+</style>
+<style>
+  /* top bar colors */
+  #topbar .pill:not(#pill-wave), #topbar .pill:not(#pill-wave) * { color:#fff !important; }
+  #topbar .btn.mode.selected { background:var(--cyn); }
 </style>
 </head>
 <body>
@@ -546,8 +588,8 @@
     <p style="margin:8px 0 0;color:var(--mut);font-size:12px">Bought slots stay empty until you Reroll (Space). Each timed draw lowers Reroll cost 1 step.</p>
     <div class="mrow" id="shop-row"></div>
     <div class="shop-actions">
-      <button class="chunky" id="b-reroll">Reroll (10g)</button>
-      <button class="chunky" id="b-shop-close">Close</button>
+      <button class="btn" id="b-reroll">Reroll (10g)</button>
+      <button class="btn" id="b-shop-close">Close</button>
     </div>
   </div>
 </div>

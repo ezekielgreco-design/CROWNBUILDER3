@@ -782,6 +782,26 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
         ART.drawIsoPoly(ctx, gx - 2, gy - 2, w + 4, h + 4, null, 'rgba(74,222,128,0.65)', 1.5);
       }
       ctx.restore();
+      if ((sc.adjGold || sc.adjDmg || sc.adjArmor || sc.adjSpawn) > 0) {
+        for (const ob of state.buildings) {
+          if (ob.owner !== state.myId) continue;
+          if (!(gx <= ob.gx + ob.w + 1 && gx + w - 1 >= ob.gx - 2 && gy <= ob.gy + ob.h + 1 && gy + h - 1 >= ob.gy - 2)) continue;
+          const oDef = getStructDef(data, ob.cardId), tags = [];
+          if (sc.adjGold > 0 && oDef?.bType === 'econ') tags.push(`+${Math.round(sc.adjGold * 100)}% Gold`);
+          if (sc.adjSpawn > 0 && oDef?.bType === 'barracks') tags.push(`+${Math.round(sc.adjSpawn * 100)}% Spawn`);
+          if (sc.adjDmg > 0 && (oDef?.bType === 'barracks' || oDef?.range > 0)) tags.push(`+${Math.round(sc.adjDmg * 100)}% DMG`);
+          if (sc.adjArmor > 0 && oDef?.bType === 'barracks') tags.push(`+${sc.adjArmor} Armor`);
+          if (!tags.length) continue;
+          const oz = getHeight(state, ob.gx, ob.gy), op = isoPos(ob.gx + ob.w / 2, ob.gy + ob.h / 2, oz);
+          ctx.save();
+          ctx.holdText?.(true);
+          ctx.font = 'bold 9px "Quantico", monospace'; ctx.textAlign = 'center';
+          ctx.fillStyle = '#060a0d'; ctx.fillText(tags.join(' '), Math.round(op.x + 1), Math.round(op.y - 31));
+          ctx.fillStyle = '#4ade80'; ctx.fillText(tags.join(' '), Math.round(op.x), Math.round(op.y - 32));
+          ctx.holdText?.(false);
+          ctx.restore();
+        }
+      }
     } else {
       const badUnit = c.kind === 'unit' && !data.UNITS[c.unit]?.flying && !findOpenSpot(state, mouse.wx, mouse.wy);
       const cb = c.kind === 'spell' ? getCardBuffs(data, state, state.myId, dragCard.id) : { dmg:0, rad:0 };
@@ -1039,13 +1059,13 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     const boxW = Math.ceil(ctx.measureText(txt).width) + 20, boxH = 24;
     const bx = Math.max(8, Math.min(viewW - boxW - 8, Math.round(rotHintPos.x - boxW / 2)));
     const by = Math.max(8, Math.min(viewH - boxH - 8, Math.round(rotHintPos.y)));
-    ctx.fillStyle = 'rgba(14, 23, 29, 0.94)'; ctx.fillRect(bx, by, boxW, boxH);
+    ctx.fillStyle = 'rgba(14, 20, 36, 0.94)'; ctx.fillRect(bx, by, boxW, boxH);
     ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 2; ctx.strokeRect(bx, by, boxW, boxH);
     ctx.fillStyle = '#e0f2fe'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
     ctx.fillText(txt, bx + boxW / 2, by + 16);
   }
 
-  if (state.time < 10 && !state.towerBonus?.[state.myId] && state.mapTowers?.length) {
+  if ((window.SHOW_TIPS !== false) && !state.towerBonus?.[state.myId] && state.mapTowers?.length) {
     const anchor = state.myId === 1 ? state.p1Start : state.p2Start;
     if (anchor) {
       let bestMt = null, bestD = Infinity;
@@ -1073,11 +1093,11 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
         const boxH = lines.length * lineH + 12;
         const bx = Math.max(8, Math.min(viewW - boxW - 8, Math.round(sx - boxW / 2)));
         const by = Math.max((window.TOP_INSET || 0) + 10, Math.min(viewH - boxH - 16, Math.round(sy - boxH)));
-        const alpha = state.time > 9 ? Math.max(0, 10 - state.time) : 1;
+        const alpha = Math.min(1, state.time * 1.5);
 
         ctx.save();
         ctx.globalAlpha = alpha;
-        ctx.fillStyle = 'rgba(14, 23, 29, 0.94)'; ctx.fillRect(bx, by, boxW, boxH);
+        ctx.fillStyle = 'rgba(14, 20, 36, 0.94)'; ctx.fillRect(bx, by, boxW, boxH);
         ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 2; ctx.strokeRect(bx, by, boxW, boxH);
         if ((mPt.y - cam.y) * cam.zoom > by + boxH + 4) {
           const px = Math.max(bx + 10, Math.min(bx + boxW - 10, Math.round(sx)));
@@ -1095,10 +1115,10 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
   drawCoopIndicators(ctx, state, cam, viewW, viewH);
 
   if (paused) {
-    ctx.fillStyle = 'rgba(10,17,22,0.82)'; const py = 18 + (window.TOP_INSET || 0);
+    ctx.fillStyle = 'rgba(14,20,36,0.90)'; const py = 18 + (window.TOP_INSET || 0);
     ctx.fillRect(viewW / 2 - 90, py, 180, 34);
-    ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 2; ctx.strokeRect(viewW / 2 - 90, py, 180, 34);
-    ctx.fillStyle = '#f5c451'; ctx.font = '22px "Jersey 10", monospace'; ctx.textAlign = 'center'; ctx.fillText('PAUSED', viewW / 2, py + 24);
+    ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 2; ctx.strokeRect(viewW / 2 - 90, py, 180, 34);
+    ctx.fillStyle = '#67e8f9'; ctx.font = '22px "Jersey 10", monospace'; ctx.textAlign = 'center'; ctx.fillText('PAUSED', viewW / 2, py + 24);
   }
   if (lastErr) {
     ctx.fillStyle = 'rgba(127,29,29,0.9)'; ctx.fillRect(16, 16 + (window.TOP_INSET || 0), 540, 28);
@@ -1232,7 +1252,7 @@ function drawCoopIndicators(ctx, state, cam, viewW, viewH) {
     const sx = (pc.x - cam.x) * cam.zoom, sy = (pc.y - cam.y) * cam.zoom;
     ctx.save();
     if (sx >= 0 && sx <= viewW && sy >= 0 && sy <= viewH) {
-      ctx.fillStyle = 'rgba(18, 28, 36, 0.88)';
+      ctx.fillStyle = 'rgba(14, 20, 36, 0.90)';
       ctx.fillRect(Math.round(sx - 16), Math.round(sy - 11), 32, 22);
       ctx.strokeStyle = '#a78bfa'; ctx.lineWidth = 2;
       ctx.strokeRect(Math.round(sx - 16), Math.round(sy - 11), 32, 22);

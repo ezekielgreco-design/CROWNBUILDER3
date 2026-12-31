@@ -2,7 +2,7 @@
 import { createGLContext } from './glcanvas.js';
 import { TILE, SOFT_HAND, DRAW_INT, RES_INFO, PROP_DEFS, loadGameData, parseSpellEffects } from './data.js';
 import {
-  FAITH_DMG_PER, getStructDef, getCardBuffs, getUnitTotemMult, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein, hasScaleDmg, scaleDmgLabel, unitGainMult, adjBldgs,
+  FAITH_DMG_PER, getStructDef, getCardBuffs, getUnitTotemMult, getHeight, isoPos, getBldgAt, getTowerAt, getPropAt, mineOnVein, isVein, hasScaleDmg, scaleDmgLabel, unitGainMult, adjBldgs,
   findOpenSpot, canPlace, demolishBuilding, initMatch, giveCardToHand, playHandCard, reorderHandCard, removeFromHand, isWorker,
   burnCardAtBldg, buyShopCard, rerollShopCards, getRerollCost, rollShop, shopPrice, addPing, addRing, sfxAt, stepSimulation
 } from './sim.js';
@@ -13,6 +13,9 @@ import { castEarth, moveEarth } from './earth.js';
 import { castGem, moveGem, bldgRates, isTroopSpawner, setRallyPoint } from './sim.js';
 import { isoToGridH, draw } from './render.js';
 
+for (const [k, v] of [['--bg','#070B14'],['--panel','#0E1424'],['--panel2','#141D33'],['--bd','#253457'],['--bd-hi','#3A5285'],['--mut','#8FA3C7']]) {
+  document.documentElement.style.setProperty(k, v);
+}
 const cvs = document.getElementById('game'), ctx = createGLContext(cvs) || cvs.getContext('2d');
 let ditherMode = 0;
 try { ditherMode = Number(localStorage.getItem('dither')) || 0; } catch {}
@@ -20,8 +23,9 @@ ctx.setDither?.(ditherMode);
 if (ctx?.dropTexture && window.ART?.setTextureDropper) window.ART.setTextureDropper(ctx.dropTexture);
 const sfxUI = (k) => { if (window.SFX) window.SFX.playUI(k); };
 
-const REF_W = 1788, REF_H = 1283;
-let uiScale = 1;
+const REF_W = 1625, REF_H = 1166;
+let uiScale = 1, baseScale = 1, uiMult = 1;
+try { const v = Number(localStorage.getItem('ui-scale')); if (v >= 0.6 && v <= 1.4) uiMult = v; } catch {}
 
 let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'defense';
 let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:2.1 }, speedMult = 1, paused = false;
@@ -67,11 +71,12 @@ function resizeCanvas() {
   const dpr = 1;
   cvs.style.imageRendering = Number.isInteger(window.devicePixelRatio) ? 'pixelated' : 'auto';
   viewW = wrap.clientWidth || 1200; viewH = wrap.clientHeight || 600;
-  const prevScale = uiScale;
-  uiScale = Math.max(0.45, Math.min(viewW / REF_W, viewH / REF_H));
+  const prevBase = baseScale;
+  baseScale = Math.max(0.45, Math.min(viewW / REF_W, viewH / REF_H));
+  uiScale = Math.max(0.35, baseScale * uiMult);
   document.documentElement.style.setProperty('--ui', uiScale.toFixed(4));
-  if (prevScale && uiScale !== prevScale) {
-    cam.zoom = Math.max(1.3 * uiScale, Math.min(3.8 * uiScale, cam.zoom * (uiScale / prevScale)));
+  if (prevBase && baseScale !== prevBase) {
+    cam.zoom = Math.max(1.3 * baseScale, Math.min(3.8 * baseScale, cam.zoom * (baseScale / prevBase)));
   }
   updateTopInset();
   const pw = Math.round(viewW * dpr), ph = Math.round(viewH * dpr);
@@ -118,21 +123,122 @@ function showTierToast(tier, dropped = false, crystalsLeft = 0) {
   }
 }
 
-function flyDrawAnim(cid) {
+let inFlightDraws = [], lastDrawAnimAt = 0, drawBurst = 0, lastDrawState = null, lastDrawLa = 0;
+
+function flyDrawAnim(cid, fast = false) {
   const c = data?.CARDS[cid]; if (!c || !state) return;
-  const side = document.getElementById('hud-side').getBoundingClientRect();
-  const rowEl = document.getElementById('hand-row').getBoundingClientRect();
-  const ps = state.p[state.myId], left = ps.hl || 0, right = ps.hand.length - left;
-  const mid = window.innerWidth / 2, toLeft = left >= right;
-  const tx = Math.max(6, Math.min(window.innerWidth - 150 * uiScale, toLeft ? mid - left * 150 * uiScale : mid + (right - 1) * 150 * uiScale));
-  const el = document.createElement('div');
-  el.className = 'fly-card';
-  el.innerHTML = `<div style="color:var(--cyn)">DRAW</div><div>${c.name}</div>`;
-  const sy = side.top - 30 * uiScale;
-  el.style.left = side.left + 'px'; el.style.top = sy + 'px';
-  document.body.appendChild(el);
-  requestAnimationFrame(() => { el.style.transform = `translate(${tx - side.left}px, ${rowEl.top - sy + 20 * uiScale}px) scale(${(0.95 * uiScale).toFixed(4)})`; el.style.opacity = '0.2'; });
-  setTimeout(() => el.remove(), 560);
+  const ps = state.p[state.myId];
+  if (lastDrawState !== state) { lastDrawState = state; lastDrawLa = ps.la || 0; }
+  const curLa = ps.la || 0;
+  const side = curLa !== lastDrawLa ? 'left' : 'right';
+  lastDrawLa = curLa;
+
+  const now = performance.now(), spd = fast ? 0.5 : 1;
+  drawBurst = (now - lastDrawAnimAt < 80) ? drawBurst + 1 : 0;
+  lastDrawAnimAt = now;
+  const delay = Math.round(drawBurst * 128 * spd), dur = Math.round(980 * spd);
+  const left = ps.hl || 0, right = ps.hand.length - left;
+  const flight = { id: cid, side, expires: now + delay + dur + 120, el: null };
+  inFlightDraws.push(flight);
+
+  const finish = (wrap) => {
+    const wr = wrap?.getBoundingClientRect();
+    wrap?.remove();
+    const idx = inFlightDraws.indexOf(flight);
+    if (idx !== -1) inFlightDraws.splice(idx, 1);
+    const el = flight.el;
+    if (!el) return;
+    el.style.visibility = '';
+    if (!wr || !el.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const er = el.getBoundingClientRect();
+    if (!(er.width > 0)) return;
+    const scale = uiScale || 1, ox = (wr.left - er.left) / scale, oy = (wr.top - er.top) / scale;
+    if (Math.hypot(ox, oy) < 2) return;
+    el.getAnimations?.().forEach(a => { if (a.id === 'land') a.cancel(); });
+    el.animate?.(
+      [{ transform:`translate(${ox.toFixed(1)}px,${oy.toFixed(1)}px)` }, { transform:'translate(0px,0px)' }],
+      { id:'land', duration:255, easing:'cubic-bezier(0.22, 1, 0.36, 1)', composite:'add' }
+    );
+  };
+
+  requestAnimationFrame(() => {
+    let wrap = null;
+    try {
+      const deckEl = document.getElementById('deck-pile');
+      const origin = (deckEl && deckEl.getBoundingClientRect().width > 0 ? deckEl : document.getElementById('hud-side')).getBoundingClientRect();
+      const rowEl = document.getElementById('hand-row').getBoundingClientRect();
+      const tr = flight.el ? flight.el.getBoundingClientRect() : null;
+      const sx = origin.left, sy = origin.top;
+      const dw = origin.width || 150 * uiScale, dh = origin.height || 210 * uiScale;
+      const mid = window.innerWidth / 2;
+      const tx = tr ? tr.left : Math.max(6, Math.min(window.innerWidth - dw, side === 'left' ? mid - left * dw : mid + (right - 1) * dw));
+      const ty = tr ? tr.top : rowEl.top;
+      const dx = tx - sx, dy = ty - sy;
+
+      wrap = document.createElement('div');
+      wrap.style.cssText = `position:fixed;left:${sx}px;top:${sy}px;width:${dw}px;height:${dh}px;z-index:60;pointer-events:none;perspective:900px;visibility:${delay ? 'hidden' : 'visible'}`;
+      const flipper = document.createElement('div');
+      flipper.style.cssText = 'position:relative;width:100%;height:100%;transform-style:preserve-3d';
+      const back = document.createElement('div');
+      back.style.cssText = 'position:absolute;inset:0;backface-visibility:hidden;transform:rotateY(0deg)';
+      back.innerHTML = `<img src="assets/cardback.png" alt="" style="width:100%;height:100%;display:block;object-fit:contain;image-rendering:pixelated;filter:drop-shadow(3px 5px 6px rgba(0,0,0,0.75))" onerror="this.style.display='none'">`;
+      const front = document.createElement('div');
+      front.style.cssText = 'position:absolute;inset:0;backface-visibility:hidden;transform:rotateY(180deg)';
+      const frontCard = buildCardEl(c, false);
+      frontCard.style.margin = '0';
+      frontCard.style.pointerEvents = 'none';
+      front.appendChild(frontCard);
+      flipper.append(back, front);
+      wrap.appendChild(flipper);
+      document.body.appendChild(wrap);
+
+      const fw = frontCard.offsetWidth || (dw / (uiScale || 1));
+      frontCard.style.transformOrigin = 'top left';
+      frontCard.style.transform = `scale(${(dw / fw).toFixed(4)})`;
+
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (still) {
+        if (delay) setTimeout(() => { if (wrap) wrap.style.visibility = 'visible'; }, delay);
+        wrap.animate([{ transform:`translate(${dx}px,${dy}px)`, opacity:0.9 }, { transform:`translate(${dx}px,${dy}px)`, opacity:1 }], { duration:180, delay, fill:'forwards' });
+        setTimeout(() => finish(wrap), delay + 196);
+      } else {
+        flipper.animate([
+          { transform:'rotateY(0deg) rotateZ(-5deg)', offset:0 },
+          { transform:'rotateY(16deg) rotateZ(-5deg)', offset:0.36 },
+          { transform:'rotateY(90deg) rotateZ(-2deg)', offset:0.58 },
+          { transform:'rotateY(180deg) rotateZ(0deg)', offset:0.78 },
+          { transform:'rotateY(180deg) rotateZ(0deg)', offset:1 }
+        ], { duration:dur, delay, easing:'ease-in-out', fill:'forwards' });
+
+        const t0 = performance.now() + delay;
+        const smooth = t => t * t * (3 - 2 * t);
+        const easeTravel = u => u < 0.30 ? 0.10 * smooth(u / 0.30) : (u < 0.74 ? 0.10 + 0.35 * smooth((u - 0.30) / 0.44) : 0.45 + 0.55 * smooth((u - 0.74) / 0.26));
+        let peeled = false, curTx = tx, curTy = ty;
+
+        const stepFlight = (nowT) => {
+          if (!wrap.isConnected) return;
+          if (nowT < t0) { requestAnimationFrame(stepFlight); return; }
+          if (!peeled) {
+            peeled = true;
+            wrap.style.visibility = 'visible';
+            deckEl?.lastElementChild?.animate?.([{ transform:'translateY(-10px)' }, { transform:'none' }], { duration:Math.round(280 * spd), easing:'ease-out' });
+          }
+          const liveTr = flight.el?.isConnected ? flight.el.getBoundingClientRect() : null;
+          if (liveTr && liveTr.width > 0) { curTx = liveTr.left; curTy = liveTr.top; }
+          const u = Math.min(1, (nowT - t0) / dur);
+          const e = easeTravel(u);
+          const arc = Math.sin(Math.pow(u, 0.85) * Math.PI) * 100 * uiScale;
+          const sc = 1 + Math.sin(u * Math.PI) * 0.14;
+          wrap.style.transform = `translate(${((curTx - sx) * e).toFixed(1)}px,${((curTy - sy) * e - arc).toFixed(1)}px) scale(${sc.toFixed(3)})`;
+          if (u < 1) requestAnimationFrame(stepFlight);
+          else finish(wrap);
+        };
+        requestAnimationFrame(stepFlight);
+      }
+    } catch {
+      finish(wrap);
+    }
+  });
 }
 
 function openChestModal(choices) {
@@ -172,10 +278,12 @@ const ui = {
   onDeckDirty: () => {
     if (!state) return;
     const ps = state.p[state.myId];
-    document.getElementById('u-deck').textContent = state.pvpMode === 'guest' ? (ps.drawCount ?? 15) : ps.drawPile.length;
+    const dc = state.pvpMode === 'guest' ? (ps.drawCount ?? 15) : ps.drawPile.length;
+    document.getElementById('u-deck').textContent = dc;
     document.getElementById('u-disc').textContent = state.pvpMode === 'guest' ? (ps.discCount ?? 0) : ps.discardPile.length;
+    renderDeckPile(dc);
   },
-  onDrawAnim: (cid) => flyDrawAnim(cid),
+  onDrawAnim: (cid, fast) => flyDrawAnim(cid, fast),
   onSfxUI: (k) => sfxUI(k),
   onTierUp: (tier, dropped, leftC) => {
     if (state?.coop && state.pvpMode === 'host') state.netEvents.push({ t:'tier', a:[tier, dropped, leftC] });
@@ -267,7 +375,7 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
 
   worldSz = window.ART.getWorldSize(state.cols, state.rows);
   needResize = true;
-  resizeCanvas(); cam.zoom = 2.1 * uiScale;
+  resizeCanvas(); cam.zoom = 2.1 * baseScale;
   const anchor = state.myId === 1 || state.coop ? state.p1Start : state.p2Start;
   const p0 = isoPos(anchor.gx + 2, anchor.gy + 2, getHeight(state, anchor.gx + 2, anchor.gy + 2));
   cam.x = p0.x - (viewW / cam.zoom) * (state.myId === 1 ? 0.35 : 0.65);
@@ -372,16 +480,134 @@ function handWidth(hr) {
 }
 const handMid = hr => Math.max(0, handWidth(hr) - hr.clientWidth) / 2;
 
+const hudSideEl = document.getElementById('hud-side');
+const barWrapEl = document.getElementById('draw-bar-wrap');
+const barEl = document.getElementById('draw-bar');
+const shopBtnEl = document.getElementById('b-shop');
+if (hudSideEl && barWrapEl) {
+  const oldHc = document.getElementById('u-hc'), oldDeck = document.getElementById('u-deck'), oldDisc = document.getElementById('u-disc');
+  const hideTag = (ref) => {
+    let node = ref;
+    while (node && node.parentElement && !node.parentElement.contains(barWrapEl) && (!shopBtnEl || !node.parentElement.contains(shopBtnEl))) {
+      node = node.parentElement;
+    }
+    if (node && node !== barWrapEl && !node.contains(barWrapEl) && (!shopBtnEl || (node !== shopBtnEl && !node.contains(shopBtnEl)))) {
+      node.style.display = 'none';
+    }
+  };
+  hideTag(oldHc); hideTag(oldDeck); hideTag(oldDisc);
+  for (const ch of [...barWrapEl.parentElement.childNodes]) {
+    if (ch.nodeType === 3 && ch.textContent.trim()) ch.textContent = '';
+  }
+  if (oldDisc) oldDisc.removeAttribute('id');
+
+  const chargeRow = document.createElement('div');
+  chargeRow.style.cssText = 'display:flex;align-items:center;gap:8px;width:100%';
+  barWrapEl.parentElement.insertBefore(chargeRow, barWrapEl);
+  chargeRow.appendChild(barWrapEl);
+  barWrapEl.style.flex = '1';
+  barWrapEl.style.height = '16px';
+  barWrapEl.style.minHeight = '16px';
+  if (barEl) barEl.style.height = '100%';
+
+  if (oldDisc) oldDisc.setAttribute('data-old-disc', '1');
+}
+
 const handRow = document.getElementById('hand-row');
 handRow.style.scrollbarWidth = 'none';
+const handPanStyle = document.createElement('style');
+handPanStyle.textContent = '#hand-row .card{translate:calc(var(--ci, 0) * var(--bunch, 0px)) 0px}';
+document.head.appendChild(handPanStyle);
+
+const deckPile = document.createElement('div');
+deckPile.id = 'deck-pile';
+deckPile.style.cssText = 'position:fixed;right:16px;bottom:0px;width:150px;height:210px;z-index:5;pointer-events:none;transform:scale(var(--ui, 1)) translateY(26%);transform-origin:bottom right;display:none';
+document.body.appendChild(deckPile);
+const hudEl = document.getElementById('hud-float') || handRow;
+const hudZ = parseInt(getComputedStyle(hudEl).zIndex);
+if (!Number.isFinite(hudZ) || hudZ <= 5) hudEl.style.zIndex = '15';
+deckPile.style.zIndex = String(Math.max(1, (Number.isFinite(hudZ) && hudZ > 5 ? hudZ : 15) - 1));
+
+const gy = document.createElement('div');
+gy.id = 'graveyard-pile';
+gy.title = 'Discard Pile (Graveyard)';
+gy.style.cssText = 'position:fixed;right:calc(16px + (var(--deck-w, 150px) - 49px) / 2 * var(--ui, 1));bottom:calc((var(--deck-h, 210px) * 0.74 + 62px) * var(--ui, 1));width:49px;height:49px;pointer-events:auto;cursor:pointer;transform:scale(var(--ui, 1));transform-origin:bottom right;display:flex;align-items:center;justify-content:center';
+gy.innerHTML = `<img src="assets/graveyard.png" alt="Graveyard" style="width:100%;height:100%;display:block;object-fit:contain;image-rendering:auto;filter:drop-shadow(3px 3px 0 rgba(0,0,0,0.75))" onerror="this.style.display='none'"><span id="u-disc" style="position:absolute;left:50%;top:-38px;transform:translateX(-50%);background:rgba(9,14,26,0.94);border:2px solid var(--bd-hi);padding:2px 9px;color:var(--cyn);font:700 13px 'Quantico',monospace;white-space:nowrap;box-shadow:3px 3px 0 rgba(0,0,0,0.75)">0</span>`;
+document.body.appendChild(gy);
+gy.style.zIndex = deckPile.style.zIndex;
+
+let lastDeckSig = '';
+function renderDeckPile(count) {
+  if (!state) { deckPile.style.display = 'none'; return; }
+  const sample = handRow.querySelector('.card:not(.empty-slot)');
+  const w = sample?.offsetWidth || parseFloat(deckPile.style.width) || 150;
+  const h = sample?.offsetHeight || parseFloat(deckPile.style.height) || 210;
+  const layers = count <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil(count / 4)));
+  const sig = `${count}|${layers}|${w}|${h}`;
+  if (sig === lastDeckSig) return;
+  lastDeckSig = sig;
+  deckPile.style.width = `${w}px`;
+  deckPile.style.height = `${h}px`;
+  document.documentElement.style.setProperty('--deck-w', `${w}px`);
+  document.documentElement.style.setProperty('--deck-h', `${h}px`);
+  deckPile.style.display = 'block';
+  const badgeTop = -(Math.max(0, layers - 1) * 3 + 38);
+  const badge = `<div style="z-index:2;position:absolute;left:50%;top:${badgeTop}px;transform:translateX(-50%);background:rgba(9,14,26,0.94);border:2px solid var(--bd-hi);padding:2px 9px;color:var(--cyn);font:700 13px 'Quantico',monospace;white-space:nowrap;box-shadow:3px 3px 0 rgba(0,0,0,0.75)">${count}</div>`;
+  if (layers === 0) {
+    deckPile.innerHTML = `${badge}<div style="position:absolute;inset:0;transform:translate(calc(var(--drag-x, 0px) * 0.32), calc(var(--drag-y, 0px) * 0.32)) rotate(calc(var(--lean, 0deg) * 0.25));border:2px dashed var(--bd);background:rgba(9,14,26,0.55);display:flex;align-items:flex-start;justify-content:center;padding-top:26px;color:var(--mut);font:700 13px 'Quantico',monospace">EMPTY</div>`;
+    return;
+  }
+  let html = badge;
+  for (let i = layers - 1; i >= 0; i--) {
+    const off = i * 3, p = (layers - 1 - i) * 0.24;
+    html += `<div style="position:absolute;inset:0;transform-origin:bottom right;transform:translate(calc(${-off}px + var(--drag-x, 0px) * 0.32 / var(--ui, 1) + var(--drag-x, 0px) * ${p.toFixed(2)}),calc(${-off}px + var(--drag-y, 0px) * 0.32 / var(--ui, 1) + var(--drag-y, 0px) * ${p.toFixed(2)})) rotate(calc(var(--lean, 0deg) * ${(0.25 + p * 0.9).toFixed(2)}));background:transparent;pointer-events:none">
+      <img src="assets/cardback.png" alt="Deck" style="width:100%;height:100%;display:block;object-fit:contain;image-rendering:pixelated;filter:drop-shadow(3px 3px 0 rgba(0,0,0,0.75))" onerror="this.style.display='none';this.parentElement.style.border='2px solid var(--bd-hi)';this.parentElement.style.background='#0E1424'">
+    </div>`;
+  }
+  deckPile.innerHTML = html;
+}
+// ---- deck / graveyard gallery ----
+const pileModal = document.createElement('div');
+pileModal.id = 'pile-modal';
+pileModal.style.cssText = 'position:fixed;inset:0;background:rgba(6,10,14,0.84);display:none;align-items:center;justify-content:center;z-index:98';
+pileModal.innerHTML = `<div class="mbox" style="width:calc(90vw / var(--ui, 1));max-width:900px"><h2 style="margin:0 0 10px"></h2><div style="display:flex;flex-wrap:wrap;gap:14px;justify-content:center;max-height:calc(68vh / var(--ui, 1));overflow-y:auto;padding:14px"></div><button type="button" class="btn" id="b-pile-close" style="margin-top:12px">Close</button></div>`;
+document.body.appendChild(pileModal);
+const closePile = () => { pileModal.style.display = 'none'; };
+pileModal.querySelector('button').onclick = closePile;
+pileModal.addEventListener('contextmenu', e => { e.preventDefault(); closePile(); });
+
+function openPile(which) {
+  if (!state) return;
+  const ps = state.p[state.myId], guest = state.pvpMode === 'guest', isDeck = which === 'deck';
+  const ids = isDeck ? (guest ? ps.viewDraw : ps.drawPile) : (guest ? ps.viewDisc : ps.discardPile);
+  const cards = (ids || []).map(id => data.CARDS[id]).filter(Boolean);
+  if (isDeck) cards.sort((a, b) => a.name.localeCompare(b.name)); // never reveals draw order
+  else cards.reverse(); // newest discard first
+  pileModal.querySelector('h2').textContent = `${isDeck ? 'Deck' : 'Graveyard'} (${cards.length})`;
+  const grid = pileModal.querySelector('h2').nextElementSibling;
+  grid.innerHTML = '';
+  for (const c of cards) {
+    const el = buildCardEl(c, false);
+    el.style.cursor = 'default';
+    grid.appendChild(el);
+  }
+  if (!cards.length) grid.textContent = 'No cards here yet.';
+  pileModal.style.display = 'flex';
+  grid.scrollTop = 0;
+}
+deckPile.style.pointerEvents = 'auto';
+deckPile.style.cursor = 'pointer';
+deckPile.addEventListener('click', () => openPile('deck'));
+gy.addEventListener('click', () => openPile('graveyard'));
+for (const el of [deckPile, gy]) el.addEventListener('contextmenu', e => { e.preventDefault(); closePile(); });
 handRow.addEventListener('wheel', e => {
   if (handWidth(handRow) <= handRow.clientWidth + 1) return;
   e.preventDefault();
   handRow.scrollLeft += e.deltaX + e.deltaY;
 }, { passive: false });
-function layoutHand(recentre = false) {
+function layoutHand(recentre = false, fromMid = null) {
   const hr = document.getElementById('hand-row'), ps = state.p[state.myId], count = ps.hand.length;
-  if (handAnchor.state !== state) handAnchor = { state, count:0, bias:0 };
+  if (handAnchor.state !== state) handAnchor = { state, count, bias: count / 2 - (ps.hl || 0) };
   if (count < handAnchor.count) handAnchor.bias = count / 2 - (ps.hl || 0);
   handAnchor.count = count;
   const cards = [...hr.children];
@@ -391,10 +617,20 @@ function layoutHand(recentre = false) {
     cards[0].style.marginLeft = `${(half - left) * 164}px`;
     cards[cards.length - 1].style.marginRight = `${(half - right) * 164}px`;
   }
+  if (!cards.some(el => el.classList.contains('out'))) {
+    const right = cards.length ? (cards.length - ((ps.hl || 0) + handAnchor.bias)) : 0;
+    const availRight = (viewW / uiScale) / 2 - 24;
+    const nextPrefLeft = ((right + 1) * 164 - 14) > availRight;
+    if (ps.preferLeft !== nextPrefLeft) {
+      ps.preferLeft = nextPrefLeft;
+      if (state.pvpMode === 'guest') window.NET?.send({ type:'HAND_PREF', left: nextPrefLeft });
+    }
+  }
   const over = handWidth(hr) > hr.clientWidth + 1;
   hr.style.pointerEvents = over ? 'auto' : 'none';
   hr.style.overflow = over ? '' : 'visible';
   if (recentre && over) hr.scrollLeft = handMid(hr);
+  else if (fromMid !== null && over) hr.scrollLeft = handMid(hr) + fromMid;
   glideHand(hr, cards, ps.hand);
 }
 
@@ -440,6 +676,7 @@ function renderHUD() {
   const ds = state.pvpMode === 'guest' ? (ps.discCount ?? 0) : ps.discardPile.length;
   document.getElementById('u-deck').textContent = dc;
   document.getElementById('u-disc').textContent = ds;
+  renderDeckPile(dc);
   document.getElementById('shop-gold').textContent = `(${Math.floor(state.gold[state.myId])}g)`;
 
   const rCost = getRerollCost(ps);
@@ -451,6 +688,7 @@ function renderHUD() {
     const c = data.CARDS[id]; if (!c) return;
     const div = buildCardEl(c, false);
     div.dataset.uid = id;
+    div.style.setProperty('--ci', (idx - (ps.hand.length - 1) / 2).toFixed(2));
     div.oncontextmenu = (e) => e.preventDefault();
     div.onmousedown = (e) => {
       if (e.button !== 0 || shopOpen || chestOpen) return;
@@ -462,10 +700,18 @@ function renderHUD() {
     };
     hr.appendChild(div);
   });
-  layoutHand();
-  if (dragCard?.started && hr.children[dragCard.curIdx]) (dragCard.el = hr.children[dragCard.curIdx]).classList.add('src');
-  if (dragCard?.started) dragCard.el.classList.toggle('out', dragCard.mode === 'play');
-  hr.scrollLeft = handMid(hr) + fromMid;
+  layoutHand(false, fromMid);
+  const drawNow = performance.now();
+  inFlightDraws = inFlightDraws.filter(f => drawNow < f.expires);
+  const hiddenDrawEls = new Set();
+  for (const f of inFlightDraws) {
+    const cards = [...hr.children];
+    const search = f.side === 'left' ? cards : [...cards].reverse();
+    const match = search.find(el => el.dataset.uid === f.id && !hiddenDrawEls.has(el));
+    if (match) { hiddenDrawEls.add(match); match.style.visibility = 'hidden'; f.el = match; }
+  }
+  if (dragCard?.started && !dragCard._playing && hr.children[dragCard.curIdx]) (dragCard.el = hr.children[dragCard.curIdx]).classList.add('src');
+  if (dragCard?.started && !dragCard._playing) dragCard.el.classList.toggle('out', dragCard.mode === 'play');
 
   ps.shop.forEach((id, idx) => {
     if (!id || !data.CARDS[id]) {
@@ -860,16 +1106,19 @@ function showTooltip(e) {
     tip.style.top = Math.max(8, top) + 'px';
     return;
   }
-  const pill = e.target?.closest?.('#topbar [data-tip]');
+  const pill = e.target?.closest?.('#topbar [data-tip], #topbar [data-res-key]');
   if (pill && !dragCard && !shopOpen && !chestOpen) {
     hoveredFriendly = false; showUnitHoverHint = false;
+    hoveredPill = pill;
+    if (pill.dataset.resKey) completeTutStep(4);
     tip.style.display = 'block';
-    tip.innerHTML = pill.dataset.tip;
+    tip.innerHTML = pillTooltipHtml(pill);
     const tr = tip.getBoundingClientRect();
     tip.style.left = Math.min(window.innerWidth - tr.width - 8, Math.max(8, e.clientX + 10 * uiScale)) + 'px';
     tip.style.top = Math.min(window.innerHeight - tr.height - 8, e.clientY + 18 * uiScale) + 'px';
     return;
   }
+  hoveredPill = null;
   if (!state || e.target !== cvs || dragCard || mouse.dragging || rightDrag?.moved || shopOpen || chestOpen) {
     hoveredFriendly = false; showUnitHoverHint = false;
     tip.style.display = 'none';
@@ -893,7 +1142,7 @@ function showTooltip(e) {
     if (hovU.owner === state.myId) {
       if (!hoveredFriendly) {
         hoveredFriendly = true;
-        showUnitHoverHint = unitHoverHintCount < 5;
+        showUnitHoverHint = tipsEnabled && unitHoverHintCount < 5;
         if (showUnitHoverHint) unitHoverHintCount++;
       }
     } else {
@@ -936,13 +1185,14 @@ function showTooltip(e) {
     if (def.empowerarrows > 0 || def.empowerarrows === true) tags.push(`<span style="color:var(--grn)">Empower Arrows +${def.empowerarrows === true ? 20 : Math.round(def.empowerarrows)}</span>`);
     if (def.flying) tags.push('<span style="color:var(--cyn)">Flying</span>');
     if (hovU.unitId === 'blacksmith' || String(hovU.unitId).replace(/[_\s-]/g, '').toLowerCase() === 'dwarfknight') tags.push('<span style="color:var(--gold)">Repairs & +50 SHD</span>');
-    if (hovU.order?.type === 'patrol') tags.push('<span style="color:var(--cyn)">Patrolling</span>');
+    if (hovU.order?.type === 'patrol') tags.push('<span style="color:var(--cyn)">Patrolling (+25 SHD)</span>');
+    if (!def.flying && getHeight(state, Math.floor(hovU.x / TILE), Math.floor(hovU.y / TILE)) > 2) tags.push('<span style="color:var(--gold)">High Ground (+10% DMG/lvl)</span>');
     if (hovU.bannerTimer > 0) tags.push('<span style="color:var(--gold)">Banner!</span>');
     if (hovU.rallyTimer > 0) tags.push('<span style="color:var(--gold)">Rallied +15% Spd</span>');
     if (hovU.charmTimer > 0) tags.push('<span style="color:var(--pur)">Charmed</span>');
     if (hovU.burnTimer > 0) tags.push('<span style="color:#fb923c">Burning</span>');
     if (hovU.slowTimer > 0) tags.push('<span style="color:var(--cyn)">Frozen Solid</span>');
-    if (hovU.inWater) tags.push('<span style="color:var(--cyn)">Water -50% Spd</span>');
+    if (hovU.inWater) tags.push('<span style="color:var(--cyn)">Water (-50% Spd • Puts out Fire • Conducts Lightning)</span>');
     else if (hovU.onRoad) tags.push('<span style="color:#d6b37c">Road +12% Spd</span>');
     const ohStr = hovU.oh > 0 ? ` <span style="color:var(--cyn)">(+${Math.ceil(hovU.oh)} SHD)</span>` : '';
     const controlHint = (hovU.owner === state.myId && showUnitHoverHint)
@@ -980,6 +1230,11 @@ function showTooltip(e) {
     const pd = PROP_DEFS[pr.pk] || { name:'Terrain Prop' };
     const yStr = pr.lumber > 0 ? `<span style="color:#a3e635">+${pr.lumber} Lumber</span>` : `<span style="color:#cbd5e1">+${pr.stone} Stone</span>`;
     placeTip(`<b>${pd.name}</b> — <span style="color:var(--gold)">Destructible</span><br>HP: <b>${Math.ceil(pr.hp)}/${pr.maxHp}</b>${pr.armor ? ` • Armor: <b>${pr.armor}</b>` : ''}<br>Yield: ${yStr}<br><span style="color:var(--mut);font-size:11px">Select units &amp; left-click to harvest.</span>`);
+    return;
+  }
+
+  if (mouse.gx >= 0 && mouse.gx < state.cols && mouse.gy >= 0 && mouse.gy < state.rows && isVein(state, mouse.gx, mouse.gy)) {
+    placeTip(`<b>Gold Vein</b><br><span style="color:var(--gold)">Place a Mine here for 100% Gold yield (50% off-vein).</span>`);
     return;
   }
 
@@ -1045,8 +1300,13 @@ cvs.addEventListener('wheel', e => {
   if (!state) return;
   e.preventDefault(); updateCoords(e);
   const ixB = mouse.ix, iyB = mouse.iy;
-  cam.zoom = Math.max(1.3 * uiScale, Math.min(3.8 * uiScale, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
+  cam.zoom = Math.max(1.3 * baseScale, Math.min(3.8 * baseScale, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
   cam.x = ixB - mouse.sx / cam.zoom; cam.y = iyB - mouse.sy / cam.zoom; clampCam();
+  if (tutStep === 2 && !tutDoneAt) {
+    tutZoom = Math.min(1, tutZoom + 0.35);
+    renderTut();
+    if (tutZoom >= 1) completeTutStep(2);
+  }
 }, { passive: false });
 
 window.addEventListener('mousemove', e => {
@@ -1054,7 +1314,15 @@ window.addEventListener('mousemove', e => {
   if (rightDrag) {
     const dx = e.clientX - rightDrag.mx, dy = e.clientY - rightDrag.my;
     if (Math.hypot(dx, dy) > 5) rightDrag.moved = true;
-    if (rightDrag.moved) recentreHand();
+    if (rightDrag.moved) {
+      recentreHand();
+      if (tutStep === 1 && !tutDoneAt) {
+        tutPan = Math.min(1, tutPan + Math.hypot(dx - (rightDrag._lx ?? 0), dy - (rightDrag._ly ?? 0)) / 140);
+        rightDrag._lx = dx; rightDrag._ly = dy;
+        renderTut();
+        if (tutPan >= 1) completeTutStep(1);
+      }
+    }
     cam.x = rightDrag.cx - dx / cam.zoom; cam.y = rightDrag.cy - dy / cam.zoom; clampCam();
   }
   updateCoords(e);
@@ -1094,7 +1362,7 @@ window.addEventListener('mousemove', e => {
         dragCard.mode = 'play';
         if (c?.kind === 'building' && !dragCard._rotHinted) {
           dragCard._rotHinted = true;
-          if (rotateHintCount < 25) {
+          if (tipsEnabled && rotateHintCount < 25) {
             rotateHintCount++;
             dragCard.showRotateHint = true;
           }
@@ -1169,11 +1437,17 @@ window.addEventListener('mouseup', e => {
           if (dragCard.curIdx !== dragCard.origIdx) window.NET.send({ type:'REORDER', from: dragCard.origIdx, to: dragCard.curIdx, id: dragCard.id });
           window.NET.send({ type:'DEPLOY', idx:dragCard.curIdx, id:dragCard.id, gx, gy, rot, wx:Math.round(mouse.wx), wy:Math.round(mouse.wy) });
           removeFromHand(state.p[state.myId], dragCard.curIdx);
+          completeTutStep(0);
         } else if (dragCard.curIdx !== dragCard.origIdx) {
           reorderHandCard(state, state.myId, dragCard.curIdx, dragCard.origIdx);
         }
       } else if (c) {
-        if (!playHandCard(data, state, ui, 1, dragCard.curIdx, mouse.wx, mouse.wy, null, null, dragCard.rot ? 1 : 0) && dragCard.curIdx !== dragCard.origIdx) {
+        dragCard._playing = true;
+        const okPlay = playHandCard(data, state, ui, 1, dragCard.curIdx, mouse.wx, mouse.wy, null, null, dragCard.rot ? 1 : 0);
+        dragCard._playing = false;
+        if (okPlay) {
+          completeTutStep(0);
+        } else if (dragCard.curIdx !== dragCard.origIdx) {
           reorderHandCard(state, state.myId, dragCard.curIdx, dragCard.origIdx);
         }
       }
@@ -1295,6 +1569,136 @@ try { perfIn.checked = localStorage.getItem('perf-mode') === '1'; } catch {}
 const applyPerf = () => { window.PERF_MODE = perfIn.checked; document.documentElement.classList.toggle('perf', perfIn.checked); };
 perfIn.onchange = () => { applyPerf(); perfIn.blur(); try { localStorage.setItem('perf-mode', perfIn.checked ? '1' : '0'); } catch {} };
 applyPerf();
+
+let tipsEnabled = true, seenTips = new Set(), tipQueue = [], lastTipAt = -99, tipHideT = null, hoveredPill = null;
+try { tipsEnabled = localStorage.getItem('cb-tips-on') !== '0'; } catch {}
+try { seenTips = new Set(JSON.parse(localStorage.getItem('cb-tips-seen') || '[]')); } catch {}
+window.SHOW_TIPS = tipsEnabled;
+
+const PILL_RES = {
+  gold:           { pill:null,                  inc:'u-inc',                label:'Gold',             pillLabel:'Gold',      get:(s, id) => s.income[id],            col:'#f5c451', rule:'Used to buy cards in the Shop and Reroll.' },
+  wheat:          { pill:'pill-wheat',          inc:'u-wh-inc',             label:'Wheat',            pillLabel:'Wheat',     get:(s, id) => s.wheatInc[id],          col:'#fde047', rule:'6 Wheat auto-boosts a Barracks spawn by +35% charge.' },
+  stone:          { pill:'pill-stone',          inc:'u-st-inc',             label:'Stone',            pillLabel:'Stone',     get:(s, id) => s.stoneInc[id],          col:'#cbd5e1', rule:'Auto-repairs damaged buildings every 3s (9 HP per Stone).' },
+  lumber:         { pill:'pill-lumber',         inc:'u-lb-inc',             label:'Lumber',           pillLabel:'Lumber',    get:(s, id) => s.lumberInc?.[id] || 0,  col:'#a3e635', rule:'6 Lumber auto-boosts vehicle spawners by +35% (also feeds Smithy).' },
+  food:           { pill:'pill-food',           inc:'u-food-inc',           label:'Apples',           pillLabel:'Apples',    get:(s, id) => s.foodInc?.[id] || 0,    col:'#f87171', rule:'Wounded non-vehicle units auto-eat Apples every 3s (20 HP each).' },
+  gem:            { pill:'pill-gem',            inc:'u-gem-inc',            label:'Prisms',           pillLabel:'Prisms',    get:(s, id) => s.gemInc?.[id] || 0,     col:'#e879f9', rule:'Auto-spent to speed up your timed card draw meter (up to 75%).' },
+  faith:          { pill:'pill-faith',          inc:'u-faith-inc',          label:'Faith',            pillLabel:'Faith',     get:(s, id) => s.faithInc?.[id] || 0,   col:'#fef08a', rule:'+1% unit DMG per Faith (max 100). Lose 1 Faith when a unit dies.' },
+  steel:          { pill:'pill-steel',          inc:'u-steel-inc',          label:'Steel',            pillLabel:'Steel',     get:(s, id) => s.steelInc?.[id] || 0,   col:'#94a3b8', rule:'3 Steel auto-grants +20 Shield (SHD) to each new combat unit.' },
+  fireshard:      { pill:'pill-fireshard',      inc:'u-fireshard-inc',      label:'Fire Shards',      pillLabel:'Fire',      get:(s, id) => s.fireshardInc?.[id] || 0,      col:'#fb923c', rule:'10 Fire Shards forge a castable Fire Gem in your bottom tray.' },
+  iceshard:       { pill:'pill-iceshard',       inc:'u-iceshard-inc',       label:'Ice Shards',       pillLabel:'Ice',       get:(s, id) => s.iceshardInc?.[id] || 0,       col:'#67e8f9', rule:'10 Ice Shards forge a castable Ice Gem in your bottom tray.' },
+  lightningshard: { pill:'pill-lightningshard', inc:'u-lightningshard-inc', label:'Lightning Shards', pillLabel:'Lightning', get:(s, id) => s.lightningshardInc?.[id] || 0, col:'#facc15', rule:'10 Lightning Shards forge a castable Lightning Gem in your bottom tray.' },
+  watershard:     { pill:'pill-watershard',     inc:'u-watershard-inc',     label:'Water Shards',     pillLabel:'Water',     get:(s, id) => s.watershardInc?.[id] || 0,     col:'#3b82f6', rule:'10 Water Shards forge a castable Water Gem in your bottom tray.' }
+};
+
+for (const [key, cfg] of Object.entries(PILL_RES)) {
+  const incEl = document.getElementById(cfg.inc);
+  if (incEl) incEl.textContent = cfg.pillLabel;
+  const pillEl = (cfg.pill && document.getElementById(cfg.pill)) || incEl?.closest('[data-tip], .pill') || incEl?.parentElement;
+  if (pillEl) pillEl.dataset.resKey = key;
+}
+
+function pillTooltipHtml(pill) {
+  const key = pill?.dataset?.resKey;
+  if (key && PILL_RES[key] && state) {
+    const cfg = PILL_RES[key], rate = cfg.get(state, state.myId) || 0;
+    return `<b>${cfg.label}</b> <span style="color:${cfg.col}">(+${rate.toFixed(1)}/s)</span><br><span style="color:var(--mut)">${cfg.rule}</span>`;
+  }
+  if (pill?.querySelector?.('#u-kg') && state) {
+    const k = state.kingdom?.[state.myId] || 0;
+    return `<b>Kingdom Score: ${k}</b><br><span style="color:var(--mut)">Unique structure types (+10 HP per score to all buildings).<br>• 10: +1 Shop Slot<br>• 20: +10% Draw Speed<br>• 30: +1 Shop Slot</span>`;
+  }
+  return pill?.dataset?.tip || '';
+}
+
+const TUT_STEPS = [
+  { text:'Drag a card from your hand to play it.', icon:'assets/handtut.png' },
+  { text:'Right click drag or WASD to pan the screen', icon:'assets/pantut.png' },
+  { text:'Use scroll wheel or Q and E to zoom', icon:'assets/zoomtut.png' },
+  { text:'Open the shop with the shop button above your hand to buy cards for your deck', icon:'assets/shoptut.png' },
+  { text:'Hover the resources at the top left of your screen to see what each one does.', icon:'assets/resourcetut.png' },
+  { text:"The blue bar above your hand will draw you a card each time it fills up. You have a soft hand size limit of 9 so don't let them sit in your hand too long! Click to dismiss this message.", icon:'assets/drawtut.png' }
+];
+let tutStep = 0, tutPan = 0, tutZoom = 0, tutDoneAt = 0, tutShownStep = -1;
+try { tutStep = Math.max(0, Math.min(TUT_STEPS.length, Number(localStorage.getItem('cb-tut-step') || 0))); } catch {}
+
+const tutBox = document.createElement('div');
+tutBox.id = 'field-note';
+tutBox.style.cssText = 'position:fixed;right:12px;top:calc(var(--top-h, 48px) + 12px);z-index:45;max-width:460px;min-height:122px;display:none;align-items:center;gap:14px;background:rgba(14,20,36,0.95);border:2px solid #38bdf8;padding:12px 18px 15px 14px;color:#eef6f2;font:15px/1.4 "Quantico",monospace;box-shadow:0 0 18px rgba(56,189,248,0.45),inset 0 0 10px rgba(56,189,248,0.16),4px 4px 0 rgba(0,0,0,0.8)';
+tutBox.innerHTML = '<img id="tut-img" alt="" style="width:102px;height:102px;object-fit:contain;image-rendering:pixelated;flex-shrink:0" onerror="this.style.display=\'none\'"><div id="tut-txt"></div><div style="position:absolute;left:0;right:0;bottom:0;height:3px;background:#090E1A"><div id="tut-bar" style="height:100%;width:0%;background:#38bdf8;transition:width 0.12s"></div></div>';
+document.body.appendChild(tutBox);
+tutBox.onclick = () => { if (tutStep === 5) completeTutStep(5); };
+
+function completeTutStep(step) {
+  if (!tipsEnabled || tutStep !== step || tutDoneAt) return;
+  const bar = document.getElementById('tut-bar');
+  if (bar) { bar.style.background = '#4ade80'; bar.style.width = '100%'; }
+  tutDoneAt = performance.now();
+  setTimeout(() => {
+    tutDoneAt = 0;
+    if (tutStep !== step) return;
+    tutStep = step + 1; tutPan = 0; tutZoom = 0; tutShownStep = -1;
+    try { localStorage.setItem('cb-tut-step', String(tutStep)); } catch {}
+    renderTut();
+  }, 420);
+}
+
+function renderTut() {
+  if (!tipsEnabled || !state || state.over || tutStep >= TUT_STEPS.length) {
+    tutBox.style.display = 'none'; tutShownStep = -1; return;
+  }
+  const prog = tutStep === 1 ? tutPan : (tutStep === 2 ? tutZoom : 0);
+  if (tutShownStep !== tutStep) {
+    tutShownStep = tutStep;
+    const step = TUT_STEPS[tutStep], img = document.getElementById('tut-img');
+    if (img) { img.style.display = ''; img.src = step.icon; }
+    document.getElementById('tut-txt').textContent = step.text;
+    const bar = document.getElementById('tut-bar');
+    if (bar) { bar.style.background = '#38bdf8'; bar.style.width = `${Math.min(100, prog * 100)}%`; }
+    tutBox.style.cursor = tutStep === 5 ? 'pointer' : 'default';
+    tutBox.style.display = 'flex';
+    tutBox.animate?.([{ transform:'translateX(14px)', opacity:0 }, { transform:'translateX(0)', opacity:1 }], { duration:180, easing:'ease-out' });
+  } else if ((tutStep === 1 || tutStep === 2) && !tutDoneAt) {
+    const bar = document.getElementById('tut-bar');
+    if (bar) bar.style.width = `${Math.min(100, prog * 100)}%`;
+  }
+}
+
+const perfRow = perfIn.closest('label') || perfIn.parentElement;
+if (perfRow) {
+  perfRow.insertAdjacentHTML('beforebegin', '<div style="margin-top:8px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px"><label for="set-ui" style="margin:0">UI Scale</label><span id="set-ui-val" style="color:var(--cyn)">100%</span></div><input id="set-ui" type="range" min="60" max="140" step="5" style="width:100%"></div>');
+  const uiIn = document.getElementById('set-ui'), uiVal = document.getElementById('set-ui-val');
+  const showUiScale = () => { uiVal.textContent = `${Math.round(uiMult * 100)}%`; };
+  uiIn.value = Math.round(uiMult * 100); showUiScale();
+  uiIn.oninput = () => {
+    uiMult = uiIn.value / 100;
+    showUiScale();
+    try { localStorage.setItem('ui-scale', uiMult); } catch {}
+    needResize = true;
+    resizeCanvas();
+    if (state) {
+      layoutHand(true);
+      const ps = state.p[state.myId];
+      if (ps) renderDeckPile(state.pvpMode === 'guest' ? (ps.drawCount ?? 15) : ps.drawPile.length);
+    }
+  };
+  uiIn.onchange = () => uiIn.blur();
+  perfRow.insertAdjacentHTML('afterend', '<div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:8px"><label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin:0"><input type="checkbox" id="set-tips"> Show Tutorial Tips</label><button type="button" class="btn" id="b-tips-reset" style="font-size:12px;padding:3px 9px">Reset Tips</button></div>');
+  const tipsIn = document.getElementById('set-tips'), resetBtn = document.getElementById('b-tips-reset');
+  tipsIn.checked = tipsEnabled;
+  tipsIn.onchange = () => {
+    tipsEnabled = window.SHOW_TIPS = tipsIn.checked;
+    renderTut();
+    tipsIn.blur();
+    try { localStorage.setItem('cb-tips-on', tipsEnabled ? '1' : '0'); } catch {}
+  };
+  resetBtn.onclick = () => {
+    tutStep = 0; tutPan = 0; tutZoom = 0; tutDoneAt = 0; tutShownStep = -1; rotateHintCount = 0; unitHoverHintCount = 0;
+    tipsEnabled = window.SHOW_TIPS = tipsIn.checked = true;
+    try { localStorage.setItem('cb-tut-step', '0'); localStorage.setItem('cb-tips-on', '1'); } catch {}
+    renderTut();
+    showToast('Tutorial tips reset', '#67e8f9', '#e0f2fe', '', 1800);
+  };
+}
 document.getElementById('b-settings').onclick = () => { settings.style.display = 'flex'; };
 document.getElementById('b-settings-close').onclick = () => { settings.style.display = 'none'; };
 document.getElementById('b-pvp-close').onclick = () => togglePvp(false);
@@ -1312,6 +1716,7 @@ const toggleShop = (force) => {
     document.getElementById('tip').style.display = 'none';
   }
   document.getElementById('shop-modal').style.display = shopOpen ? 'flex' : 'none';
+  if (shopOpen) completeTutStep(3);
   if (shopOpen && state) renderHUD();
 };
 const toggleMute = () => { if (!window.SFX) return; window.SFX.toggleMute(); document.getElementById('vol-sfx').value = window.SFX.getVolumes().sfx * 100; };
@@ -1433,6 +1838,27 @@ window.addEventListener('blur', () => { keys = {}; rallyDrag = null; });
 
 document.getElementById('b-reroll').onclick = rerollShop;
 document.getElementById('b-pause').onclick = () => { if (state && !state.pvpMode) { paused = !paused; document.getElementById('b-pause').classList.toggle('active', paused); } };
+const guideEl = document.getElementById('guide');
+if (guideEl) {
+  const TABS = [
+    ['Controls', `<b>Cards:</b> Drag onto the map to build, summon, or cast. Drag within hand to reorder.<br><b>Buildings:</b> <code>Space</code> flips orientation. Right-click a building to Inspect or Demolish.<br><b>Units:</b> Click or drag-box to select (<code>Alt</code> = all combat troops). Click ground to move, enemies/trees/rocks to attack, or a friendly building to <b>Patrol (+25 SHD)</b>.<br><b>Rally Points:</b> Drag out of a spawner to set a rally point (double-click or click its flag to clear).<br><b>Other:</b> <code>Tab</code>/<code>B</code> Shop • <code>P</code> Peaceful hold • <code>Ctrl</code> Co-op ping.`],
+    ['Cards &amp; Upgrades', `<b>Discard Cycle:</b> Spells discard when cast; unit &amp; building cards return to your discard pile once destroyed (unless <i>Exhaust</i>).<br><b>Resummon Upgrades:</b> Playing the same unit card copy a 2nd+ time opens the upgrade tray—upgrades apply to all living and future copies.<br><b>Fusions:</b> Collecting matching upgrades unlocks fused evolutions in the pool.<br><b>Card Burners:</b> Drop unwanted cards onto a Burner structure to permanently remove them from your deck.<br><b>Shop:</b> Reroll cost rises by +1g per reroll and drops by 1 on each timed draw.`],
+    ['Resources &amp; Kingdom', `<b>Gold:</b> Buys Shop cards &amp; Rerolls.<br><b>Wheat / Lumber:</b> 6 Wheat boosts Barracks spawn charge +35%; 6 Lumber boosts vehicle spawners.<br><b>Stone / Apples:</b> Stone auto-repairs buildings every 3s (9 HP); Apples heal wounded units (20 HP).<br><b>Prisms / Faith / Steel:</b> Prisms speed up draw; Faith adds +1% unit DMG per point (-1 on death); 3 Steel grants +20 SHD to new troops.<br><b>Shards:</b> 10 elemental shards forge a castable Gem in your bottom tray.<br><b>Kingdom:</b> Unique building count (+10 HP each) unlocks rewards at 10, 20, and 30.`],
+    ['Terrain &amp; Co-op', `<b>High Ground:</b> +10% DMG per height level above your target (up to +30%).<br><b>Water:</b> -50% walk speed, washes off Burn, and conducts Chain Lightning to all wet ground units.<br><b>Roads &amp; Veins:</b> Roads give +12% speed. Mines earn 100% on Gold Veins (50% off-vein).<br><b>Monuments &amp; Chests:</b> Place any structure in a Monument's zone for its buff; touch Chests with a unit to draft a card.<br><b>Co-op:</b> Purple circle shows your partner's view; press <code>Ctrl</code> to ping.`]
+  ];
+  guideEl.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><div id="guide-tabs" style="display:flex;flex-wrap:wrap;gap:6px"></div><button type="button" class="btn" id="b-guide-close" style="padding:2px 8px">×</button></div><div id="guide-body" style="line-height:1.5"></div>`;
+  const tabsBox = guideEl.querySelector('#guide-tabs'), bodyBox = guideEl.querySelector('#guide-body');
+  const setTab = i => {
+    [...tabsBox.children].forEach((b, idx) => b.classList.toggle('active', idx === i));
+    bodyBox.innerHTML = TABS[i][1];
+  };
+  TABS.forEach(([title], i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = title;
+    b.onclick = () => setTab(i); tabsBox.appendChild(b);
+  });
+  guideEl.querySelector('#b-guide-close').onclick = () => { guideEl.style.display = 'none'; };
+  setTab(0);
+}
 document.getElementById('b-guide').onclick = () => { const g = document.getElementById('guide'); g.style.display = g.style.display === 'block' ? 'none' : 'block'; };
 const shareEl = id => document.getElementById(id);
 const shareSay = text => { shareEl('share-status').textContent = text; };
@@ -1474,12 +1900,28 @@ document.getElementById('b-again').onclick = () => {
 };
 
 function stepCam(rawDt) {
-  const sp = (680 / cam.zoom) * rawDt * camSpeed;
+  const sp = (680 / cam.zoom) * rawDt * camSpeed, px = cam.x, py = cam.y;
   if (keys['ArrowUp'] || keys['KeyW']) cam.y -= sp;
   if (keys['ArrowDown'] || keys['KeyS']) cam.y += sp;
   if (keys['ArrowLeft'] || keys['KeyA']) cam.x -= sp;
   if (keys['ArrowRight'] || keys['KeyD']) cam.x += sp;
   clampCam();
+  const zDir = (keys['KeyE'] ? 1 : 0) - (keys['KeyQ'] ? 1 : 0);
+  if (zDir) {
+    const cx = cam.x + (viewW / cam.zoom) / 2, cy = cam.y + (viewH / cam.zoom) / 2;
+    cam.zoom = Math.max(1.3 * baseScale, Math.min(3.8 * baseScale, cam.zoom * Math.exp(zDir * rawDt * 1.1)));
+    cam.x = cx - (viewW / cam.zoom) / 2; cam.y = cy - (viewH / cam.zoom) / 2; clampCam();
+    if (tutStep === 2 && !tutDoneAt) {
+      tutZoom = Math.min(1, tutZoom + rawDt * 2.0);
+      renderTut();
+      if (tutZoom >= 1) completeTutStep(2);
+    }
+  }
+  if (tutStep === 1 && !tutDoneAt && (cam.x !== px || cam.y !== py)) {
+    tutPan = Math.min(1, tutPan + rawDt * 2.2);
+    renderTut();
+    if (tutPan >= 1) completeTutStep(1);
+  }
 }
 
 function tickFrame(dt) {
@@ -1497,30 +1939,44 @@ function tickFrame(dt) {
   }
 }
 
-const sway = { x:0, y:0, zoom:0, lean:[0, 0], dx:[0, 0], dy:[0, 0], sL:'0deg', sX:'0px', sY:'0px' };
+const sway = { x:0, y:0, zoom:0, ax:0, ay:0, lean:[0, 0], dx:[0, 0], dy:[0, 0], sL:'0deg', sX:'0px', sY:'0px' };
 function swayHand(dt) {
   if (dt <= 0) return;
   const moved = cam.x !== sway.x || cam.y !== sway.y || cam.zoom !== sway.zoom;
-  if (!moved && sway.lean[0] === 0 && sway.lean[1] === 0 && sway.dx[0] === 0 && sway.dx[1] === 0 && sway.dy[0] === 0 && sway.dy[1] === 0) return;
+  if (!moved && sway.lean[0] === 0 && sway.lean[1] === 0 && sway.dx[0] === 0 && sway.dx[1] === 0 && sway.dy[0] === 0 && sway.dy[1] === 0) {
+    sway.ax = sway.ay = 0;
+    return;
+  }
   const panned = sway.zoom === cam.zoom;
   const vx = panned ? (cam.x - sway.x) * cam.zoom / dt : 0, vy = panned ? (cam.y - sway.y) * cam.zoom / dt : 0;
   sway.x = cam.x; sway.y = cam.y; sway.zoom = cam.zoom;
+  if (Math.abs(vx) > 20) {
+    if (sway.ax && Math.sign(vx) !== Math.sign(sway.ax)) sway.ax = 0;
+    sway.ax += (vx - sway.ax) * Math.min(1, dt * 2.6);
+  } else sway.ax = 0;
+  if (Math.abs(vy) > 20) {
+    if (sway.ay && Math.sign(vy) !== Math.sign(sway.ay)) sway.ay = 0;
+    sway.ay += (vy - sway.ay) * Math.min(1, dt * 2.6);
+  } else sway.ay = 0;
+  const evx = Math.sign(vx) * Math.max(0, Math.abs(vx) - Math.abs(sway.ax));
+  const evy = Math.sign(vy) * Math.max(0, Math.abs(vy) - Math.abs(sway.ay));
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const spring = (s, push, max) => {
     const target = still ? 0 : Math.max(-max, Math.min(max, push));
-    s[1] += ((target - s[0]) * 130 - s[1] * 11) * dt;
+    s[1] += ((target - s[0]) * 68 - s[1] * 9.5) * dt;
     s[0] += s[1] * dt;
-    if (target === 0 && Math.abs(s[0]) < 0.02 && Math.abs(s[1]) < 0.08) { s[0] = 0; s[1] = 0; }
+    if (target === 0 && Math.abs(s[0]) < 0.04 && Math.abs(s[1]) < 0.12) { s[0] = 0; s[1] = 0; }
     return s[0].toFixed(2);
   };
-  const l = `${spring(sway.lean, vx * 0.014, 10)}deg`;
-  const x = `${spring(sway.dx, -vx * 0.022, 16)}px`;
-  const y = `${spring(sway.dy, -vy * 0.018, 10)}px`;
+  const l = `${spring(sway.lean, evx * 0.022, 14)}deg`;
+  const x = `${spring(sway.dx, -evx * 0.055, 44)}px`;
+  const y = `${spring(sway.dy, -evy * 0.045, 26)}px`;
   if (l === sway.sL && x === sway.sX && y === sway.sY) return;
   sway.sL = l; sway.sX = x; sway.sY = y;
   const hr = document.getElementById('hand-row'), gr = document.getElementById('gem-row');
   hr.style.setProperty('--lean', l); hr.style.setProperty('--drag-x', x); hr.style.setProperty('--drag-y', y);
-  for (const el of [gr, document.getElementById('earth-row')]) { el.style.setProperty('--lean', l); el.style.setProperty('--drag-x', x); el.style.setProperty('--drag-y', y); }
+  hr.style.setProperty('--bunch', `${(-Math.abs(sway.dx[0]) * 0.14).toFixed(2)}px`);
+  for (const el of [gr, document.getElementById('earth-row'), document.getElementById('deck-pile')]) { if (!el) continue; el.style.setProperty('--lean', l); el.style.setProperty('--drag-x', x); el.style.setProperty('--drag-y', y); }
 }
 
 function drawFrame() {
@@ -1590,7 +2046,7 @@ function glideEarth(from, to) {
 function dragEarth(e, kind, idx) {
   if (e.button !== 0 || state.over || state.earthDrag) return;
   e.preventDefault();
-  const id = e.pointerId, drag = state.earthDrag = { kind, rot: earthRot, over: false, hint: rotateHintCount++ < 25 }; // same limit as buildings
+  const id = e.pointerId, drag = state.earthDrag = { kind, rot: earthRot, over: false, hint: tipsEnabled && rotateHintCount++ < 25 }; // same limit as buildings
   const ghost = document.createElement('div');
   ghost.className = 'gem-ghost earth-ghost'; ghost.appendChild(earthIcon(kind));
   document.body.appendChild(ghost);
@@ -1725,11 +2181,10 @@ function loop(now) {
       if (el.style.display !== next) { el.style.display = next; topChanged = true; }
     };
     document.getElementById('u-g').textContent = Math.floor(state.gold[myId]);
-    document.getElementById('u-inc').textContent = `(+${state.income[myId].toFixed(1)}/s)`;
     const wh = state.wheat[myId], whi = state.wheatInc[myId], pwEl = document.getElementById('pill-wheat');
-    if (pwEl) { setShow(pwEl, wh > 0 || whi > 0); document.getElementById('u-wh').textContent = Math.floor(wh); document.getElementById('u-wh-inc').textContent = `(+${whi.toFixed(1)}/s)`; }
+    if (pwEl) { setShow(pwEl, wh > 0 || whi > 0); document.getElementById('u-wh').textContent = Math.floor(wh); }
     const st = state.stone[myId], sti = state.stoneInc[myId], psEl = document.getElementById('pill-stone');
-    if (psEl) { setShow(psEl, st > 0 || sti > 0); document.getElementById('u-st').textContent = Math.floor(st); document.getElementById('u-st-inc').textContent = `(+${sti.toFixed(1)}/s)`; }
+    if (psEl) { setShow(psEl, st > 0 || sti > 0); document.getElementById('u-st').textContent = Math.floor(st); }
     for (const [key, have, rate] of [
       ['food', state.food?.[myId] || 0, state.foodInc?.[myId] || 0],
       ['gem', state.gem?.[myId] || 0, state.gemInc?.[myId] || 0],
@@ -1740,7 +2195,6 @@ function loop(now) {
       const el = document.getElementById(`pill-${key}`); if (!el) continue;
       setShow(el, have > 0 || rate > 0);
       document.getElementById(`u-${key}`).textContent = Math.floor(have);
-      document.getElementById(`u-${key}-inc`).textContent = `(+${rate.toFixed(1)}/s)`;
     }
     for (const el of document.querySelectorAll('.faith-dmg')) {
       const c = data.CARDS[el.dataset.cid];
@@ -1753,12 +2207,16 @@ function loop(now) {
     if (plEl) {
       setShow(plEl, lb > 0 || lbi > 0);
       document.getElementById('u-lb').textContent = Math.floor(lb);
-      const lbiEl = document.getElementById('u-lb-inc');
-      if (lbiEl) lbiEl.textContent = `(+${lbi.toFixed(1)}/s)`;
     }
+    if (hoveredPill && document.getElementById('tip').style.display === 'block') {
+      document.getElementById('tip').innerHTML = pillTooltipHtml(hoveredPill);
+    }
+    renderTut();
     document.getElementById('u-pop').textContent = state.units.filter(u => u.owner === myId).length;
-    document.getElementById('u-deck').textContent = state.pvpMode === 'guest' ? (ps.drawCount ?? 15) : ps.drawPile.length;
+    const curDeck = state.pvpMode === 'guest' ? (ps.drawCount ?? 15) : ps.drawPile.length;
+    document.getElementById('u-deck').textContent = curDeck;
     document.getElementById('u-disc').textContent = state.pvpMode === 'guest' ? (ps.discCount ?? 0) : ps.discardPile.length;
+    renderDeckPile(curDeck);
     if (state.gameMode === 'defense' && state.td) {
       const td = state.td, waveEl = document.getElementById('u-wave');
       if (td.phase === 'active') waveEl.textContent = `Wave ${td.wave} • ${Math.ceil(td.phaseTimer)}s`;
@@ -1777,7 +2235,7 @@ function loop(now) {
     document.getElementById('shop-gold').textContent = `(${Math.floor(state.gold[myId])}g)`;
     const rCost = getRerollCost(ps), rrBtn = document.getElementById('b-reroll');
     if (rrBtn) { rrBtn.textContent = `Reroll (${rCost}g)`; rrBtn.style.opacity = state.gold[myId] >= rCost ? '1' : '0.45'; }
-    document.getElementById('draw-bar').style.width = ps.hand.length >= SOFT_HAND ? '100%' : `${Math.min(100, (ps.drawTimer / DRAW_INT) * 100)}%`;
+    document.getElementById('draw-bar').style.width = `${Math.min(100, (ps.drawTimer / DRAW_INT) * 100)}%`;
     if (shopOpen) {
       const sc = document.getElementById('shop-row').children;
       ps.shop.forEach((id, i) => { if (!sc[i] || !data.CARDS[id]) return; const poor = state.gold[myId] < shopPrice(data, ps, i); for (const el of sc[i].children) el.classList.toggle('dim', poor); });
@@ -1795,8 +2253,8 @@ setInterval(() => {
 }, 50);
 
 const loadingEl = document.createElement('div');
-loadingEl.innerHTML = '<div>LOADING...</div><div style="width:260px;height:18px;padding:2px;border:2px solid #4d7082;background:#0b141a;box-shadow:4px 4px 0 #000"><div id="loadingBar" style="height:100%;background:#3b82f6;box-shadow:inset 0 3px 0 #93c5fd;transform-origin:left"></div></div>';
-loadingEl.style.cssText = "position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;background:#091015;color:#f5c451;font:700 24px 'Silkscreen', monospace";
+loadingEl.innerHTML = '<div>LOADING...</div><div style="width:260px;height:18px;padding:2px;border:2px solid #3A5285;background:#090E1A;box-shadow:4px 4px 0 #000"><div id="loadingBar" style="height:100%;background:#3b82f6;box-shadow:inset 0 3px 0 #93c5fd;transform-origin:left"></div></div>';
+loadingEl.style.cssText = "position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;background:#070B14;color:#f5c451;font:700 24px 'Silkscreen', monospace";
 // not tied to real progress; it eases toward full while the game loads
 loadingEl.querySelector('#loadingBar').animate([{ transform:'scaleX(0.05)' }, { transform:'scaleX(0.95)' }], { duration:1200, easing:'ease-out', fill:'forwards' });
 document.body.appendChild(loadingEl);

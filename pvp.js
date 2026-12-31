@@ -47,7 +47,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
     dp: [...state.destroyedProps],
     g: state.gold[me], inc: state.income[me], wh: state.wheat[me], whi: state.wheatInc[me],
     st: state.stone[me], sti: state.stoneInc[me], lb: state.lumber[me], lbi: state.lumberInc[me], fd: state.food[me], fdi: state.foodInc[me], gm: state.gem[me], gmi: state.gemInc[me], fa: state.faith[me], fai: state.faithInc[me], sl: state.steel[me], sli: state.steelInc[me], gu: p2.gemsUsed || 0, tb: state.towerBonus[me], kg: state.kingdom?.[me] || 0,
-    p2: { h:p2.hand, hl:p2.hl || 0, la:p2.la || 0, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop, jt:p2.jit, rt:p2.rerollTier || 0 },
+    p2: { h:p2.hand, hl:p2.hl || 0, la:p2.la || 0, dc:p2.drawPile.length, ds:p2.discardPile.length, dl:[...p2.drawPile].sort(), xl:p2.discardPile, dt:p2.drawTimer, sh:p2.shop, jt:p2.jit, rt:p2.rerollTier || 0 },
     shd: SHARDS.map(t => [state[`${t}shard`]?.[me] || 0, state[`${t}shardInc`]?.[me] || 0]), gst: state.gems?.[me] || [], er: state.earth?.[me] || [],
     up: packUps(data, state),
     ev: state.netEvents, over: state.over ? (state.coop || state.buildings.some(b => b.owner === 1) ? 1 : 2) : 0
@@ -142,7 +142,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   const handChanged = JSON.stringify(p2.hand) !== JSON.stringify(m.p2.h) || JSON.stringify(p2.shop) !== JSON.stringify(m.p2.sh) || (p2.rerollTier || 0) !== nextRt || JSON.stringify(p2.jit) !== JSON.stringify(m.p2.jt);
   if (!isDragging || m.p2.h.length !== p2.hand.length) p2.hand = m.p2.h;
   if (p2.hand === m.p2.h) { p2.hl = m.p2.hl; p2.la = m.p2.la; }
-  p2.drawCount = m.p2.dc; p2.discCount = m.p2.ds; p2.drawTimer = m.p2.dt; p2.shop = m.p2.sh; p2.jit = m.p2.jt; p2.rerollTier = nextRt;
+  p2.drawCount = m.p2.dc; p2.discCount = m.p2.ds; p2.viewDraw = m.p2.dl; p2.viewDisc = m.p2.xl; p2.drawTimer = m.p2.dt; p2.shop = m.p2.sh; p2.jit = m.p2.jt; p2.rerollTier = nextRt;
   if (handChanged && !isDragging) ui.onHudDirty?.();
 
   for (const ev of m.ev) {
@@ -181,7 +181,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     else if (ev.t === 'rtxt') addResText(state, ev.x, ev.y, ev.s, ev.col, state.myId, ev.oy || 0, false);
     else if (ev.t === 'dust') spawnDust(state, ev.x, ev.y, false, ev.c ?? 7, ev.s ?? 7);
     else if (ev.t === 'sfx') sfxAt(state, ev.k, ev.x, ev.y, false);
-    else if (ev.t === 'draw') { ui.onDrawAnim?.(ev.id); ui.onSfxUI?.('draw'); }
+    else if (ev.t === 'draw') { ui.onDrawAnim?.(ev.id, !!ev.f); ui.onSfxUI?.('draw'); }
     else if (ev.t === 'chest') ui.onChestOpen?.(ev.choices);
   }
   if (m.over && !state.over) {
@@ -251,6 +251,7 @@ export function handleHostAction(data, state, ui, msg) {
     p2.pendingChest = null; sendHostSnapshot(data, state, true);
   } else if (msg.type === 'PEACE') state.peaceful[me] = !!msg.val;
   else if (msg.type === 'VIEW' && msg.v) (state.views ||= {})[me] = msg.v;
+  else if (msg.type === 'HAND_PREF') p2.preferLeft = !!msg.left;
   else if (msg.type === 'PING_POS') {
     addPing(state, me, msg.x, msg.y, false);
     addRing(state, msg.x, msg.y, 2.2, '#a78bfa', false, 'rgba(167,139,250,0.28)', 0.65);

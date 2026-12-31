@@ -435,9 +435,10 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
   return { state, terrainCvs };
 }
 
-export function addToHand(ps, id) {
+export function addToHand(ps, id, balance = false) {
   const left = ps.hl || 0;
-  if (left <= ps.hand.length - left) { ps.hand.unshift(id); ps.hl = left + 1; ps.la = (ps.la || 0) + 1; }
+  const goLeft = balance ? (left <= ps.hand.length - left) : !!ps.preferLeft;
+  if (goLeft) { ps.hand.unshift(id); ps.hl = left + 1; ps.la = (ps.la || 0) + 1; }
   else ps.hand.push(id);
 }
 export function removeFromHand(ps, idx) {
@@ -446,16 +447,17 @@ export function removeFromHand(ps, idx) {
 }
 
 export function giveCardToHand(data, state, ui, owner, id, overflow = false) {
-  if (!data.CARDS[id]) return;
+  if (!data.CARDS[id]) return null;
   id = mintCard(data, id); // every new copy starts blank
   const ps = state.p[owner];
   if (!overflow && ps.hand.length >= MAX_HAND) {
     ps.discardPile.push(id);
     if (owner === state.myId) addText(state, state.buildings.find(b => b.owner === state.myId)?.x || state.ww / 2, state.buildings.find(b => b.owner === state.myId)?.y || state.wh / 2, 'HAND 15 - BURNED!', '#fb7185');
-    return;
+    return null;
   }
   addToHand(ps, id);
   if (owner === state.myId) ui.onHudDirty?.();
+  return id;
 }
 
 function hatchDragonEgg(data, state, ui, ow) {
@@ -526,7 +528,7 @@ function hatchDragonEgg(data, state, ui, ow) {
   }
 }
 
-export function drawCardToHand(data, state, ui, owner, animate = true, ignoreSoftCap = false, isTimedDraw = false) {
+export function drawCardToHand(data, state, ui, owner, animate = true, ignoreSoftCap = false, isTimedDraw = false, fast = false) {
   const ps = state.p[owner];
   if (!ignoreSoftCap && ps.hand.length >= SOFT_HAND) return false;
   if (ps.drawPile.length === 0) {
@@ -536,11 +538,11 @@ export function drawCardToHand(data, state, ui, owner, animate = true, ignoreSof
   const cid = ps.drawPile.pop();
   if (!data.CARDS[cid]) return false;
   if (ps.hand.length >= MAX_HAND) { ps.discardPile.push(cid); if (owner === state.myId) ui.onSfxUI?.('draw'); return false; }
-  addToHand(ps, cid);
+  addToHand(ps, cid, !animate);
   if (isTimedDraw && ps.rerollTier > 0) ps.rerollTier = Math.max(0, ps.rerollTier - 1);
   if (animate) {
-    if (owner === state.myId) { ui.onDrawAnim?.(cid); ui.onSfxUI?.('draw'); }
-    else if (state.pvpMode === 'host' && owner === 2) state.netEvents.push({ t:'draw', id:cid });
+    if (owner === state.myId) { ui.onDrawAnim?.(cid, fast); ui.onSfxUI?.('draw'); }
+    else if (state.pvpMode === 'host' && owner === 2) state.netEvents.push({ t:'draw', id:cid, ...(fast ? { f:1 } : {}) });
   }
   if (owner === state.myId) ui.onHudDirty?.();
   return true;
@@ -2066,7 +2068,8 @@ function castSpellEffects(data, state, ui, owner, cardId, c, wx, wy, copyId = nu
   const hurts = (c.kind === 'spell' ? effs.has('damage') : (effs.has('damage') && (hasDmgNum || !!c.spellEffect))) || hasScaleDmg(effs) || (c.spawnDmg > 0);
   const dmgVal = c.spawnDmg !== undefined ? c.spawnDmg : c.dmg;
   const boom = !!c.boom;
-  if (String(cardId).split('#')[0].toLowerCase() === 'gembeam') {
+  const isGemBeam = String(cardId).split('#')[0].toLowerCase() === 'gembeam';
+  if (isGemBeam) {
     const tgtMode = c.spawnDmgTarget || 'all';
     let unitTgt = null, bestHp = -1, bestD2 = Infinity;
     if (tgtMode !== 'buildings') {
@@ -2104,14 +2107,13 @@ function castSpellEffects(data, state, ui, owner, cardId, c, wx, wy, copyId = nu
     } else if (bldgTgt) {
       applyDmg(data, state, bldgTgt, dmg * (tgtMode === 'buildings' ? 1 : 0.5), true, true, owner, false);
     }
-    return;
   }
-  if (boom) {
+  if (!isGemBeam && boom) {
     const col = c.boomColor || (c.freeze || effs.has('freeze') ? '#67e8f9' : c.burnDps || effs.has('burn') ? '#fb923c' : effs.has('faithdmg') ? '#fef08a' : hurts ? '#fb7185'
       : effs.has('crater') ? '#d97706' : effs.has('lightning') ? '#67e8f9' : effs.has('raise') ? '#a3e635' : effs.has('flood') ? '#3b82f6' : effs.has('convert') ? '#c084fc' : '#fb923c');
     addExplosion(state, wx, wy, rad / TILE * (c.boomSize ?? 1), col, c.boomShake ?? null, owner);
   }
-  if (hurts) {
+  if (!isGemBeam && hurts) {
     const n = Math.max(1, c.ripples || 1);
     const base = (dmgVal !== undefined ? dmgVal : (c.kind === 'unit' ? 0 : 80)) + getScaleDmg(state, owner, effs);
     const r = { id: cardId, x: wx, y: wy, rad, dmg: base + cb.dmg, owner, left: n, t: 0, boom };
@@ -2145,11 +2147,11 @@ function castSpellEffects(data, state, ui, owner, cardId, c, wx, wy, copyId = nu
       triggerChainLightning(data, state, { id:-1, x:wx, y:wy, inWater:true }, false, dmg, owner, 0, c.chainRange || 130, c.chainMult || 0.75, {});
     }
   }
-  if ((effs.has('freeze') || (c.kind === 'unit' && c.freeze > 0)) && !hurts) {
+  if (!isGemBeam && (effs.has('freeze') || (c.kind === 'unit' && c.freeze > 0)) && !hurts) {
     if (!boom) addRing(state, wx, wy, rad / TILE, '#67e8f9', true, '#67e8f9', 0.30); sfxAt(state, 'frost', wx, wy);
     forEachUnitInRadius(state, wx, wy, rad, u => { if (foe(u.owner, owner)) u.slowTimer = Math.max(u.slowTimer, c.freeze || c.dur || 4); });
   }
-  if ((effs.has('burn') || (c.kind === 'unit' && c.burnDps > 0)) && !(hurts && c.burnDps > 0)) {
+  if (!isGemBeam && (effs.has('burn') || (c.kind === 'unit' && c.burnDps > 0)) && !(hurts && c.burnDps > 0)) {
     if (!hurts) { if (!boom) addRing(state, wx, wy, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', wx, wy); }
     forEachUnitInRadius(state, wx, wy, rad, u => { if (foe(u.owner, owner)) applyBurn(state, u, (c.burnDps || 12), c.burnDur || c.dur || 5, owner); });
   }
@@ -2210,9 +2212,9 @@ function castSpellEffects(data, state, ui, owner, cardId, c, wx, wy, copyId = nu
     addRing(state, wx, wy, 1.8, '#67e8f9'); addText(state, wx, wy, `+1 ${data.CARDS[copyId].name}`, '#67e8f9'); sfxAt(state, 'levelup', wx, wy);
   }
   if (effs.has('draw')) {
-    const cnt = c.drawCount || 2;
+    const cnt = Math.max(1, Math.floor(effs.get('draw') ?? c.drawCount ?? 2));
     addRing(state, wx, wy, 1.4, '#4ade80'); addText(state, wx, wy, `+${cnt} CARDS!`, '#4ade80'); sfxAt(state, 'levelup', wx, wy);
-    for (let i = 0; i < cnt; i++) drawCardToHand(data, state, ui, owner, true, true);
+    for (let i = 0; i < cnt; i++) drawCardToHand(data, state, ui, owner, true, true, false, true);
   }
   if (c.kind === 'spell' && (effs.has('spawn') || effs.has('summon')) && c.unit && data.UNITS[c.unit]) {
     const uDef = data.UNITS[c.unit];
@@ -2430,7 +2432,7 @@ function updateAI(data, state, ui, dt) {
   state.aiRebuildTimer = AI_REBUILD_DELAY;
   const aiSlow = Math.max(0.25, state.drawMult?.[2] ?? 1);
   if (ps.hand.length < SOFT_HAND) stepDraw(data, state, ui, 2, prof.drawInt, dt * aiSlow, false);
-  else ps.gemsChecked = false;
+  else ps.drawTimer = Math.min(prof.drawInt * 0.99, ps.drawTimer + dt * aiSlow);
   if ((state.aiPlayTimer -= dt) <= 0 && ps.hand.length > 0) {
     state.aiPlayTimer = prof.playInt * (0.8 + Math.random() * 0.4);
     let played = false;
@@ -2962,10 +2964,12 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         for (let i = 0; i < cnt; i++) {
           const cid = resolveSpawnCard(data, c.spawnCard);
           if (!cid) continue;
-          giveCardToHand(data, state, ui, b.owner, cid);
+          const minted = giveCardToHand(data, state, ui, b.owner, cid);
           spawnedName = data.CARDS[cid]?.name || cid;
-          if (b.owner === state.myId) { ui.onDrawAnim?.(cid); ui.onSfxUI?.('draw'); }
-          else if (state.pvpMode === 'host' && b.owner === 2) state.netEvents.push({ t:'draw', id:cid });
+          if (minted) {
+            if (b.owner === state.myId) { ui.onDrawAnim?.(minted); ui.onSfxUI?.('draw'); }
+            else if (state.pvpMode === 'host' && b.owner === 2) state.netEvents.push({ t:'draw', id:minted });
+          }
         }
         if (spawnedName) {
           addRing(state, b.x, b.y, Math.max(b.w, b.h) * 0.7, '#67e8f9');
@@ -3011,7 +3015,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   for (const ow of (state.pvpMode ? [1, 2] : [1])) {
     const ps = state.p[ow], effDraw = Math.max(0.25, bns[ow].drawSpd * drawMult[ow]);
     if (ps.hand.length < SOFT_HAND) stepDraw(data, state, ui, ow, DRAW_INT, dt * effDraw, true);
-    else { ps.drawTimer = 0; ps.gemsChecked = false; }
+    else ps.drawTimer = Math.min(DRAW_INT * 0.99, ps.drawTimer + dt * effDraw);
   }
 
   inc[1] *= bns[1].gold; inc[2] *= bns[2].gold;
