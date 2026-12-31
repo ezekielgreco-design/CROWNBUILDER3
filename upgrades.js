@@ -9,40 +9,102 @@ export const instanceCards = cards => new Proxy(cards, {
 });
 export const mintCard = (data, id) => data.CARDS[base(id)]?.kind === 'unit' ? `${base(id)}#${Math.random().toString(36).slice(2, 8)}` : id;
 
+const ALT_MAP = {
+  altDmg:'dmg', altCd:'cd', altRange:'range', altSplash:'splash', altAp:'ap',
+  altColor:'color', altSize:'size', altSpd:'spd', altBurnDps:'burnDps',
+  altBurnDur:'burnDur', altFreeze:'freeze', altChain:'chain', altMode:'mode'
+};
+
 export function unitDef(data, u) {
   const d = data.UNITS[u?.unitId];
   if (!d || !u.ups?.length) return d;
   if (u._def) return u._def;
   const out = { ...d };
-  for (const id of u.ups) for (const [k, v] of data.UPGRADES[id]?.mods || []) {
-    if (k === 'gain' || k === 'summonGain') {
-      const baseGain = d[k] || {}, cur = (out[k] = out[k] === d[k] ? { ...baseGain } : { ...out[k] });
-      for (const part of String(v).toLowerCase().split(/[+|;,]/)) {
-        const [rawName, rawAmt] = part.split(/[:=]/).map(s => s.trim());
-        const res = RES_ALIAS[rawName] || rawName, n = parseFloat(rawAmt);
-        if (!RES_INFO[res] || !rawAmt || Number.isNaN(n)) continue;
-        const next = (cur[res] || 0) + (rawAmt.endsWith('%') ? (baseGain[res] || 0) * n / 100 : n);
-        if (Math.abs(next) > 1e-6) cur[res] = next; else delete cur[res];
+  const odList = d.onDeath ? [{ type: d.onDeath, val: d.onDeathVal || 0, rad: d.onDeathRad || 85 }] : [];
+  const altList = d.altDmg > 0 ? [{
+    dmg: d.altDmg, cd: d.altCd || 0, range: d.altRange || 0, splash: d.altSplash || 0,
+    ap: !!d.altAp, color: d.altColor || '', size: d.altSize || 0, spd: d.altSpd || 0,
+    burnDps: d.altBurnDps || 0, burnDur: d.altBurnDur || 0, freeze: d.altFreeze || 0,
+    chain: d.altChain || 0, mode: d.altMode || ''
+  }] : [];
+  for (const id of u.ups) {
+    const mods = data.UPGRADES[id]?.mods || [];
+    const rawOd = mods.find(([k]) => k === 'onDeath')?.[1];
+    let odEntry = odList[odList.length - 1] || null;
+    if (rawOd) {
+      let type = rawOd, implicitCnt = 0;
+      if (rawOd.startsWith('spawn:')) {
+        const [, spId, spCnt] = rawOd.split(':').map(s => s.trim());
+        type = `spawn:${spId}`;
+        implicitCnt = spCnt ? Math.max(1, Math.round(Number(spCnt) || 1)) : (mods.some(([k]) => k === 'onDeathVal') ? 0 : 1);
       }
-      continue;
+      odEntry = odList.find(x => x.type === type);
+      if (!odEntry) { odEntry = { type, val: 0, rad: d.onDeathRad || 85 }; odList.push(odEntry); }
+      odEntry.val += implicitCnt;
     }
-    const low = v.toLowerCase(), n = parseFloat(v);
-    if (low === 'true' || low === 'false') out[k] = low === 'true';
-    else if (typeof d[k] === 'boolean' && !Number.isNaN(n)) out[k] = n > 0;
-    else if (Number.isNaN(n)) out[k] = v;
-    else if (k === 'cd') out.cd = Math.max(0.1, out.cd * (1 + n / 100));
-    else if (k === 'altCd' && v.endsWith('%')) out.altCd = Math.max(0.15, (out.altCd || 2.5) * (1 + n / 100));
-    else out[k] = (out[k] || 0) + (v.endsWith('%') ? (d[k] || 0) * n / 100 : n);
+    const newAlt = mods.some(([k, v]) => k === 'altDmg' && !v.endsWith('%') && parseFloat(v) > 0);
+    let altTargets = altList;
+    if (newAlt) {
+      const a = { dmg:0, cd:0, range:0, splash:0, ap:false, color:'', size:0, spd:0, burnDps:0, burnDur:0, freeze:0, chain:0, mode:'' };
+      altList.push(a);
+      altTargets = [a];
+    }
+    for (const [k, v] of mods) {
+      if (k === 'onDeath') { out.onDeath = odEntry.type; continue; }
+      if (k === 'onDeathVal' && odEntry) {
+        const n = parseFloat(v);
+        if (!Number.isNaN(n)) odEntry.val += v.endsWith('%') ? (d.onDeathVal || 0) * n / 100 : n;
+        out.onDeathVal = odEntry.val;
+        continue;
+      }
+      if (k === 'onDeathRad' && odEntry) {
+        const n = parseFloat(v);
+        if (!Number.isNaN(n)) odEntry.rad += v.endsWith('%') ? (d.onDeathRad || 85) * n / 100 : n;
+        out.onDeathRad = odEntry.rad;
+        continue;
+      }
+      if (ALT_MAP[k]) {
+        const ak = ALT_MAP[k], low = v.toLowerCase(), n = parseFloat(v);
+        for (const a of altTargets) {
+          if (low === 'true' || low === 'false') a[ak] = low === 'true';
+          else if (typeof a[ak] === 'boolean' && !Number.isNaN(n)) a[ak] = n > 0;
+          else if (Number.isNaN(n)) a[ak] = ak === 'mode' ? low : v;
+          else if (ak === 'cd' && v.endsWith('%')) a.cd = Math.max(0.15, (a.cd || 2.5) * (1 + n / 100));
+          else a[ak] = (a[ak] || 0) + (v.endsWith('%') ? (a[ak] || 0) * n / 100 : n);
+        }
+        continue;
+      }
+      if (k === 'gain' || k === 'summonGain') {
+        const baseGain = d[k] || {}, cur = (out[k] = out[k] === d[k] ? { ...baseGain } : { ...out[k] });
+        for (const part of String(v).toLowerCase().split(/[+|;,]/)) {
+          const [rawName, rawAmt] = part.split(/[:=]/).map(s => s.trim());
+          const res = RES_ALIAS[rawName] || rawName, n = parseFloat(rawAmt);
+          if (!RES_INFO[res] || !rawAmt || Number.isNaN(n)) continue;
+          const next = (cur[res] || 0) + (rawAmt.endsWith('%') ? (baseGain[res] || 0) * n / 100 : n);
+          if (Math.abs(next) > 1e-6) cur[res] = next; else delete cur[res];
+        }
+        continue;
+      }
+      const low = v.toLowerCase(), n = parseFloat(v);
+      if (low === 'true' || low === 'false') out[k] = low === 'true';
+      else if (typeof d[k] === 'boolean' && !Number.isNaN(n)) out[k] = n > 0;
+      else if (Number.isNaN(n)) out[k] = v;
+      else if (k === 'cd') out.cd = Math.max(0.1, out.cd * (1 + n / 100));
+      else out[k] = (out[k] || 0) + (v.endsWith('%') ? (d[k] || 0) * n / 100 : n);
+    }
   }
+  out._onDeaths = odList;
+  out._alts = altList;
+  out.altDmg = altList.reduce((s, a) => s + (a.dmg || 0), 0);
   return (u._def = out);
-}
-
-// adds one upgrade to a living unit; HP upgrades add only the extra amount
+}// adds one upgrade to a living unit; HP upgrades add only the extra amount
 function apply(data, u, id) {
   const was = unitDef(data, u);
   (u.ups ||= []).push(id); delete u._def;
   const now = unitDef(data, u), hp = Math.round(now.hp - was.hp), mult = u.totemHpMult || 1;
   if (hp) { u.baseMaxHp = (u.baseMaxHp || u.maxHp / mult) + hp; u.maxHp += Math.round(hp * mult); u.hp += Math.round(hp * mult); }
+  const oh = Math.round((now.oh || 0) - (was.oh || 0));
+  if (oh) u.oh = Math.max(0, (u.oh || 0) + oh);
   u.dmg += Math.round(now.dmg - was.dmg);
   u.armor += now.armor - was.armor;
 }
@@ -104,14 +166,56 @@ export function unpackUps(state, m) {
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
 const square = (g, s = 22) => `<i style="display:inline-block;width:${s}px;height:${s}px;margin:0 2px;vertical-align:middle;background:${RARITY[g.rarity] || RARITY.common};border:1px solid #000"></i>`;
-function upgradeIcon(g, s = 22) {
-  const icon = String(g?.icon || '').trim();
-  if (!icon) return square(g, s);
-  const src = /[/\\.]/.test(icon) ? icon : `assets/${icon}.png`;
-  const bg = RARITY[g.rarity] || RARITY.common;
-  return `<img src="${esc(src)}" alt="" style="display:inline-block;width:${s}px;height:${s}px;margin:0 2px;object-fit:contain;vertical-align:middle;image-rendering:pixelated" onerror="const i=document.createElement('i');i.style.cssText='display:inline-block;width:${s}px;height:${s}px;margin:0 2px;vertical-align:middle;background:${bg};border:1px solid #000';this.replaceWith(i)">`;
+const ICON_CACHE = new Map();
+let iconVer = 0;
+
+function tintDataUrl(im, hex) {
+  try {
+    const sw = im.naturalWidth, sh = im.naturalHeight;
+    if (!sw || !sh) return null;
+    const scale = Math.min(1, 56 / Math.max(sw, sh));
+    const w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(im, 0, 0, w, h);
+    const img = g.getImageData(0, 0, w, h), d = img.data;
+    const n = parseInt(hex.slice(1), 16);
+    const tr = (n >> 16) & 255, tg = (n >> 8) & 255, tb = n & 255;
+    for (let i = 0; i < d.length; i += 4) {
+      if (!d[i + 3]) continue;
+      const v = Math.max(d[i], d[i + 1], d[i + 2]) / 255;
+      d[i] = Math.round(tr * v);
+      d[i + 1] = Math.round(tg * v);
+      d[i + 2] = Math.round(tb * v);
+    }
+    g.putImageData(img, 0, 0);
+    return c.toDataURL();
+  } catch {
+    return null;
+  }
 }
 
+function upgradeIcon(g, s = 22) {
+  const bg = RARITY[g?.rarity] || RARITY.common;
+  const key = `${g?.id}|${g?.icon || ''}|${bg}`;
+  if (!ICON_CACHE.has(key)) {
+    const raw = String(g?.icon || '').trim() || String(g?.id || '').trim();
+    const src = raw ? (/[/\\]/.test(raw) ? raw : `assets/${raw}${/\./.test(raw) ? '' : '.png'}`) : '';
+    ICON_CACHE.set(key, src);
+    if (src) {
+      const im = new Image();
+      im.onload = () => { ICON_CACHE.set(key, tintDataUrl(im, bg) || src); iconVer++; };
+      im.onerror = () => { ICON_CACHE.set(key, ''); iconVer++; };
+      im.src = src;
+    }
+  }
+  const src = ICON_CACHE.get(key);
+  if (!src) return square(g, s);
+  return `<img src="${esc(src)}" alt="" style="display:inline-block;width:${s}px;height:${s}px;margin:0 2px;object-fit:contain;vertical-align:middle;image-rendering:pixelated" onerror="const i=document.createElement('i');i.style.cssText='display:inline-block;width:${s}px;height:${s}px;margin:0 2px;vertical-align:middle;background:${bg};border:1px solid #000';this.replaceWith(i)">`;
+}
 export const tipIcons = (data, state, uid) => {
   const list = (state?.ups?.[uid] || []).map(id => data.UPGRADES[id]).filter(Boolean);
   return list.length ? `<div style="margin-bottom:4px">${list.map(g => `${upgradeIcon(g, 22)}${esc(g.name)}`).join(' ')}</div>` : '';
@@ -127,7 +231,7 @@ export const unitUpsTip = (data, u) => {
 
 export function mountTray(get) {
   const el = document.createElement('div');
-  el.style.cssText = 'position:fixed;right:10px;top:30%;z-index:30;width:232px;display:none;background:var(--panel);border:2px solid var(--bd-hi);border-radius:0;padding:8px;color:var(--txt);font-family:var(--px-body);font-size:11.5px;transform:scale(var(--ui, 1));transform-origin:top right;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), 5px 5px 0 rgba(0,0,0,0.8)';
+el.style.cssText = 'position:fixed;right:10px;top:30%;z-index:30;width:232px;display:none;background:var(--panel);border:2px solid var(--bd-hi);border-radius:0;padding:8px;color:var(--txt);font-family:var(--px-body);font-size:11.5px;transform:scale(calc(var(--ui, 1) * 1.25));transform-origin:top right;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.08), 5px 5px 0 rgba(0,0,0,0.8)';
   document.body.appendChild(el);
   let sig = '', open = true;
   const draw = () => {
@@ -135,7 +239,7 @@ export function mountTray(get) {
     const p = data && state && !state.over ? (state.pvpMode === 'guest' ? state.picks?.[state.myId]?.[0] : frontPick(data, state, state.myId)) : null;
     el.style.display = p?.opts ? 'block' : 'none';
     if (!p?.opts) { sig = ''; return; }
-    const next = `${p.uid}|${p.opts}|${state.picks[state.myId].length}|${open}`;
+    const next = `${p.uid}|${p.opts}|${state.picks[state.myId].length}|${open}|${iconVer}`;
     if (next === sig) return;
     sig = next;
     const row = (html, fn) => { const b = document.createElement('button'); b.className = 'btn'; b.innerHTML = html; b.onclick = fn; b.style.cssText = 'display:block;width:100%;text-align:left;margin-top:6px;padding:6px 8px;border-radius:0;font-family:var(--px-body);font-size:11.5px;line-height:1.28;letter-spacing:0'; el.appendChild(b); };

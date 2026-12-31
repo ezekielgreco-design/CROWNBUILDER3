@@ -39,7 +39,7 @@ function drawCube(ctx, x, y, r, c) {
 }
 
 // each cube color is drawn once, then stamped as an image however many shots are flying
-const CUBE_RES = 24, cubeSprites = new Map();
+const CUBE_RES = 64, cubeSprites = new Map();
 function cubeSprite(color) {
   let s = cubeSprites.get(color);
   if (!s) {
@@ -813,9 +813,9 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
 
   for (const p of state.projectiles) {
     const pt = isoPos(p.x / TILE, p.y / TILE, getHeight(state, Math.floor(p.x / TILE), Math.floor(p.y / TILE)));
-    const rx = Math.min(24, p.pw || (p.splash ? 7 : 5)) * 0.55;
-    const ry = Math.min(24, p.ph || (p.splash ? 7 : 3)) * 0.55;
-    const cx = pt.x, cy = pt.y - 10;
+    const rx = Math.min(200, p.pw || (p.splash ? 7 : 5)) * 0.55;
+    const ry = Math.min(200, p.ph || (p.splash ? 7 : 3)) * 0.55;
+    const cx = pt.x, cy = pt.y - 10 - (p.pz || 0);
     const color = (typeof p.color === 'string' && !/^\d+$/.test(p.color)) ? p.color : '#fde047';
     if (p.pw >= 10) { drawCubeCluster(ctx, cx, cy, rx, boomPalette(color), state.time); continue; }
     ctx.fillStyle = color;

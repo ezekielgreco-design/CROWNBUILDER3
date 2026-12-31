@@ -181,6 +181,16 @@ const ui = {
     if (state?.coop && state.pvpMode === 'host') state.netEvents.push({ t:'tier', a:[tier, dropped, leftC] });
     showTierToast(tier, dropped, leftC);
   },
+  onKingdom: (m) => {
+    const msgs = {
+      10: ['Kingdom 10!', '+1 Shop Slot unlocked'],
+      20: ['Kingdom 20!', '+10% Faster Card Draw'],
+      30: ['Kingdom 30!', '+1 Shop Slot unlocked!'],
+      40: ['Kingdom 40!', 'Kingdom Dragon Unlocked!']
+    };
+    const pair = msgs[m];
+    if (pair) { showToast(pair[0], '#f5c451', '#fef08a', pair[1], 4200); sfxUI('chest'); }
+  },
   onChestOpen: (choices) => openChestModal(choices),
   onReseedGuest: (seed) => initGame('guest', seed, curGameMode),
   onGameOver: (won) => {
@@ -850,7 +860,7 @@ function showTooltip(e) {
   if (pill && !dragCard && !shopOpen && !chestOpen) {
     hoveredFriendly = false; showUnitHoverHint = false;
     tip.style.display = 'block';
-    tip.textContent = pill.dataset.tip;
+    tip.innerHTML = pill.dataset.tip;
     const tr = tip.getBoundingClientRect();
     tip.style.left = Math.min(window.innerWidth - tr.width - 8, Math.max(8, e.clientX + 10 * uiScale)) + 'px';
     tip.style.top = Math.min(window.innerHeight - tr.height - 8, e.clientY + 18 * uiScale) + 'px';
@@ -900,11 +910,26 @@ function showTooltip(e) {
       tags.push(`<span style="color:${RES_INFO[res][1]}">${v > 0 ? '+' : ''}${v} ${RES_INFO[res][0]}/s</span>`);
     }
     if (def.lifelink > 0) tags.push(`<span style="color:var(--red)">Lifelink ${def.lifelink}%</span>`);
-    if (def.altDmg > 0) tags.push(`<span style="color:var(--cyn)">Bonus Shot ${Math.round(def.altDmg)}/${+(Math.max(0.15, def.altCd || 2.5) / ((hovU.bannerTimer > 0 ? 1.5 : 1) * (bns.atkSpd || 1))).toFixed(2)}s</span>`);
+    const alts = def._alts || (def.altDmg > 0 ? [{ dmg: def.altDmg, cd: def.altCd }] : []);
+    if (alts.length) {
+      const grouped = new Map();
+      for (const a of alts) if (a.dmg > 0) {
+        const lbl = `${Math.round(a.dmg)}/${+(Math.max(0.15, a.cd || 2.5) / ((hovU.bannerTimer > 0 ? 1.5 : 1) * (bns.atkSpd || 1))).toFixed(2)}s`;
+        grouped.set(lbl, (grouped.get(lbl) || 0) + 1);
+      }
+      for (const [lbl, cnt] of grouped) tags.push(`<span style="color:var(--cyn)">${cnt > 1 ? `${cnt}× ` : ''}Bonus Shot ${lbl}</span>`);
+    }
     if (faithMult > 1) tags.push(`<span style="color:var(--gold)">Faith +${Math.round((faithMult - 1) * 100)}% DMG</span>`);
     if (tMult > 1) tags.push(`<span style="color:#a3e635">Totem +${Math.round((tMult - 1) * 1000) / 10}% ATK/HP</span>`);
     if (hovU.isBoss) tags.push('<span style="color:var(--gold)">★ 3× Boss</span>');
     if (def.ap) tags.push('Armor Piercing'); if (def.splash > 0) tags.push(`Cleave ${Math.round(dmg * (def.splashDmg == null ? 1 : def.splashDmg / (def.dmg || 15)))}`);
+    if ((def.thorns || 0) > 0) tags.push(`Thorns ${Math.round(def.thorns)}%`);
+    if ((def.knockback || 0) > 0) tags.push(`Knockback ${Math.round(def.knockback)}`);
+    if ((def.critChance ?? 10) > 0) tags.push(`<span style="color:var(--gold)">Crit ${Math.round(def.critChance ?? 10)}% (+${Math.round(def.critDmg ?? 50)}%)</span>`);
+    if ((def.auraHeal || 0) > 0) tags.push(`<span style="color:var(--grn)">Medic +${Math.round(def.auraHeal)}/s</span>`);
+    if (def.soulbound) tags.push('<span style="color:var(--cyn)">Soulbound</span>');
+    if (def.empowergems > 0 || def.empowergems === true) tags.push(`<span style="color:var(--cyn)">Empower Gems +${def.empowergems === true ? 20 : Math.round(def.empowergems)}</span>`);
+    if (def.empowerarrows > 0 || def.empowerarrows === true) tags.push(`<span style="color:var(--grn)">Empower Arrows +${def.empowerarrows === true ? 20 : Math.round(def.empowerarrows)}</span>`);
     if (def.flying) tags.push('<span style="color:var(--cyn)">Flying</span>');
     if (hovU.unitId === 'blacksmith' || String(hovU.unitId).replace(/[_\s-]/g, '').toLowerCase() === 'dwarfknight') tags.push('<span style="color:var(--gold)">Repairs & +50 SHD</span>');
     if (hovU.order?.type === 'patrol') tags.push('<span style="color:var(--cyn)">Patrolling</span>');
@@ -1723,7 +1748,14 @@ function loop(now) {
       else if (td.phase === 'retreat') waveEl.textContent = `Wave ${td.wave} • Retreat ${Math.ceil(td.phaseTimer)}s`;
       else waveEl.textContent = `Wave ${td.wave} Clear • Rest ${Math.ceil(td.phaseTimer)}s`;
     }
-    document.getElementById('u-tw').textContent = `${state.towerBonus[myId]}/${state.mapTowers.length}${state.peaceful[myId] ? ' 🕊' : ''}`;
+    document.getElementById('u-kg').textContent = `${state.kingdom?.[myId] || 0}${state.peaceful[myId] ? ' 🕊' : ''}`;
+    let empSig = 0;
+    for (const u of state.units) if (u.owner === myId && u.hp > 0) {
+      const ud = unitDef(data, u);
+      if (ud) empSig += (ud.empowergems === true ? 20 : (ud.empowergems || 0)) + (ud.empowerarrows === true ? 20 : (ud.empowerarrows || 0)) * 1000;
+    }
+    if (state._empSig === undefined) state._empSig = empSig;
+    else if (empSig !== state._empSig) { state._empSig = empSig; renderHUD(); }
     document.getElementById('shop-gold').textContent = `(${Math.floor(state.gold[myId])}g)`;
     const rCost = getRerollCost(ps), rrBtn = document.getElementById('b-reroll');
     if (rrBtn) { rrBtn.textContent = `Reroll (${rCost}g)`; rrBtn.style.opacity = state.gold[myId] >= rCost ? '1' : '0.45'; }

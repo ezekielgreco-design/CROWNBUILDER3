@@ -72,6 +72,9 @@ export const getScaleDmg = (state, owner, effs) => Math.round(Object.entries(DMG
 export const scaleDmgLabel = (state, owner, effs) =>
   `(${Object.entries(DMG_SCALERS).filter(([k]) => effs.has(k)).map(([, v]) => v[1]).join(' + ')}: ${getScaleDmg(state, owner, effs)} dmg)`;
 
+const GEM_SPELLS = new Set(['firegem', 'icegem', 'lightninggem', 'watergem']);
+const ARROW_SPELLS = new Set(['hailofarrows', 'firearrows', 'elvenarrows']);
+
 export function getCardBuffs(data, state, owner, cardId) {
   let dmg = 0, rad = 0;
   if (!state || !cardId) return { dmg, rad };
@@ -84,6 +87,22 @@ export function getCardBuffs(data, state, owner, cardId) {
     if (targets.includes('*') || targets.includes(cid)) {
       dmg += sd.buffCardDmg || 0;
       rad += sd.buffCardRad || 0;
+    }
+  }
+  const isGem = GEM_SPELLS.has(cid), isArrow = ARROW_SPELLS.has(cid);
+  if (isGem || isArrow) {
+    for (const u of state.units) {
+      if (u.owner !== owner || u.hp <= 0) continue;
+      const ud = unitDef(data, u);
+      if (!ud) continue;
+      if (isGem && ud.empowergems) {
+        const v = ud.empowergems === true ? 20 : ud.empowergems;
+        if (v > 0) { dmg += v; rad += v; }
+      }
+      if (isArrow && ud.empowerarrows) {
+        const v = ud.empowerarrows === true ? 20 : ud.empowerarrows;
+        if (v > 0) { dmg += v; rad += v; }
+      }
     }
   }
   return { dmg, rad };
@@ -220,28 +239,30 @@ export function spawnDust(state, x, y, netEv = true, count = 7, sizeBase = 7) {
   }
 }
 
-export function addDmgNum(state, t, dmg, isB, netEv = true) {
+export function addDmgNum(state, t, dmg, isB, netEv = true, crit = false, zOv = null) {
   const v = Math.round(dmg);
   if (v <= 0 || state.effects.length > 150) return;
+  const z = zOv ?? (t.unitId === 'kingdomdragon' ? (t._popZ || state._kdPopZ || 100) : (isB ? 22 : 10));
   if (netEv && state.pvpMode === 'host' && state.netEvents.length < 24) {
-    state.netEvents.push({ t:'dmg', x:Math.round(t.x), y:Math.round(t.y), v, isB, own:t.owner || 0 });
+    state.netEvents.push({ t:'dmg', x:Math.round(t.x), y:Math.round(t.y), v, isB, own:t.owner || 0, cr:crit ? 1 : 0, ...(z !== (isB ? 22 : 10) ? { z } : {}) });
   }
   const scary = t.owner === state.myId;
   state.effects.push({
-    type:'dmg', x: t.x + (Math.random() - 0.5) * 14, y: t.y + (Math.random() - 0.5) * 10, z: isB ? 22 : 10,
-    vx: (Math.random() - 0.5) * 12, text: scary ? `-${v}` : `${v}`, color: scary ? '#FF6E7F' : '#ffffff',
-    scary, big: v >= 24, t: 0, dur: 0.65
+    type:'dmg', x: t.x + (Math.random() - 0.5) * 14, y: t.y + (Math.random() - 0.5) * 10, z,
+    vx: (Math.random() - 0.5) * 12, text: scary ? `-${v}` : `${v}`, color: scary ? (crit ? '#fb923c' : '#FF6E7F') : (crit ? '#fde047' : '#ffffff'),
+    scary, big: crit || v >= 24, t: 0, dur: 0.65
   });
 }
 
-export function addHealNum(state, t, amt, isB, netEv = true) {
+export function addHealNum(state, t, amt, isB, netEv = true, zOv = null) {
   const v = Math.round(amt);
   if (v <= 0 || state.effects.length > 150) return;
+  const z = zOv ?? (t.unitId === 'kingdomdragon' ? (t._popZ || state._kdPopZ || 100) : (isB ? 22 : 10));
   if (netEv && state.pvpMode === 'host' && state.netEvents.length < 28) {
-    state.netEvents.push({ t:'heal', x:Math.round(t.x), y:Math.round(t.y), v, isB });
+    state.netEvents.push({ t:'heal', x:Math.round(t.x), y:Math.round(t.y), v, isB, ...(z !== (isB ? 22 : 10) ? { z } : {}) });
   }
   state.effects.push({
-    type:'dmg', x: t.x + (Math.random() - 0.5) * 14, y: t.y + (Math.random() - 0.5) * 10, z: isB ? 22 : 10,
+    type:'dmg', x: t.x + (Math.random() - 0.5) * 14, y: t.y + (Math.random() - 0.5) * 10, z,
     vx: (Math.random() - 0.5) * 10, text: `+${v}`, color: '#4ade80',
     scary: false, big: v >= 24, t: 0, dur: 0.7
   });
@@ -269,8 +290,8 @@ const foe = (a, b) => a !== b && !(COOP && a + b === 3);
 function makePlayerState(data) {
   const deck = data.STARTER_DECK.length ? shuffle(data.STARTER_DECK).map(id => mintCard(data, id)) : Object.keys(data.CARDS).slice(0, 10).map(id => mintCard(data, id));
   return {
-    drawPile: deck, discardPile: [], hand: [], drawTimer: 0, rerollTier: 0, jit: [rollJit(), rollJit(), rollJit(), rollJit()],
-    shop: [rollShop(data, null), rollShop(data, null), rollShop(data, null), rollShop(data, null)].filter(Boolean),
+    drawPile: deck, discardPile: [], hand: [], drawTimer: 0, rerollTier: 0, jit: [rollJit(), rollJit(), rollJit()],
+    shop: [rollShop(data, null), rollShop(data, null), rollShop(data, null)].filter(Boolean),
     drawCount: deck.length, discCount: 0, pendingChest: null
   };
 }
@@ -296,7 +317,7 @@ export function rerollShopCards(data, state, ui, owner) {
   if (state.gold[owner] < cost) return false;
   state.gold[owner] -= cost;
   ps.rerollTier = (ps.rerollTier || 0) + 1;
-  const count = state.bonuses?.[owner]?.shopSlots || Math.max(4, ps.shop.length);
+  const count = state.bonuses?.[owner]?.shopSlots || Math.max(3, ps.shop.length);
   ps.shop = Array.from({ length: count }, () => rollShop(data, state));
   ps.jit = Array.from({ length: count }, rollJit);
   if (owner === state.myId) ui.onHudDirty?.();
@@ -339,11 +360,11 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
     ...Object.fromEntries(SHARDS.flatMap(t => [[`${t}shard`, { 1: 0, 2: 0 }], [`${t}shardInc`, { 1: 0, 2: 0 }]])),
     gems: { 1: [], 2: [] },
     lumber: { 1: 0, 2: 0 }, lumberInc: { 1: 0, 2: 0 },
-    towerBonus: { 1: 0, 2: 0 }, peaceful: { 1: false, 2: false }, drawMult: { 1: 1, 2: 1 },
+    towerBonus: { 1: 0, 2: 0 }, kingdom: { 1: 0, 2: 0 }, kingdomRewards: { 1: {}, 2: {} }, peaceful: { 1: false, 2: false }, drawMult: { 1: 1, 2: 1 },
     goblinTimer: { 1: 0, 2: 0 }, skelTimer: { 1: 0, 2: 0 }, skelKills: { 1: 0, 2: 0 }, views: {},
     bonuses: {
-      1:{ dmg:1, gold:1, siege:1, spawn:1, move:1, armor:0, hpMult:1, atkSpd:1, range:1, regen:0, drawSpd:1, overheal:0, bounty:1, thorns:0, shopSlots:4, chickenMult:1 },
-      2:{ dmg:1, gold:1, siege:1, spawn:1, move:1, armor:0, hpMult:1, atkSpd:1, range:1, regen:0, drawSpd:1, overheal:0, bounty:1, thorns:0, shopSlots:4, chickenMult:1 }
+      1:{ dmg:1, gold:1, siege:1, spawn:1, move:1, armor:0, hpMult:1, atkSpd:1, range:1, regen:0, drawSpd:1, overheal:0, bounty:1, thorns:0, shopSlots:3, chickenMult:1 },
+      2:{ dmg:1, gold:1, siege:1, spawn:1, move:1, armor:0, hpMult:1, atkSpd:1, range:1, regen:0, drawSpd:1, overheal:0, bounty:1, thorns:0, shopSlots:3, chickenMult:1 }
     },
     veins, mapTowers, chests: [], chestTimer: 60, wildTimer: 25,
     buildings: [], units: [], projectiles: [], effects: [],
@@ -402,17 +423,85 @@ export function removeFromHand(ps, idx) {
   return ps.hand.splice(idx, 1)[0];
 }
 
-export function giveCardToHand(data, state, ui, owner, id) {
+export function giveCardToHand(data, state, ui, owner, id, overflow = false) {
   if (!data.CARDS[id]) return;
   id = mintCard(data, id); // every new copy starts blank
   const ps = state.p[owner];
-  if (ps.hand.length >= MAX_HAND) {
+  if (!overflow && ps.hand.length >= MAX_HAND) {
     ps.discardPile.push(id);
     if (owner === state.myId) addText(state, state.buildings.find(b => b.owner === state.myId)?.x || state.ww / 2, state.buildings.find(b => b.owner === state.myId)?.y || state.wh / 2, 'HAND 15 - BURNED!', '#fb7185');
     return;
   }
   addToHand(ps, id);
   if (owner === state.myId) ui.onHudDirty?.();
+}
+
+function hatchDragonEgg(data, state, ui, ow) {
+  const isEgg = id => String(id || '').split('#')[0] === 'dragonegg';
+  const ps = state.p[ow];
+  const hCard = data.CARDS.hatchedegg;
+  const hStruct = hCard?.kind === 'building' ? (hCard.structure || 'hatchedegg') : (data.STRUCTURES.hatchedegg ? 'hatchedegg' : null);
+  const hUnit = hCard?.kind === 'unit' ? hCard.unit : (data.UNITS.hatchedegg ? 'hatchedegg' : null);
+  let hudDirty = false, deckDirty = false;
+
+  if (ps) {
+    for (let i = ps.hand.length - 1; i >= 0; i--) {
+      if (!isEgg(ps.hand[i])) continue;
+      if (hCard) ps.hand[i] = mintCard(data, 'hatchedegg');
+      else removeFromHand(ps, i);
+      hudDirty = true;
+    }
+    for (const pile of [ps.drawPile, ps.discardPile]) {
+      for (let i = pile.length - 1; i >= 0; i--) {
+        if (!isEgg(pile[i])) continue;
+        if (hCard) pile[i] = mintCard(data, 'hatchedegg');
+        else pile.splice(i, 1);
+        deckDirty = true;
+      }
+    }
+  }
+
+  for (let i = state.buildings.length - 1; i >= 0; i--) {
+    const b = state.buildings[i];
+    if (b.owner !== ow || (b.cardId !== 'dragonegg' && !isEgg(b.graveCard?.cardId))) continue;
+    state.buildings.splice(i, 1);
+    state.bldgVer = (state.bldgVer || 0) + 1;
+    markFlowDirty(state, false);
+    uncoverVeinsForBldg(state, b);
+    addRing(state, b.x, b.y, 2.2, '#f5c451');
+    spawnDust(state, b.x, b.y);
+    sfxAt(state, 'levelup', b.x, b.y);
+    if (hStruct) {
+      const ok = placeBuilding(data, state, ow, hStruct, b.gx, b.gy, true, b.rot) || placeNear(data, state, ow, hStruct, b.gx, b.gy);
+      if (ok && hCard && !hCard.exhaust) state.buildings[state.buildings.length - 1].graveCard = { owner: ow, cardId: 'hatchedegg' };
+    } else if (hCard) {
+      giveCardToHand(data, state, ui, ow, 'hatchedegg', true);
+    }
+  }
+
+  for (let i = state.units.length - 1; i >= 0; i--) {
+    const u = state.units[i];
+    if (u.owner !== ow || (u.unitId !== 'dragonegg' && !isEgg(u.champ) && !isEgg(u.graveCard?.cardId))) continue;
+    state.selectedUnits.delete(u.id);
+    state.units.splice(i, 1);
+    state.sh.dirty = true;
+    addRing(state, u.x, u.y, 1.8, '#f5c451');
+    sfxAt(state, 'levelup', u.x, u.y);
+    if (hUnit && data.UNITS[hUnit]) {
+      const nu = spawnUnit(data, state, ow, hUnit, u.x, u.y, { dmgMult:1, armor:0 }, null, false);
+      if (nu && hCard && !hCard.exhaust) nu.graveCard = { owner: ow, cardId: 'hatchedegg' };
+    } else if (hStruct) {
+      const ok = placeNear(data, state, ow, hStruct, Math.floor(u.x / TILE), Math.floor(u.y / TILE));
+      if (ok && hCard && !hCard.exhaust) state.buildings[state.buildings.length - 1].graveCard = { owner: ow, cardId: 'hatchedegg' };
+    } else if (hCard) {
+      giveCardToHand(data, state, ui, ow, 'hatchedegg', true);
+    }
+  }
+
+  if (ow === state.myId) {
+    if (hudDirty) ui.onHudDirty?.();
+    if (deckDirty) ui.onDeckDirty?.();
+  }
 }
 
 export function drawCardToHand(data, state, ui, owner, animate = true, ignoreSoftCap = false, isTimedDraw = false) {
@@ -931,7 +1020,7 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
   if (!def.flying && isBlocked(state, Math.floor(ux / TILE), Math.floor(uy / TILE))) { ux = x; uy = y; }
   const activeWorker = def.worker && !(unitId?.toLowerCase() === 'chicken' && (state.bonuses?.[owner]?.chickenMult || 1) > 1);
   const maxHp = Math.round(def.hp * (activeWorker ? 1 : bns.hpMult));
-  let oh = activeWorker ? 0 : bns.overheal;
+  let oh = (def.oh || 0) + (activeWorker ? 0 : bns.overheal);
   let spentSteel = false;
   if ((owner === 1 || owner === 2) && !activeWorker && (state.steel?.[owner] || 0) >= 3) {
     state.steel[owner] -= 3;
@@ -950,6 +1039,10 @@ export function spawnUnit(data, state, owner, unitId, x, y, bonus = { dmgMult:1,
     dropT: fromCard ? 0 : 1, dropDur: 0.28, landed: !fromCard,
     isWave: false, isBoss: false, retreating: false, combatIdleT: 0, targetPropId: null, minerStallT: 0, minerScanCd: 0
   };
+  if (unitId === 'kingdomdragon') {
+    u._popZ = Math.round((def.sz || 180) * 0.68 * 0.82);
+    state._kdPopZ = u._popZ;
+  }
   if (def.rally > 0) u.rallyPending = true;
   syncUnitTotemHp(data, state, u);
   state.units.push(u);
@@ -1618,13 +1711,26 @@ function applyDmg(data, state, t, raw, ap, isB, attOwner = 0, playSfx = true, at
   if (isB) d = raw * bns.dmg * fMult * tMult * bns.siege;
   else { d = raw * bns.dmg * fMult * tMult; if (!ap) d = Math.max(2, d - t.armor); }
   if (!isB && tDef?.flying && attUnit && (data.UNITS[attUnit.unitId]?.range || 0) <= 40) d *= 0.5;
+  const aDefCrit = attUnit && unitDef(data, attUnit);
+  let crit = false;
+  if (aDefCrit && Math.random() * 100 < (aDefCrit.critChance ?? 10)) {
+    crit = true;
+    d *= 1 + (aDefCrit.critDmg ?? 50) / 100;
+  }
   const hpBefore = Math.max(0, t.hp) + Math.max(0, t.oh || 0);
-  dealRaw(t, d); addDmgNum(state, t, d, isB);
+  dealRaw(t, d); addDmgNum(state, t, d, isB, true, crit);
   if (attUnit) applyLifelink(data, state, attUnit, Math.min(d, hpBefore));
   if (!isB) {
     if (attUnit && burnDps <= 0) { const aDef = unitDef(data, attUnit); if (aDef && aDef.burnDps > 0) { burnDps = aDef.burnDps; burnDur = aDef.burnDur || 4; } }
     if (burnDps > 0) applyBurn(state, t, burnDps, burnDur || 4, attOwner);
     if (attUnit) applyFreeze(t, unitDef(data, attUnit)?.freeze);
+    if (attUnit && t.hp > 0 && (aDefCrit?.knockback || 0) > 0) {
+      const kx = t.x - attUnit.x, ky = t.y - attUnit.y, kd = Math.hypot(kx, ky) || 1;
+      const px = t.x, py = t.y, km = t.isBoss ? 0.35 : (tDef?.titan ? 0.5 : 1);
+      t.x = Math.max(TILE, Math.min(state.ww - TILE, t.x + (kx / kd) * aDefCrit.knockback * km));
+      t.y = Math.max(TILE, Math.min(state.wh - TILE, t.y + (ky / kd) * aDefCrit.knockback * km));
+      clampGroundUnit(state, t, tDef || { r:9 }, px, py, unitRadius(data, t), (tDef?.titan || t.isBoss) ? 3 : 1);
+    }
   }
   if (!isB && t.owner === 3 && !t.isWave) {
     if (attOwner === 1 || attOwner === 2) t.lastHitOwner = attOwner;
@@ -1632,6 +1738,9 @@ function applyDmg(data, state, t, raw, ap, isB, attOwner = 0, playSfx = true, at
   }
   if (isB && attUnit && state.bonuses[t.owner]?.thorns > 0 && (data.UNITS[attUnit.unitId]?.range || 0) <= 40) {
     const refl = d * state.bonuses[t.owner].thorns;
+    dealRaw(attUnit, refl); addDmgNum(state, attUnit, refl, false);
+  } else if (!isB && attUnit && (tDef?.thorns || 0) > 0 && (aDefCrit?.range || 0) <= 40) {
+    const refl = d * (tDef.thorns / 100);
     dealRaw(attUnit, refl); addDmgNum(state, attUnit, refl, false);
   }
   const aDefS = attUnit && unitDef(data, attUnit);
@@ -2399,68 +2508,89 @@ function unstick(u, prevX, prevY, speed, dt) {
 }
 const ALT_COLS = ['#fb923c', '#67e8f9', '#facc15', '#c084fc', '#4ade80', '#fb7185'];
 
-function stepAltAttack(data, state, u, def, byOwn, haste, myBns, dt) {
-  if (!(def.altDmg > 0)) return;
-  if (u.altCd === undefined) u.altCd = 0.25;
-  u.altCd -= dt * haste * myBns.atkSpd;
-  if (u.altCd > 0) return;
-
-  const altRange = def.altRange || 180;
-  const mode = def.altMode || 'enemy';
-  let tgt = null, isB = false, tx = 0, ty = 0, blind = false;
-
-  if (mode === 'blind' || mode === 'scatter' || mode === 'random') {
-    if (state.peaceful[u.owner]) { u.altCd = 0.4; return; }
-    const ang = Math.random() * Math.PI * 2, dist = 45 + Math.random() * Math.max(20, altRange - 45);
-    tx = Math.max(TILE, Math.min(state.ww - TILE, u.x + Math.cos(ang) * dist));
-    ty = Math.max(TILE, Math.min(state.wh - TILE, u.y + Math.sin(ang) * dist));
-    blind = true;
-  } else {
-    const candU = [];
-    forEachUnitInRadius(state, u.x, u.y, altRange, e => {
-      if (foe(e.owner, u.owner) && (e.owner !== 3 || e.isWave)) candU.push(e);
-    });
-    if (candU.length) {
-      tgt = candU[Math.floor(Math.random() * candU.length)];
-    } else {
-      const candB = [];
-      for (let ow = 1; ow <= 3; ow++) {
-        if (!foe(ow, u.owner)) continue;
-        const list = byOwn[ow];
-        for (let bi = 0; bi < list.length; bi++) {
-          if (distToBldg(list[bi], u.x, u.y) <= altRange) candB.push(list[bi]);
-        }
-      }
-      if (candB.length) { tgt = candB[Math.floor(Math.random() * candB.length)]; isB = true; }
-    }
-    if (!tgt) { u.altCd = 0.2; return; }
-    tx = tgt.x; ty = tgt.y;
-  }
-
-  u.altCd = Math.max(0.15, def.altCd || 2.5);
-  let dmg = def.altDmg * (u.bannerTimer > 0 ? 1.45 : 1.0);
-  let ap = !!def.altAp, splash = def.altSplash || 0, spd = def.altSpd || 340;
-  let burnDps = def.altBurnDps || 0, burnDur = def.altBurnDur || 0, freeze = def.altFreeze || 0, chain = def.altChain || 0;
-  let color = def.altColor === 'random' ? ALT_COLS[Math.floor(Math.random() * ALT_COLS.length)] : def.altColor;
-  let pw = def.altSize || (splash > 0 ? 7 : 5);
-
-  if (mode === 'chaos') {
-    const roll = Math.floor(Math.random() * 4);
-    if (roll === 0) { color ||= '#fb923c'; splash = Math.max(splash, 48); burnDps = Math.max(burnDps, 10); burnDur = Math.max(burnDur, 4); pw = Math.max(pw, 7); }
-    else if (roll === 1) { color ||= '#67e8f9'; freeze = Math.max(freeze, 2.2); pw = Math.max(pw, 6); }
-    else if (roll === 2) { color ||= '#facc15'; chain = Math.max(chain, 2); ap = true; spd = Math.max(spd, 450); }
-    else { color ||= '#c084fc'; ap = true; dmg *= 1.4; pw = Math.max(pw, 6); }
-  }
-
-  color ||= (splash > 0 ? '#fb923c' : (u.owner === 1 ? '#67e8f9' : '#fda4af'));
-  sfxAt(state, splash > 0 ? 'boom' : 'bow', u.x, u.y);
-  state.projectiles.push({
-    owner: u.owner, x: u.x, y: u.y, target: tgt, tx, ty, isB, isProp: false, blind,
-    spd, dmg, ap, splash, sm: 1, color, pw, ph: splash > 0 ? pw : Math.max(2, Math.round(pw * 0.6)),
-    attUnit: u, burnDps, burnDur, freeze, chain, chainRange: def.chainRange || 130, chainMult: def.chainMult || 0.75
-  });
+function unitShotOrigin(u, def) {
+  if (u.unitId !== 'kingdomdragon') return { x: u.x, y: u.y, z: 0 };
+  const h = (def.sz >= 35 ? 0.68 : 0.58) * (def.sz || 180);
+  const asp = window.ART?.spriteAspect?.(def.sprite || u.unitId) || 0.72;
+  const w = h / asp;
+  const dx = (u.facing || 1) * w * 0.25;
+  const wx = (dx / 28) * TILE;
+  return { x: u.x + wx, y: u.y - wx, z: Math.round(h * 0.58) };
 }
 
+function stepAltAttack(data, state, u, def, byOwn, haste, myBns, dt) {
+  const alts = def._alts || (def.altDmg > 0 ? [{
+    dmg: def.altDmg, cd: def.altCd, range: def.altRange, splash: def.altSplash, ap: def.altAp,
+    color: def.altColor, size: def.altSize, spd: def.altSpd, burnDps: def.altBurnDps,
+    burnDur: def.altBurnDur, freeze: def.altFreeze, chain: def.altChain, mode: def.altMode
+  }] : null);
+  if (!alts?.length) return;
+  const cds = (u.altCds ||= []);
+  for (let idx = 0; idx < alts.length; idx++) {
+    const a = alts[idx];
+    if (!(a.dmg > 0)) continue;
+    if (cds[idx] === undefined) cds[idx] = 0.25 + idx * 0.2;
+    cds[idx] -= dt * haste * myBns.atkSpd;
+    if (cds[idx] > 0) continue;
+
+    const altRange = a.range || 180;
+    const mode = a.mode || 'enemy';
+    let tgt = null, isB = false, tx = 0, ty = 0, blind = false;
+
+    if (mode === 'blind' || mode === 'scatter' || mode === 'random') {
+      if (state.peaceful[u.owner]) { cds[idx] = 0.4; continue; }
+      const ang = Math.random() * Math.PI * 2, dist = 45 + Math.random() * Math.max(20, altRange - 45);
+      tx = Math.max(TILE, Math.min(state.ww - TILE, u.x + Math.cos(ang) * dist));
+      ty = Math.max(TILE, Math.min(state.wh - TILE, u.y + Math.sin(ang) * dist));
+      blind = true;
+    } else {
+      const candU = [];
+      forEachUnitInRadius(state, u.x, u.y, altRange, e => {
+        if (foe(e.owner, u.owner) && (e.owner !== 3 || e.isWave)) candU.push(e);
+      });
+      if (candU.length) {
+        tgt = candU[Math.floor(Math.random() * candU.length)];
+      } else {
+        const candB = [];
+        for (let ow = 1; ow <= 3; ow++) {
+          if (!foe(ow, u.owner)) continue;
+          const list = byOwn[ow];
+          for (let bi = 0; bi < list.length; bi++) {
+            if (distToBldg(list[bi], u.x, u.y) <= altRange) candB.push(list[bi]);
+          }
+        }
+        if (candB.length) { tgt = candB[Math.floor(Math.random() * candB.length)]; isB = true; }
+      }
+      if (!tgt) { cds[idx] = 0.2; continue; }
+      tx = tgt.x; ty = tgt.y;
+    }
+
+    cds[idx] = Math.max(0.15, a.cd || 2.5);
+    let dmg = a.dmg * (u.bannerTimer > 0 ? 1.45 : 1.0);
+    let ap = !!a.ap, splash = a.splash || 0, spd = a.spd || 340;
+    let burnDps = a.burnDps || 0, burnDur = a.burnDur || 0, freeze = a.freeze || 0, chain = a.chain || 0;
+    let color = a.color === 'random' ? ALT_COLS[Math.floor(Math.random() * ALT_COLS.length)] : a.color;
+    let pw = a.size || (splash > 0 ? 7 : 5);
+
+    if (mode === 'chaos') {
+      const roll = Math.floor(Math.random() * 4);
+      if (roll === 0) { color ||= '#fb923c'; splash = Math.max(splash, 48); burnDps = Math.max(burnDps, 10); burnDur = Math.max(burnDur, 4); pw = Math.max(pw, 7); }
+      else if (roll === 1) { color ||= '#67e8f9'; freeze = Math.max(freeze, 2.2); pw = Math.max(pw, 6); }
+      else if (roll === 2) { color ||= '#facc15'; chain = Math.max(chain, 2); ap = true; spd = Math.max(spd, 450); }
+      else { color ||= '#c084fc'; ap = true; dmg *= 1.4; pw = Math.max(pw, 6); }
+    }
+
+    color ||= (splash > 0 ? '#fb923c' : (u.owner === 1 ? '#67e8f9' : '#fda4af'));
+    sfxAt(state, splash > 0 ? 'boom' : 'bow', u.x, u.y);
+    const so = unitShotOrigin(u, def);
+    state.projectiles.push({
+      owner: u.owner, x: so.x, y: so.y, pz: so.z, startZ: so.z, dist0: Math.hypot(tx - so.x, ty - so.y) || 1,
+      target: tgt, tx, ty, isB, isProp: false, blind, isAlt: true,
+      spd, dmg, ap, splash, sm: 1, color, pw, ph: splash > 0 ? pw : Math.max(2, Math.round(pw * 0.6)),
+      attUnit: u, burnDps, burnDur, freeze, chain, chainRange: def.chainRange || 130, chainMult: def.chainMult || 0.75
+    });
+  }
+}
 export function stepSimulation(data, state, ui, rawDt, speedMult) {
   if (state.pvpMode === 'guest') {
     for (const b of state.buildings) {
@@ -2488,11 +2618,58 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
 
   for (const ch of state.chests) if (ch.beaconT > 0) ch.beaconT = Math.max(0, ch.beaconT - dt);
 
-  const tc = { 1:0, 2:0 };
+  const tc = { 1:0, 2:0 }, kSets = { 1: new Set(), 2: new Set() };
+  for (const b of state.buildings) {
+    if (b.owner === 1 || b.owner === 2) kSets[b.owner].add(getStructDef(data, b.cardId)?.name || b.cardId);
+  }
+  state.kingdom = { 1: kSets[1].size, 2: kSets[2].size };
+  for (const b of state.buildings) {
+    if (b.owner !== 1 && b.owner !== 2) continue;
+    const wantKgHp = state.kingdom[b.owner] || 0, prevKgHp = b.kingdomHp || 0;
+    if (wantKgHp !== prevKgHp) {
+      const diff = wantKgHp - prevKgHp;
+      b.maxHp = Math.max(1, b.maxHp + diff);
+      if (diff > 0) b.hp = Math.min(b.maxHp, b.hp + diff);
+      else b.hp = Math.min(b.hp, b.maxHp);
+      b.kingdomHp = wantKgHp;
+    }
+  }
+  state.kingdomRewards ||= { 1: {}, 2: {} };
   const bns = {
-    1:{ dmg:1, gold:1, siege:1, spawn:1, move:1, armor:0, hpMult:1, atkSpd:1, range:1, regen:0, drawSpd:1, overheal:0, bounty:1, thorns:0, shopSlots:4, chickenMult:1 },
-    2:{ dmg:1, gold:1, siege:1, spawn:1, move:1, armor:0, hpMult:1, atkSpd:1, range:1, regen:0, drawSpd:1, overheal:0, bounty:1, thorns:0, shopSlots:4, chickenMult:1 }
+    1:{ dmg:1, gold:1, siege:1, spawn:1, move:1, armor:0, hpMult:1, atkSpd:1, range:1, regen:0, drawSpd:1, overheal:0, bounty:1, thorns:0, shopSlots:3, chickenMult:1 },
+    2:{ dmg:1, gold:1, siege:1, spawn:1, move:1, armor:0, hpMult:1, atkSpd:1, range:1, regen:0, drawSpd:1, overheal:0, bounty:1, thorns:0, shopSlots:3, chickenMult:1 }
   };
+  for (const ow of [1, 2]) {
+    const k = state.kingdom[ow], kr = (state.kingdomRewards[ow] ||= {}), o = bns[ow];
+    const notify = (m) => {
+      if (ow === state.myId) ui.onKingdom?.(m);
+      else if (state.pvpMode === 'host' && ow === 2) state.netEvents.push({ t:'kg', m });
+    };
+    if (k >= 10) { o.shopSlots++; if (!kr.r10) { kr.r10 = true; notify(10); } }
+    if (k >= 20) { o.drawSpd += 0.10; if (!kr.r20) { kr.r20 = true; notify(20); } }
+    if (k >= 30) {
+      o.shopSlots++;
+      if (!kr.r30) {
+        kr.r30 = true;
+        giveCardToHand(data, state, ui, ow, 'dragonegg', true);
+        if (data.CARDS.dragonegg) {
+          if (ow === state.myId) ui.onDrawAnim?.('dragonegg');
+          else if (state.pvpMode === 'host' && ow === 2) state.netEvents.push({ t:'draw', id:'dragonegg' });
+        }
+        notify(30);
+      }
+    }
+    if (k >= 40 && !kr.r40) {
+      kr.r40 = true;
+      hatchDragonEgg(data, state, ui, ow);
+      giveCardToHand(data, state, ui, ow, 'kingdomdragon', true);
+      if (data.CARDS.kingdomdragon) {
+        if (ow === state.myId) ui.onDrawAnim?.('kingdomdragon');
+        else if (state.pvpMode === 'host' && ow === 2) state.netEvents.push({ t:'draw', id:'kingdomdragon' });
+      }
+      notify(40);
+    }
+  }
   for (const mt of state.mapTowers) {
     mt.p1 = false; mt.p2 = false;
     for (const b of state.buildings) if (rectsNear(mt, b, mt.rad)) { if (b.owner === 1) mt.p1 = true; else if (b.owner === 2) mt.p2 = true; }
@@ -3056,6 +3233,20 @@ u._px = u.x; u._py = u.y;
 
     stepAltAttack(data, state, u, def, byOwn, haste, myBns, dt);
 
+    if ((def.auraHeal || 0) > 0 && (u._auraT = (u._auraT || 0) + dt) >= 1) {
+      u._auraT -= 1;
+      const rad = def.auraRad || 110, hv = def.auraHeal;
+      let healedAny = false;
+      forEachUnitInRadius(state, u.x, u.y, rad, a => {
+        if (a.owner === u.owner && a.hp > 0 && a.hp < a.maxHp) {
+          const before = a.hp;
+          a.hp = Math.min(a.maxHp, a.hp + hv);
+          if (a.hp - before >= 1) { addHealNum(state, a, a.hp - before, false); healedAny = true; }
+        }
+      });
+      if (healedAny) { addRing(state, u.x, u.y, rad / TILE, 'rgba(74,222,128,0.45)'); sfxAt(state, 'heal', u.x, u.y); }
+    }
+
     let bsBusy = false;
     const isKnight = String(u.unitId).replace(/[_\s-]/g, '').toLowerCase() === 'dwarfknight';
     if (u.unitId === 'blacksmith' || (isKnight && (!u.order || u.order.type === 'patrol') && !findNearestEnemyUnit(state, u.x, u.y, 150, u.owner, true))) {
@@ -3133,7 +3324,7 @@ u._px = u.x; u._py = u.y;
           const pRad = (Math.max(pb.w, pb.h) * 0.5 + 2.4) * TILE;
      if (!isIdleWorker && !u.patrolOh && Math.hypot(u.x - pb.x, u.y - pb.y) <= pRad + 2 * TILE) { u.patrolOh = true; u.oh = (u.oh || 0) + 25; }
           if (u.unitId !== 'blacksmith') {
-            const cand = scanTarget(state, u, uById, pb.x, pb.y, 260, dt);
+            const cand = scanTarget(state, u, uById, pb.x, pb.y, Math.max(260, def.range), dt);
             if (cand) { tgt = cand; isB = false; }
           }
           if (!tgt) {
@@ -3146,7 +3337,7 @@ u._px = u.x; u._py = u.y;
       }
 
       if (!movedByOrder && !tgt && !patrolGoal && u.unitId !== 'blacksmith') {
-        const scanR = isIdleWorker ? 95 : ((state.peaceful[u.owner] || isResting) ? 150 : 240);
+        const scanR = isIdleWorker ? 95 : Math.max((state.peaceful[u.owner] || isResting) ? 150 : 240, def.range);
         if (!isIdleWorker && u.dmg > 0 && tauntBldgs.length) {
           let wallBest = Infinity;
           for (const tb of tauntBldgs) if (foe(tb.b.owner, u.owner)) {
@@ -3156,7 +3347,7 @@ u._px = u.x; u._py = u.y;
         }
         if (!tgt && u.dmg > 0) { tgt = scanTarget(state, u, uById, u.x, u.y, scanR, dt); if (tgt) isB = false; }
         if (!tgt && !isIdleWorker && !state.peaceful[u.owner] && !isResting && hasEnemyBldg[u.owner]) {
-          tgt = scanEnemyBldg(state, u, bById, byOwn, u.x, u.y, 195, dt);
+          tgt = scanEnemyBldg(state, u, bById, byOwn, u.x, u.y, def.range > 195 ? def.range + 40 : 195, dt);
           if (tgt) isB = true;
         }
         const harvest = harvestKind(u.unitId);
@@ -3194,17 +3385,21 @@ u._px = u.x; u._py = u.y;
               if ((data.UNITS[u.unitId]?.range || 0) > 40) {
                 sfxAt(state, def.splash ? 'boom' : 'bow', u.x, u.y);
                 const pSz = def.projSize || (def.splash ? 7 : 5), pCol = def.projColor || (u.unitId === 'wyvern' ? '#fb923c' : (u.unitId === 'airship' ? '#f5c451' : (def.splash ? '#fb923c' : (u.owner === 1 ? '#67e8f9' : '#fda4af')))), pSpd = def.projSpd || (def.splash ? 245 : 350);
-                state.projectiles.push({ owner:u.owner, x:u.x, y:u.y, target:tgt, tx:tgt.x, ty:tgt.y, isB, isProp, spd:pSpd, dmg, ap:def.ap, splash: isProp ? 0 : def.splash, sm:splashMult(def), color:pCol, pw:pSz, ph:def.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)), attUnit:u, burnDps: def.burnDps || 0, burnDur: def.burnDur || 0, freeze: def.freeze || 0, chain: isProp ? 0 : (def.chain || 0), chainRange: def.chainRange || 130, chainMult: def.chainMult || 0.75 });
+                const so = unitShotOrigin(u, def);
+                state.projectiles.push({ owner:u.owner, x:so.x, y:so.y, pz:so.z, startZ:so.z, dist0:Math.hypot(tgt.x - so.x, tgt.y - so.y) || 1, target:tgt, tx:tgt.x, ty:tgt.y, isB, isProp, spd:pSpd, dmg, ap:def.ap, splash: isProp ? 0 : def.splash, sm:splashMult(def), color:pCol, pw:pSz, ph:def.splash ? pSz : Math.max(2, Math.round(pSz * 0.6)), attUnit:u, burnDps: def.burnDps || 0, burnDur: def.burnDur || 0, freeze: def.freeze || 0, chain: isProp ? 0 : (def.chain || 0), chainRange: def.chainRange || 130, chainMult: def.chainMult || 0.75 });
               } else if (isProp) {
                 applyPropDmg(state, tgt, dmg, def.ap, u.owner, u, data);
               } else if (def.splash > 0) {
-                addRing(state, tgt.x, tgt.y, def.splash / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', tgt.x, tgt.y);
+                if (u.unitId === 'kingdomdragon') addExplosion(state, tgt.x, tgt.y, Math.max(1.8, def.splash / TILE), def.projColor || '#38bdf8', 0, u.owner);
+                else addRing(state, tgt.x, tgt.y, def.splash / TILE, '#fb923c', true, '#fb923c', 0.28);
+                sfxAt(state, 'boom', tgt.x, tgt.y);
                 forEachUnitInRadius(state, tgt.x, tgt.y, def.splash, e => { if (foe(e.owner, u.owner)) applyDmg(data, state, e, e === tgt ? dmg : dmg * splashMult(def), def.ap, false, u.owner, false, u); });
                 for (const b of state.buildings) if (foe(b.owner, u.owner) && distToBldg(b, tgt.x, tgt.y) <= def.splash) applyDmg(data, state, b, b === tgt ? dmg : dmg * splashMult(def), def.ap, true, u.owner, false, u);
                 if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75, def, u);
                 unitCrater(data, state, def, tgt.x, tgt.y, u.owner);
               } else {
-                applyDmg(data, state, tgt, dmg, def.ap, isB, u.owner, true, u);
+                if (u.unitId === 'kingdomdragon') { addExplosion(state, tgt.x, tgt.y, 1.8, def.projColor || '#38bdf8', 0, u.owner); sfxAt(state, 'boom', tgt.x, tgt.y); }
+                applyDmg(data, state, tgt, dmg, def.ap, isB, u.owner, u.unitId !== 'kingdomdragon', u);
                 if (def.chain > 0) triggerChainLightning(data, state, tgt, isB, dmg, u.owner, def.chain, def.chainRange || 130, def.chainMult || 0.75, def, u);
               }
             }
@@ -3359,8 +3554,13 @@ u._px = u.x; u._py = u.y;
     if (p.target && p.target.hp > 0) { p.tx = p.target.x; p.ty = p.target.y; }
     const dx = p.tx - p.x, dy = p.ty - p.y, d = Math.hypot(dx, dy);
     if (d <= p.spd * dt + 4) {
+      const kdBoom = p.attUnit?.unitId === 'kingdomdragon' && !p.isAlt;
+      if (kdBoom) {
+        addExplosion(state, p.tx, p.ty, Math.max(1.8, (p.splash || 50) / TILE), p.color || '#38bdf8', 0, p.owner);
+        sfxAt(state, 'boom', p.tx, p.ty);
+      }
       if (p.splash > 0) {
-        addRing(state, p.tx, p.ty, p.splash / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', p.tx, p.ty);
+        if (!kdBoom) { addRing(state, p.tx, p.ty, p.splash / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', p.tx, p.ty); }
         forEachUnitInRadius(state, p.tx, p.ty, p.splash, e => {
           if (!foe(e.owner, p.owner)) return;
           applyDmg(data, state, e, e === p.target ? p.dmg : p.dmg * (p.sm ?? 1), p.ap, false, p.owner, false, p.attUnit, p.burnDps || 0, p.burnDur || 0);
@@ -3379,6 +3579,7 @@ u._px = u.x; u._py = u.y;
 state.projectiles.splice(i, 1);
     } else {
       p.x += (dx / d) * p.spd * dt; p.y += (dy / d) * p.spd * dt;
+      if (p.startZ > 0) p.pz = p.startZ * Math.min(1, Math.hypot(p.tx - p.x, p.ty - p.y) / (p.dist0 || 1));
       if (p.blind && !p.target && !(p.splash > 0)) {
         const hit = findNearestEnemyUnit(state, p.x, p.y, 16, p.owner, true);
         if (hit) {
@@ -3407,7 +3608,14 @@ state.projectiles.splice(i, 1);
       if (u.graveCard) {
         const gc = u.graveCard, gps = state.p[gc.owner];
         if (gps && data.CARDS[gc.cardId]) {
-          gps.discardPile.push(gc.cardId);
+          if (unitDef(data, u)?.soulbound && gps.hand.length < MAX_HAND) {
+            addToHand(gps, gc.cardId);
+            addRing(state, u.x, u.y, 1.4, '#67e8f9');
+            addText(state, u.x, u.y, 'SOULBOUND!', '#67e8f9');
+            if (gc.owner === state.myId) ui.onHudDirty?.();
+          } else {
+            gps.discardPile.push(gc.cardId);
+          }
           if (gc.owner === state.myId) deckDirty = true;
         }
       }
@@ -3440,8 +3648,9 @@ state.projectiles.splice(i, 1);
           state.gold[killer] += g;
           addResText(state, u.x, u.y, `+${g} Gold`, '#f5c451', killer);
         }
-        if (def?.onDeath === 'heal_killer' && (killer === 1 || killer === 2)) {
-          const rad = def.onDeathRad || 130, hv = def.onDeathVal || 40;
+      const hList = def?._onDeaths || (def?.onDeath ? [{ type: def.onDeath, val: def.onDeathVal || 0, rad: def.onDeathRad || 130 }] : []);
+        for (const odObj of hList) if (odObj.type === 'heal_killer' && (killer === 1 || killer === 2)) {
+          const rad = odObj.rad || 130, hv = odObj.val || 40;
           forEachUnitInRadius(state, u.x, u.y, rad, f => {
             if (f.owner !== killer) return;
             const before = f.hp; f.hp = Math.min(f.maxHp, f.hp + hv);
@@ -3455,46 +3664,50 @@ state.projectiles.splice(i, 1);
         state.gold[k] += g;
         addResText(state, u.x, u.y, `+${g} Gold`, '#f5c451', k);
       }
-      const od = def?.onDeath || '';
-      if (od === 'explode') {
-        const rad = def.onDeathRad || 85, dmg = def.onDeathVal || 75;
-        addRing(state, u.x, u.y, rad / TILE, '#fb923c', true, '#fb923c', 0.30); sfxAt(state, 'boom', u.x, u.y);
-        forEachUnitInRadius(state, u.x, u.y, rad, e => { if (foe(e.owner, u.owner)) applyDmg(data, state, e, dmg, true, false, u.owner, false, null, def.burnDps || 0, def.burnDur || 0); });
-        for (const b of state.buildings) if (foe(b.owner, u.owner) && distToBldg(b, u.x, u.y) <= rad) applyDmg(data, state, b, dmg, true, true, u.owner, false);
-      } else if (od === 'heal_allies') {
-        const rad = def.onDeathRad || 120, hv = def.onDeathVal || 40;
-        addRing(state, u.x, u.y, rad / TILE, '#4ade80'); sfxAt(state, 'heal', u.x, u.y);
-        forEachUnitInRadius(state, u.x, u.y, rad, f => {
-          if (f.owner !== u.owner) return;
-          const before = f.hp; f.hp = Math.min(f.maxHp, f.hp + hv);
-          if (f.hp - before >= 1) addHealNum(state, f, f.hp - before, false);
-        });
-      } else if (od === 'freeze') {
-        const rad = def.onDeathRad || 100, dur = def.onDeathVal || 3.5;
-        addRing(state, u.x, u.y, rad / TILE, '#67e8f9', true, '#67e8f9', 0.30); sfxAt(state, 'frost', u.x, u.y);
-        forEachUnitInRadius(state, u.x, u.y, rad, e => { if (foe(e.owner, u.owner)) e.slowTimer = Math.max(e.slowTimer, dur); });
-      } else if (od === 'burn') {
-        const rad = def.onDeathRad || 100, dps = def.onDeathVal || def.burnDps || 12, dur = def.burnDur || 4;
-        addRing(state, u.x, u.y, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', u.x, u.y);
-        forEachUnitInRadius(state, u.x, u.y, rad, e => { if (foe(e.owner, u.owner)) applyBurn(state, e, dps, dur, u.owner); });
-      } else if (od === 'transform' && def.transform) {
-        const rad = def.onDeathRad || 100;
-        addExplosion(state, u.x, u.y, rad / TILE, '#4ade80', 1, u.owner); sfxAt(state, 'levelup', u.x, u.y);
-        forEachUnitInRadius(state, u.x, u.y, rad, e => { transformUnit(data, state, e, def.transform); });
-      } else if (od === 'charm' && (u.owner !== 3 || u.isWave)) {
-        const rad = def.onDeathRad || 100, dur = def.onDeathVal || 5;
-        addRing(state, u.x, u.y, rad / TILE, '#c084fc'); sfxAt(state, 'levelup', u.x, u.y);
-        forEachUnitInRadius(state, u.x, u.y, rad, e => {
-          if (e.hp <= 0 || !foe(e.owner, u.owner)) return;
-          if (!(e.charmTimer > 0)) e.charmOrigOwner = e.owner;
-          if (u.owner === 3 && !e.isWave) { e.isWave = true; e.charmWave = true; }
-          e.owner = u.owner; e.charmTimer = dur;
-          e.order = null; e.aggroId = null; e.scanId = null; e.bScanId = null; e.flyTgtId = null; e.targetPropId = null; e.stallT = 0; e.facing = e.owner === 1 ? 1 : -1;
-          state.selectedUnits.delete(e.id);
-        });
-      } else if (od.startsWith('spawn:') && (u.owner === 1 || u.owner === 2)) {
-        const spId = od.slice(6).trim(), cnt = Math.max(1, Math.round(def.onDeathVal || 1));
-        if (data.UNITS[spId]) { for (let n = 0; n < cnt; n++) spawnUnit(data, state, u.owner, spId, u.x, u.y); addRing(state, u.x, u.y, 1.4, '#c4b5fd'); sfxAt(state, 'spawn', u.x, u.y); }
+      const odList = def?._onDeaths || (def?.onDeath ? [{ type: def.onDeath, val: def.onDeathVal || 0, rad: def.onDeathRad || 85 }] : []);
+      for (const odObj of odList) {
+        const od = odObj.type || '', odVal = odObj.val, odRad = odObj.rad;
+        if (od === 'explode') {
+          const rad = odRad || 85, dmg = odVal || 75;
+          addRing(state, u.x, u.y, rad / TILE, '#fb923c', true, '#fb923c', 0.30); sfxAt(state, 'boom', u.x, u.y);
+          forEachUnitInRadius(state, u.x, u.y, rad, e => { if (foe(e.owner, u.owner)) applyDmg(data, state, e, dmg, true, false, u.owner, false, null, def.burnDps || 0, def.burnDur || 0); });
+          for (const b of state.buildings) if (foe(b.owner, u.owner) && distToBldg(b, u.x, u.y) <= rad) applyDmg(data, state, b, dmg, true, true, u.owner, false);
+        } else if (od === 'heal_allies') {
+          const rad = odRad || 120, hv = odVal || 40;
+          addRing(state, u.x, u.y, rad / TILE, '#4ade80'); sfxAt(state, 'heal', u.x, u.y);
+          forEachUnitInRadius(state, u.x, u.y, rad, f => {
+            if (f.owner !== u.owner) return;
+            const before = f.hp; f.hp = Math.min(f.maxHp, f.hp + hv);
+            if (f.hp - before >= 1) addHealNum(state, f, f.hp - before, false);
+          });
+        } else if (od === 'freeze') {
+          const rad = odRad || 100, dur = odVal || 3.5;
+          addRing(state, u.x, u.y, rad / TILE, '#67e8f9', true, '#67e8f9', 0.30); sfxAt(state, 'frost', u.x, u.y);
+          forEachUnitInRadius(state, u.x, u.y, rad, e => { if (foe(e.owner, u.owner)) e.slowTimer = Math.max(e.slowTimer, dur); });
+        } else if (od === 'burn') {
+          const rad = odRad || 100, dps = odVal || def.burnDps || 12, dur = def.burnDur || 4;
+          addRing(state, u.x, u.y, rad / TILE, '#fb923c', true, '#fb923c', 0.28); sfxAt(state, 'boom', u.x, u.y);
+          forEachUnitInRadius(state, u.x, u.y, rad, e => { if (foe(e.owner, u.owner)) applyBurn(state, e, dps, dur, u.owner); });
+        } else if (od === 'transform' && def.transform) {
+          const rad = odRad || 100;
+          addExplosion(state, u.x, u.y, rad / TILE, '#4ade80', 1, u.owner); sfxAt(state, 'levelup', u.x, u.y);
+          forEachUnitInRadius(state, u.x, u.y, rad, e => { transformUnit(data, state, e, def.transform); });
+        } else if (od === 'charm' && (u.owner !== 3 || u.isWave)) {
+          const rad = odRad || 100, dur = odVal || 5;
+          addRing(state, u.x, u.y, rad / TILE, '#c084fc'); sfxAt(state, 'levelup', u.x, u.y);
+          forEachUnitInRadius(state, u.x, u.y, rad, e => {
+            if (e.hp <= 0 || !foe(e.owner, u.owner)) return;
+            if (!(e.charmTimer > 0)) e.charmOrigOwner = e.owner;
+            if (u.owner === 3 && !e.isWave) { e.isWave = true; e.charmWave = true; }
+            e.owner = u.owner; e.charmTimer = dur;
+            e.order = null; e.aggroId = null; e.scanId = null; e.bScanId = null; e.flyTgtId = null; e.targetPropId = null; e.stallT = 0; e.facing = e.owner === 1 ? 1 : -1;
+            state.selectedUnits.delete(e.id);
+          });
+        } else if (od.startsWith('spawn:') && (u.owner === 1 || u.owner === 2)) {
+          const [, rawId, rawCnt] = od.split(':').map(s => s.trim());
+          const cnt = rawCnt ? Math.max(1, Math.round(Number(rawCnt) || 1)) : Math.max(1, Math.round(odVal || 1));
+          if (rawId && data.UNITS[rawId]) { for (let n = 0; n < cnt; n++) spawnUnit(data, state, u.owner, rawId, u.x, u.y); addRing(state, u.x, u.y, 1.4, '#c4b5fd'); sfxAt(state, 'spawn', u.x, u.y); }
+        }
       }
     }
   }

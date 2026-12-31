@@ -42,3 +42,5 @@ goblinwatch,Goblin Watchtower,support,3,3,250,,,,,235,11,0.4,40,1,,,,,,,,,goblin
 goblin_totem,Goblin Totem,support,3,3,250,,,,,,,,,,,,,,,,,,goblin,2,,,,,,,,,,,,,,,,,,,,,,,,,,,,,4,3,goblin+goblinraider+goblinking+goblinworker,10
 armillarysphere,Armillary Sphere,support,2,2,150,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,firegem+icegem+lightninggem+watergem,20,10,0.1,,,,,,,,,,,,,,,,,
 chickencoop,Chicken Coop,barracks,4,4,150,0.2,chicken,1,30,,,,,,,,,,,,,,chicken,3,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+dragonegg,Dragon Egg,econ,2,2,200,0.5,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+hatchedegg,Dragon Egg,econ,2,2,100,0.5,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,

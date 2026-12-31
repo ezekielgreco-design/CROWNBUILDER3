@@ -40,12 +40,12 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
     td: state.coop ? (({ wave, tier, phase, phaseTimer, waveDur, portals }) => ({ wave, tier, phase, phaseTimer, waveDur, portals }))(state.td) : undefined,
     b: state.buildings.map(b => [b.id, b.owner, data.BLDG_IDX[b.cardId] ?? b.cardId, b.gx, b.gy, b.w, b.h, b.lvl, Math.round(b.hp), b.maxHp, Math.round(b.oh || 0), +(b.timer.toFixed(2)), +((b.cardTimer || 0).toFixed(2)), b.rot ? 1 : 0, b.isWave ? 1 : 0, b.rallyPoint ? [Math.round(b.rallyPoint.x), Math.round(b.rallyPoint.y), b.rallyPoint.bldgId || 0] : 0]),
     ub: packUnitsB64(data, state.units),
-    pr: state.projectiles.map(p => [Math.round(p.x), Math.round(p.y), p.splash ? 1 : 0, p.color, p.pw || 5, p.ph || 3]),
+    pr: state.projectiles.map(p => [Math.round(p.x), Math.round(p.y), p.splash ? 1 : 0, p.color, p.pw || 5, p.ph || 3, Math.round(p.pz || 0)]),
     ch: state.chests.map(c => [c.id, Math.round(c.x), Math.round(c.y)]),
     tw: state.mapTowers.map(t => [t.p1 ? 1 : 0, t.p2 ? 1 : 0, t.bonus]),
     dp: [...state.destroyedProps],
     g: state.gold[me], inc: state.income[me], wh: state.wheat[me], whi: state.wheatInc[me],
-    st: state.stone[me], sti: state.stoneInc[me], lb: state.lumber[me], lbi: state.lumberInc[me], fd: state.food[me], fdi: state.foodInc[me], gm: state.gem[me], gmi: state.gemInc[me], fa: state.faith[me], fai: state.faithInc[me], sl: state.steel[me], sli: state.steelInc[me], gu: p2.gemsUsed || 0, tb: state.towerBonus[me],
+    st: state.stone[me], sti: state.stoneInc[me], lb: state.lumber[me], lbi: state.lumberInc[me], fd: state.food[me], fdi: state.foodInc[me], gm: state.gem[me], gmi: state.gemInc[me], fa: state.faith[me], fai: state.faithInc[me], sl: state.steel[me], sli: state.steelInc[me], gu: p2.gemsUsed || 0, tb: state.towerBonus[me], kg: state.kingdom?.[me] || 0,
     p2: { h:p2.hand, hl:p2.hl || 0, la:p2.la || 0, dc:p2.drawPile.length, ds:p2.discardPile.length, dt:p2.drawTimer, sh:p2.shop, jt:p2.jit, rt:p2.rerollTier || 0 },
     shd: SHARDS.map(t => [state[`${t}shard`]?.[me] || 0, state[`${t}shardInc`]?.[me] || 0]), gst: state.gems?.[me] || [], er: state.earth?.[me] || [],
     up: packUps(data, state),
@@ -112,7 +112,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   }
 
   unpackUps(state, m.up);
-  state.projectiles = m.pr.map(([x, y, splash, color, pw, ph]) => ({ x, y, splash, color, pw: pw || 5, ph: ph || 3 }));
+  state.projectiles = m.pr.map(([x, y, splash, color, pw, ph, pz]) => ({ x, y, splash, color, pw: pw || 5, ph: ph || 3, pz: pz || 0 }));
   state.chests = m.ch.map(([id, x, y]) => ({ id, x, y }));
   m.tw.forEach(([p1, p2, bonus], i) => {
     const mt = state.mapTowers[i];
@@ -122,7 +122,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   if (m.wh !== undefined) { state.wheat[me] = m.wh; state.wheatInc[me] = m.whi || 0; }
   if (m.st !== undefined) { state.stone[me] = m.st; state.stoneInc[me] = m.sti || 0; }
   if (m.lb !== undefined) { state.lumber[me] = m.lb; state.lumberInc[me] = m.lbi || 0; }
-  state.towerBonus[me] = m.tb;
+  state.towerBonus[me] = m.tb; (state.kingdom ||= { 1: 0, 2: 0 })[me] = m.kg || 0;
   state.food[me] = m.fd || 0; state.foodInc[me] = m.fdi || 0; state.gem[me] = m.gm || 0; state.gemInc[me] = m.gmi || 0; state.p[me].gemsUsed = m.gu || 0;
   state.faith[me] = Math.max(0, m.fa || 0); state.faithInc[me] = m.fai || 0; state.steel[me] = m.sl || 0; state.steelInc[me] = m.sli || 0;
 
@@ -151,8 +151,9 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
         window.ART?.invalidateArea?.(x - 2, y - 2, x + 3, y + 3);
       }
     }
-    else if (ev.t === 'dmg') addDmgNum(state, { x:ev.x, y:ev.y, owner:ev.own }, ev.v, ev.isB, false);
-    else if (ev.t === 'heal') addHealNum(state, { x:ev.x, y:ev.y }, ev.v, ev.isB, false);
+    else if (ev.t === 'dmg') addDmgNum(state, { x:ev.x, y:ev.y, owner:ev.own }, ev.v, ev.isB, false, !!ev.cr, ev.z ?? null);
+    else if (ev.t === 'kg') ui.onKingdom?.(ev.m);
+    else if (ev.t === 'heal') addHealNum(state, { x:ev.x, y:ev.y }, ev.v, ev.isB, false, ev.z ?? null);
     else if (ev.t === 'ring') addRing(state, ev.x, ev.y, ev.r, ev.col, false, ev.f || null, ev.d || 0.45);
     else if (ev.t === 'boom') addExplosion(state, ev.x, ev.y, ev.r, ev.col, ev.sh, ev.own, false);
     else if (ev.t === 'arrows') addArrows(state, ev.x, ev.y, ev.r, false);
