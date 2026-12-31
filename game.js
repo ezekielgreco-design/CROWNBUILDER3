@@ -12,6 +12,7 @@ import { sendHostSnapshot, applyGuestSnapshot, handleHostAction } from './pvp.js
 import { castEarth, moveEarth } from './earth.js';
 import { castGem, moveGem, bldgRates, isTroopSpawner, setRallyPoint } from './sim.js';
 import { isoToGridH, draw } from './render.js';
+import { coachPropAt, coachPropOrdered } from './coach.js';
 
 for (const [k, v] of [['--bg','#070B14'],['--panel','#0E1424'],['--panel2','#141D33'],['--bd','#253457'],['--bd-hi','#3A5285'],['--mut','#8FA3C7']]) {
   document.documentElement.style.setProperty(k, v);
@@ -784,13 +785,20 @@ function tetherCard(c, cx) {
 }
 
 function gemPopup(ps) {
+  const banked = ps.gemsBanked || 0, gained = banked - (state.banksShown || 0);
+  if (gained > 0) { state.banksShown = banked; prismPop(`+${gained} `); }
   const used = Math.floor((ps.gemsUsed || 0) + 0.001), spent = used - (state.gemsShown || 0);
   if (spent < 1 || performance.now() - (state.gemPopAt || 0) < 1000) return;
   state.gemsShown = used; state.gemPopAt = performance.now();
+  prismPop(`-${spent} `);
+}
+
+// floating number + Prism icon above the draw bar
+function prismPop(text) {
   const bar = document.getElementById('draw-bar-wrap').getBoundingClientRect();
   const el = document.createElement('div');
   el.className = 'gem-pop';
-  el.textContent = `-${spent} `;
+  el.textContent = text;
   const icon = new Image(); icon.className = 'res-icon'; icon.alt = 'Prisms';
   icon.onerror = () => icon.replaceWith('Prisms');
   icon.src = 'assets/gem.png';
@@ -1484,12 +1492,14 @@ window.addEventListener('mouseup', e => {
       if (handleRallyClick()) { /* rally point set or cleared */ }
       else if (state.selectedUnits.size > 0) {
         const hostile = o => o.owner === state.opId || o.owner === 3;
-        const hit = pickTarget({ unit: hostile, chest: true, bldg: b => hostile(b) || b.owner === state.myId, prop: true });
+        const tipped = coachPropAt(state, mouse.sx, mouse.sy); // clicking the tree/rock tip targets its prop
+        const hit = tipped ? { type:'prop', obj:tipped } : pickTarget({ unit: hostile, chest: true, bldg: b => hostile(b) || b.owner === state.myId, prop: true });
         const type = hit?.type, mine = type === 'bldg' && hit.obj.owner === state.myId;
         const tgt = (type === 'unit' || (type === 'bldg' && !mine)) ? hit.obj : null;
         const patrol = mine ? hit.obj : null;
         const ep = type === 'prop' ? hit.obj : null;
         const dest = type === 'chest' ? hit : { x:mouse.wx, y:mouse.wy };
+        if (ep) coachPropOrdered(state, ep);
         if (state.pvpMode === 'guest') {
           window.NET.send({ type:'ORDER', ids:[...state.selectedUnits], tgtId:tgt ? tgt.id : null, patrolId:patrol ? patrol.id : null, propId:ep ? ep.id : null, x:Math.round(dest.x), y:Math.round(dest.y) });
         } else {
@@ -1616,7 +1626,7 @@ const TUT_STEPS = [
   { text:'Use scroll wheel or Q and E to zoom', icon:'assets/zoomtut.png' },
   { text:'Open the shop with the shop button above your hand to buy cards for your deck', icon:'assets/shoptut.png' },
   { text:'Hover the resources at the top left of your screen to see what each one does.', icon:'assets/resourcetut.png' },
-  { text:"The blue bar above your hand will draw you a card each time it fills up. You have a soft hand size limit of 9 so don't let them sit in your hand too long! Click to dismiss this message.", icon:'assets/drawtut.png' }
+  { text:"The blue bar above your hand draws you a card each time it fills. While your hand is full (9 cards), it banks 10 Prisms instead, which are consumed to boost your future draws. Click to dismiss this message.", icon:'assets/drawtut.png' }
 ];
 let tutStep = 0, tutPan = 0, tutZoom = 0, tutDoneAt = 0, tutShownStep = -1;
 try { tutStep = Math.max(0, Math.min(TUT_STEPS.length, Number(localStorage.getItem('cb-tut-step') || 0))); } catch {}
@@ -1627,6 +1637,37 @@ tutBox.style.cssText = 'position:fixed;right:12px;top:calc(var(--top-h, 48px) + 
 tutBox.innerHTML = '<img id="tut-img" alt="" style="width:102px;height:102px;object-fit:contain;image-rendering:pixelated;flex-shrink:0" onerror="this.style.display=\'none\'"><div id="tut-txt"></div><div style="position:absolute;left:0;right:0;bottom:0;height:3px;background:#090E1A"><div id="tut-bar" style="height:100%;width:0%;background:#38bdf8;transition:width 0.12s"></div></div>';
 document.body.appendChild(tutBox);
 tutBox.onclick = () => { if (tutStep === 5) completeTutStep(5); };
+
+// --- tutorial arrows ---
+const tutArrow = document.createElement('div');
+tutArrow.style.cssText = 'position:fixed;left:0;top:0;width:40px;height:48px;z-index:46;pointer-events:none;display:none';
+tutArrow.innerHTML = '<svg width="40" height="48" viewBox="0 0 40 48" style="display:block;overflow:visible;filter:drop-shadow(0 0 6px #38bdf8)"><path d="M13 2H27V24H37L20 46L3 24H13Z" fill="#38bdf8" stroke="#e0f2fe" stroke-width="2.5"/></svg>';
+document.body.appendChild(tutArrow);
+tutArrow.firstChild.animate?.([{ opacity:1 }, { opacity:0.2 }], { duration:450, direction:'alternate', iterations:Infinity, easing:'ease-in-out' });
+
+// tutorial step -> what to point at; steps not listed (pan, zoom, draw bar) get no arrow
+const TUT_ARROWS = {
+  0: { find: () => document.querySelectorAll('#hand-row .card'), below:false },
+  3: { find: () => document.querySelectorAll('#b-shop'), below:false },
+  4: { find: () => document.querySelectorAll('#topbar [data-res-key]'), below:true }
+};
+
+function placeTutArrow() {
+  requestAnimationFrame(placeTutArrow);
+  const target = TUT_ARROWS[tutStep];
+  const covered = [...document.querySelectorAll('.modal')].some(m => getComputedStyle(m).display !== 'none');
+  const rects = target && tipsEnabled && !tutDoneAt && !covered && tutBox.style.display !== 'none'
+    ? [...target.find()].map(el => el.getBoundingClientRect()).filter(r => r.width && r.height) : [];
+  if (!rects.length) { tutArrow.style.display = 'none'; return; }
+  const left = Math.min(...rects.map(r => r.left)), right = Math.max(...rects.map(r => r.right));
+  const bob = Math.abs(Math.sin(performance.now() / 260)) * 8;
+  const y = target.below
+    ? Math.max(...rects.map(r => r.bottom)) + 6 + bob
+    : Math.min(...rects.map(r => r.top)) - 54 - bob;
+  tutArrow.style.display = 'block';
+  tutArrow.style.transform = `translate(${(left + right) / 2 - 20}px, ${y}px) rotate(${target.below ? 180 : 0}deg)`;
+}
+requestAnimationFrame(placeTutArrow);
 
 function completeTutStep(step) {
   if (!tipsEnabled || tutStep !== step || tutDoneAt) return;
@@ -1693,6 +1734,7 @@ if (perfRow) {
   };
   resetBtn.onclick = () => {
     tutStep = 0; tutPan = 0; tutZoom = 0; tutDoneAt = 0; tutShownStep = -1; rotateHintCount = 0; unitHoverHintCount = 0;
+    if (state) state.coach = null;
     tipsEnabled = window.SHOW_TIPS = tipsIn.checked = true;
     try { localStorage.setItem('cb-tut-step', '0'); localStorage.setItem('cb-tips-on', '1'); } catch {}
     renderTut();

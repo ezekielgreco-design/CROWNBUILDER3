@@ -3,6 +3,7 @@ import { TILE, MAX_HEIGHT } from './data.js';
 import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
 import { RARITY, unitDef, boomPos } from './upgrades.js';
 import { earthCells } from './earth.js';
+import { drawCoachTips } from './coach.js';
 
 // Palette built from your main color: your color plus a light tint
 const boomPalettes = new Map();
@@ -1065,51 +1066,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
     ctx.fillText(txt, bx + boxW / 2, by + 16);
   }
 
-  if ((window.SHOW_TIPS !== false) && !state.towerBonus?.[state.myId] && state.mapTowers?.length) {
-    const anchor = state.myId === 1 ? state.p1Start : state.p2Start;
-    if (anchor) {
-      let bestMt = null, bestD = Infinity;
-      for (const mt of state.mapTowers) {
-        const d = Math.hypot((mt.gx + mt.w / 2) - anchor.gx, (mt.gy + mt.h / 2) - anchor.gy);
-        if (d < bestD) { bestD = d; bestMt = mt; }
-      }
-      if (bestMt) {
-        const mz = getHeight(state, bestMt.gx, bestMt.gy);
-        const mPt = isoPos(bestMt.gx + bestMt.w / 2, bestMt.gy + bestMt.h / 2, mz);
-        const sx = (mPt.x - cam.x) * cam.zoom;
-        const sy = (mPt.y - 68 - cam.y) * cam.zoom + Math.sin(state.time * 3.2) * 3.5;
-        const msg = "Place a structure in a monument's zone of influence to gain a buff.";
-        ctx.font = 'bold 11.5px "Quantico", monospace';
-        const lines = [];
-        let line = '';
-        for (const w of msg.split(' ')) {
-          const test = line ? `${line} ${w}` : w;
-          if (ctx.measureText(test).width > 236 && line) { lines.push(line); line = w; }
-          else line = test;
-        }
-        if (line) lines.push(line);
-        const lineH = 15;
-        const boxW = Math.ceil(Math.max(...lines.map(l => ctx.measureText(l).width))) + 20;
-        const boxH = lines.length * lineH + 12;
-        const bx = Math.max(8, Math.min(viewW - boxW - 8, Math.round(sx - boxW / 2)));
-        const by = Math.max((window.TOP_INSET || 0) + 10, Math.min(viewH - boxH - 16, Math.round(sy - boxH)));
-        const alpha = Math.min(1, state.time * 1.5);
-
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = 'rgba(14, 20, 36, 0.94)'; ctx.fillRect(bx, by, boxW, boxH);
-        ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 2; ctx.strokeRect(bx, by, boxW, boxH);
-        if ((mPt.y - cam.y) * cam.zoom > by + boxH + 4) {
-          const px = Math.max(bx + 10, Math.min(bx + boxW - 10, Math.round(sx)));
-          ctx.fillStyle = '#67e8f9';
-          ctx.beginPath(); ctx.moveTo(px - 6, by + boxH); ctx.lineTo(px + 6, by + boxH); ctx.lineTo(px, by + boxH + 7); ctx.closePath(); ctx.fill();
-        }
-        ctx.fillStyle = '#e0f2fe'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-        lines.forEach((l, i) => ctx.fillText(l, bx + boxW / 2, by + 17 + i * lineH));
-        ctx.restore();
-      }
-    }
-  }
+  drawCoachTips(ctx, data, state, cam, viewW, viewH);
 
   drawCrystalAlerts(ctx, state, cam, viewW, viewH);
   drawCoopIndicators(ctx, state, cam, viewW, viewH);

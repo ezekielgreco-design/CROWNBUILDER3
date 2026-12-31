@@ -2389,6 +2389,17 @@ function stepDraw(data, state, ui, ow, interval, step, animate) {
   if ((ps.drawTimer += step) >= interval) { ps.drawTimer -= interval; ps.gemsChecked = false; drawCardToHand(data, state, ui, ow, animate, false, true); }
 }
 
+// with a full hand, each filled meter banks Prisms instead of drawing. Nothing is spent here:
+// Prisms are only consumed by stepDraw, once the hand has room again
+const BANK_GEMS = 10;
+function bankDraw(state, ow, interval, step) {
+  const ps = state.p[ow];
+  if ((ps.drawTimer += step) < interval) return;
+  ps.drawTimer -= interval; ps.gemsChecked = false;
+  state.gem[ow] += BANK_GEMS;
+  ps.gemsBanked = (ps.gemsBanked || 0) + BANK_GEMS;
+}
+
 // units get the same Gold bonus and AI economy multiplier as structures
 export function unitGainMult(state, owner, res) {
   const ai = !state.pvpMode && owner === 2 ? AI_PROFILES[state.diff].econMult : 1;
@@ -3015,7 +3026,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   for (const ow of (state.pvpMode ? [1, 2] : [1])) {
     const ps = state.p[ow], effDraw = Math.max(0.25, bns[ow].drawSpd * drawMult[ow]);
     if (ps.hand.length < SOFT_HAND) stepDraw(data, state, ui, ow, DRAW_INT, dt * effDraw, true);
-    else ps.drawTimer = Math.min(DRAW_INT * 0.99, ps.drawTimer + dt * effDraw);
+    else bankDraw(state, ow, DRAW_INT, dt * effDraw);
   }
 
   inc[1] *= bns[1].gold; inc[2] *= bns[2].gold;
