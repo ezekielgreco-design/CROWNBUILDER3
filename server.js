@@ -27,7 +27,7 @@ const server = http.createServer((req, res) => {
     if (err) { res.writeHead(404); res.end('Not found'); return; }
     const ext = path.extname(full).toLowerCase();
     const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream' };
-    if (ext === '.csv' || ext === '.json') headers['Cache-Control'] = 'no-cache';
+    if (['.html', '.js', '.css', '.csv', '.json'].includes(ext)) headers['Cache-Control'] = 'no-cache';
     res.writeHead(200, headers);
     res.end(data);
   });
