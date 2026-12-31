@@ -996,12 +996,12 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
       ctx.beginPath();
       for (let i = 0; i < 36; i++) {
         const a = (i / 36) * Math.PI * 2;
-        ctx[i ? 'lineTo' : 'moveTo'](pc.x + Math.cos(a) * 250, pc.y + Math.sin(a) * 250);
+        ctx[i ? 'lineTo' : 'moveTo'](pc.x + Math.cos(a) * 250, pc.y + Math.sin(a) * 125);
       }
       ctx.closePath();
-      ctx.fillStyle = 'rgba(167, 139, 250, 0.30)';
+      ctx.fillStyle = 'rgba(167, 139, 250, 0.15)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(167, 139, 250, 0.55)';
+      ctx.strokeStyle = 'rgba(167, 139, 250, 0.35)';
       ctx.lineWidth = 2 / cam.zoom;
       ctx.stroke();
       ctx.restore();
