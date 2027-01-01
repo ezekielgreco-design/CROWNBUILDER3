@@ -2662,9 +2662,6 @@ function stepAltAttack(data, state, u, def, byOwn, haste, myBns, dt) {
 
     if (mode === 'blind' || mode === 'scatter' || mode === 'random') {
       if (state.peaceful[u.owner]) { cds[idx] = 0.4; continue; }
-      const ang = Math.random() * Math.PI * 2, dist = 45 + Math.random() * Math.max(20, altRange - 45);
-      tx = Math.max(TILE, Math.min(state.ww - TILE, u.x + Math.cos(ang) * dist));
-      ty = Math.max(TILE, Math.min(state.wh - TILE, u.y + Math.sin(ang) * dist));
       blind = true;
     } else {
       const candU = [];
@@ -2684,8 +2681,15 @@ function stepAltAttack(data, state, u, def, byOwn, haste, myBns, dt) {
         }
         if (candB.length) { tgt = candB[Math.floor(Math.random() * candB.length)]; isB = true; }
       }
-      if (!tgt) { cds[idx] = 0.2; continue; }
-      tx = tgt.x; ty = tgt.y;
+      if (tgt) { tx = tgt.x; ty = tgt.y; }
+      else if (state.peaceful[u.owner]) { cds[idx] = 0.2; continue; }
+      else blind = true; // nothing in range: fire anyway
+    }
+
+    if (blind) {
+      const ang = Math.random() * Math.PI * 2, dist = 45 + Math.random() * Math.max(20, altRange - 45);
+      tx = Math.max(TILE, Math.min(state.ww - TILE, u.x + Math.cos(ang) * dist));
+      ty = Math.max(TILE, Math.min(state.wh - TILE, u.y + Math.sin(ang) * dist));
     }
 
     cds[idx] = Math.max(0.15, a.cd || 2.5);
@@ -3940,7 +3944,7 @@ function stepOrbits(data, state, dt) {
   }
 }
 
-// boomerangs: thrown at the closest enemy in range, hitting each enemy once out and once back
+// boomerangs: always thrown, aimed at the closest enemy in range if there is one, hitting each enemy once out and once back
 function stepBooms(data, state) {
   const now = state.orbClock || 0, byId = new Map();
   for (const u of state.units) {
@@ -3954,9 +3958,9 @@ function stepBooms(data, state) {
         const d = Math.hypot(e.x - u.x, e.y - u.y);
         if (foe(u.owner, e.owner) && d < best) { best = d; target = e; }
       });
-      if (!target) return;
       next[i] = now + o.cd;
-      const aim = Math.atan2(target.y - u.y, target.x - u.x);
+      // with nothing in range it still throws, in a random direction
+      const aim = target ? Math.atan2(target.y - u.y, target.x - u.x) : Math.random() * Math.PI * 2;
       for (let j = 0; j < o.n; j++) {
         const a = aim + (j - (o.n - 1) / 2) * 0.5;
         (state.booms ||= []).push({ uid:u.id, o, a, born:now });
