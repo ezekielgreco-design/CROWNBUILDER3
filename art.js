@@ -3,6 +3,8 @@ window.ART = (() => {
   const ISO_W = 28, ISO_H = 14, ELEV_PX = 19;
   let COLS = 370, ROWS = 244, OX = ROWS * (ISO_W / 2), OY = 70;
   let LOCAL_OWNER = 1;
+  const THEMED_BUILDINGS = new Set(['barracks', 'watchtower', 'mine', 'quarry', 'yourhouse', 'clockwork', 'wall']);
+  let playerStyles = { 1: '', 2: '' }, onSpriteLoad = null;
 
   const TERRAIN_KEYS = [
     'grass1','grass2','grass3','grass4','road1','road2','water1','water2',
@@ -101,10 +103,41 @@ window.ART = (() => {
       im.ok = im.naturalWidth > 0;
       spriteVer++;
       if (im.ok && TERRAIN_SET.has(k)) { terrainLoadVer++; scheduleRebuild(); }
+      else if (im.ok && onSpriteLoad) onSpriteLoad(k);
     };
     im.src = `assets/${k}.png`;
     IMG[k] = im;
     return im;
+  }
+
+  function styleForOwner(owner) {
+    return (owner === 1 || owner === 2) ? (playerStyles[owner] || '') : '';
+  }
+
+  function resolveSpriteKey(k, owner = LOCAL_OWNER) {
+    const affix = styleForOwner(owner);
+    if (affix && THEMED_BUILDINGS.has(k)) {
+      const tk = `${k}${affix}`;
+      const im = ensureSprite(tk);
+      if (im && im.ok) return tk;
+    }
+    return k;
+  }
+
+  function setSpriteLoadHandler(fn) { onSpriteLoad = fn; }
+
+  function setBuildingStyle(affix, owner = LOCAL_OWNER) {
+    const next = affix ? String(affix) : '';
+    if ((playerStyles[owner] || '') === next) return;
+    playerStyles[owner] = next;
+    if (owner === LOCAL_OWNER) spriteVer++;
+    if (next) {
+      for (const k of THEMED_BUILDINGS) ensureSprite(`${k}${next}`);
+    }
+  }
+
+  function setPlayerStyles(map) {
+    for (const ow of [1, 2]) setBuildingStyle(map?.[ow] || '', ow);
   }
 
   function registerSprites(list) {
@@ -178,7 +211,11 @@ window.ART = (() => {
     return packAtlas(SMOOTH_ATLAS, '_freeze_', getFreezeSprite(), 128, 128, 2);
   }
 
-  function setLocalOwner(id) { LOCAL_OWNER = id; }
+  function setLocalOwner(id) {
+    if (LOCAL_OWNER === id) return;
+    LOCAL_OWNER = id;
+    spriteVer++;
+  }
   function setHeights(heights, depths = null) { curHeights = heights; curDepths = depths; }
 
   function getGlowMask(key, owner, isWave = false) {
@@ -879,7 +916,7 @@ window.ART = (() => {
     const tc = teamCols(b.owner);
     drawIsoPoly(g, b.gx, b.gy, b.w, b.h, b.owner === LOCAL_OWNER ? 'rgba(56,189,248,0.14)' : 'rgba(251,113,133,0.14)', tc.main, 1.4);
     const p = gridToIso(b.gx + b.w / 2, b.gy + b.h / 2);
-    const spriteKey = (cardDef && cardDef.sprite) ? cardDef.sprite : b.cardId;
+    const spriteKey = resolveSpriteKey((cardDef && cardDef.sprite) ? cardDef.sprite : b.cardId, b.owner);
 
     if (hasImg(spriteKey)) {
       const im = IMG[spriteKey], sPt = gridToIso(b.gx + b.w, b.gy + b.h);
@@ -1129,7 +1166,7 @@ window.ART = (() => {
     g.fillStyle = bg;
     g.fillRect(0, 0, W, H);
 
-    const key = c.sprite || (c.kind === 'building' ? c.id : (c.kind === 'unit' ? c.unit : c.id));
+    const key = resolveSpriteKey(c.sprite || (c.kind === 'building' ? (c.structure || c.id) : (c.kind === 'unit' ? c.unit : c.id)), LOCAL_OWNER);
     if (hasImg(key)) {
       if (c.kind !== 'unit' && c.kind !== 'building') {
         const im = IMG[key], s = Math.max(W / im.naturalWidth, H / im.naturalHeight) * 1.06;
@@ -1181,8 +1218,9 @@ window.ART = (() => {
 
   return {
     ISO_W, ISO_H, ELEV_PX, hasFreezeCube: true, getIcon, getSpriteVer, setTextureDropper,
+    setBuildingStyle, setPlayerStyles, setSpriteLoadHandler,
     setGrid, getWorldSize, setLocalOwner, setHeights, registerSprites,
-    spriteAspect: k => hasImg(k) ? IMG[k].naturalHeight / IMG[k].naturalWidth : null,
+    spriteAspect: (k, owner = LOCAL_OWNER) => { const rk = resolveSpriteKey(k, owner); return hasImg(rk) ? IMG[rk].naturalHeight / IMG[rk].naturalWidth : null; },
     gridToIso, isoToGrid, buildProps, drawProp, buildTerrain, drawTerrain, drawElevBlock, drawElevSlot, getVisibleChunks,
     drawIsoPoly, drawIsoEllipse, drawMapTower, drawPortal, drawChest, drawBuilding, drawUnit, paintCardArt, invalidateArea, terrainReady
   };

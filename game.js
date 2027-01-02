@@ -1,3 +1,4 @@
+
 // game.js — Entry Point, Cached Card Art, Edge Motes on High Foils, Throttled Tooltip Picking & Main Loop
 import { createGLContext } from './glcanvas.js';
 import { TILE, SOFT_HAND, DRAW_INT, RES_INFO, PROP_DEFS, loadGameData, parseSpellEffects } from './data.js';
@@ -49,11 +50,86 @@ for (const el of document.querySelectorAll('#topbar [data-icon], #b-shop [data-i
   img.src = `assets/${el.dataset.icon}.png`;
 }
 
-for (const type of ['building', 'unit', 'spell']) {
+// cosmetics: card back choice links cardframe-<type>[n].png and your own themed building sprites (<name>[n].png)
+const FRAME_TYPES = ['building', 'unit', 'spell'];
+let cardBack = 'assets/cardback.png', myStyle = '', remoteStyle = '';
+const hasImage = src => new Promise(done => {
   const img = new Image();
-  img.onload = () => document.documentElement.classList.add(`frame-${type}`);
-  img.src = `assets/cardframe-${type}.png`;
+  img.onload = () => done(true);
+  img.onerror = () => done(false);
+  img.src = src;
+});
+// looks for the unnumbered original, then 1, 2, 3... until a number has no files
+async function findStyles(files) {
+  const found = new Map();
+  for (let n = 0; n <= 30; n++) {
+    const id = n ? String(n) : '';
+    const list = files(id), ok = await Promise.all(list.map(([, src]) => hasImage(src)));
+    const have = Object.fromEntries(list.filter((_, i) => ok[i]));
+    if (Object.keys(have).length) found.set(id, have);
+    else if (n) break;
+  }
+  return found;
 }
+let hudSpriteRefresh = false;
+window.ART?.setSpriteLoadHandler?.(() => {
+  if (!state || hudSpriteRefresh) return;
+  hudSpriteRefresh = true;
+  requestAnimationFrame(() => {
+    hudSpriteRefresh = false;
+    if (state) renderHUD();
+  });
+});
+const cosmeticReady = (async () => {
+  const backStyles = await findStyles(id => [['back', `assets/cardback${id}.png`]]);
+  const ids = new Set(['', ...backStyles.keys()]);
+  const frameStyles = new Map();
+  await Promise.all([...ids].map(async id => {
+    const list = FRAME_TYPES.map(type => [type, `assets/cardframe-${type}${id}.png`]);
+    const ok = await Promise.all(list.map(([, src]) => hasImage(src)));
+    frameStyles.set(id, Object.fromEntries(list.filter((_, i) => ok[i])));
+  }));
+
+  const applyStyle = id => {
+    myStyle = id || '';
+    const backSet = backStyles.get(id);
+    if (backSet?.back) {
+      cardBack = backSet.back;
+      for (const img of document.querySelectorAll('img[data-cardback]')) { img.style.display = ''; img.src = cardBack; }
+    }
+    const frames = frameStyles.get(id) || {}, base = frameStyles.get('') || {};
+    for (const type of FRAME_TYPES) {
+      const src = frames[type] || base[type];
+      if (src) document.documentElement.style.setProperty(`--frame-${type}`, `url("${src}")`);
+      else document.documentElement.style.removeProperty(`--frame-${type}`);
+      document.documentElement.classList.toggle(`frame-${type}`, !!src);
+    }
+    if (state) {
+      (state.styles ||= { 1: '', 2: '' })[state.myId] = myStyle;
+      window.ART?.setPlayerStyles?.(state.styles);
+      if (state.pvpMode) window.NET?.send({ type:'STYLE', s: myStyle });
+      renderHUD();
+    } else {
+      window.ART?.setPlayerStyles?.({ 1: myStyle, 2: '' });
+    }
+  };
+
+  const select = document.getElementById('set-back');
+  if (backStyles.size && select) {
+    select.replaceChildren(...[...backStyles.keys()].map(id => new Option(id ? `Style ${id}` : 'Default', id)));
+    let saved = '';
+    try { saved = localStorage.getItem('card-back') || ''; } catch {}
+    select.value = backStyles.has(saved) ? saved : backStyles.keys().next().value;
+    select.onchange = () => {
+      applyStyle(select.value);
+      select.blur();
+      try { localStorage.setItem('card-back', select.value); } catch {}
+    };
+    applyStyle(select.value);
+  } else {
+    applyStyle('');
+  }
+})();
 
 let needResize = true, lastTopH = -1;
 window.addEventListener('resize', () => { needResize = true; });
@@ -182,7 +258,7 @@ function flyDrawAnim(cid, fast = false) {
       flipper.style.cssText = 'position:relative;width:100%;height:100%;transform-style:preserve-3d';
       const back = document.createElement('div');
       back.style.cssText = 'position:absolute;inset:0;backface-visibility:hidden;transform:rotateY(0deg)';
-      back.innerHTML = `<img src="assets/cardback.png" alt="" style="width:100%;height:100%;display:block;object-fit:contain;image-rendering:pixelated;filter:drop-shadow(3px 5px 6px rgba(0,0,0,0.75))" onerror="this.style.display='none'">`;
+      back.innerHTML = `<img data-cardback src="${cardBack}" alt="" style="width:100%;height:100%;display:block;object-fit:contain;image-rendering:pixelated;filter:drop-shadow(3px 5px 6px rgba(0,0,0,0.75))" onerror="this.style.display='none'">`;
       const front = document.createElement('div');
       front.style.cssText = 'position:absolute;inset:0;backface-visibility:hidden;transform:rotateY(180deg)';
       const frontCard = buildCardEl(c, false);
@@ -375,11 +451,18 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode, mapT
   document.getElementById('b-pvp-leave').style.display = mode ? 'inline-block' : 'none';
   ['ghost','drag-card-float','shop-modal','chest-modal','overlay','win-float'].forEach(id => document.getElementById(id).style.display = 'none');
 
+  if (!mode) remoteStyle = '';
   const res = initMatch(data, ui, { mode, diff, seedOverride, gameMode: curGameMode, mapType });
   state = res.state;
+  state.styles = {
+    1: state.myId === 1 ? myStyle : remoteStyle,
+    2: state.myId === 2 ? myStyle : remoteStyle
+  };
+  window.ART?.setPlayerStyles?.(state.styles);
   if (diff === 'chill') state.peaceful[2] = true; // Peaceful: the CPU holds fire
   terrainCvs = res.terrainCvs;
-  if (mode === 'host') window.NET.send({ type:'SEED', seed: state.seed, gameMode: curGameMode, mapType: state.mapType });
+  if (mode === 'host') window.NET.send({ type:'SEED', seed: state.seed, gameMode: curGameMode, mapType: state.mapType, style: myStyle });
+  else if (mode === 'guest') window.NET.send({ type:'STYLE', s: myStyle });
 
   worldSz = window.ART.getWorldSize(state.cols, state.rows);
   needResize = true;
@@ -569,7 +652,7 @@ function renderDeckPile(count) {
   for (let i = layers - 1; i >= 0; i--) {
     const off = i * 3, p = (layers - 1 - i) * 0.24;
     html += `<div style="position:absolute;inset:0;transform-origin:bottom right;transform:translate(calc(${-off}px + var(--drag-x, 0px) * 0.32 / var(--ui, 1) + var(--drag-x, 0px) * ${p.toFixed(2)}),calc(${-off}px + var(--drag-y, 0px) * 0.32 / var(--ui, 1) + var(--drag-y, 0px) * ${p.toFixed(2)})) rotate(calc(var(--lean, 0deg) * ${(0.25 + p * 0.9).toFixed(2)}));background:transparent;pointer-events:none">
-      <img src="assets/cardback.png" alt="Deck" style="width:100%;height:100%;display:block;object-fit:contain;image-rendering:pixelated;filter:drop-shadow(3px 3px 0 rgba(0,0,0,0.75))" onerror="this.style.display='none';this.parentElement.style.border='2px solid var(--bd-hi)';this.parentElement.style.background='#0E1424'">
+      <img data-cardback src="${cardBack}" alt="Deck" style="width:100%;height:100%;display:block;object-fit:contain;image-rendering:pixelated;filter:drop-shadow(3px 3px 0 rgba(0,0,0,0.75))" onerror="this.style.display='none';this.parentElement.style.border='2px solid var(--bd-hi)';this.parentElement.style.background='#0E1424'">
     </div>`;
   }
   deckPile.innerHTML = html;
@@ -883,7 +966,7 @@ function rotateHeldBuilding() {
 
 const REACH = { side:30, up:44, down:18 };
 const liftAt = (gx, gy) => isoPos(gx, gy, getHeight(state, Math.floor(gx), Math.floor(gy)));
-const spriteH = (key, w, fallback) => { const a = window.ART.spriteAspect?.(key); return a ? w * a : fallback; };
+const spriteH = (key, w, fallback, owner) => { const a = window.ART.spriteAspect?.(key, owner); return a ? w * a : fallback; };
 
 function reachTo(x1, x2, top, bottom, scale) {
   const k = scale / cam.zoom;
@@ -926,7 +1009,7 @@ function pickTarget({ unit, chest, bldg, prop } = {}) {
       const z = getHeight(state, b.gx, b.gy);
       const mid = isoPos(b.gx + b.w / 2, b.gy + b.h / 2, z), front = isoPos(b.gx + b.w, b.gy + b.h, z);
       const w = (b.w + b.h) * (window.ART.ISO_W / 2);
-      const h = spriteH(getStructDef(data, b.cardId)?.sprite || b.cardId, w * 1.04, front.y - mid.y + (b.w >= 4 ? 44 : 30));
+      const h = spriteH(getStructDef(data, b.cardId)?.sprite || b.cardId, w * 1.04, front.y - mid.y + (b.w >= 4 ? 44 : 30), b.owner);
       const d = b === under ? 0 : reachTo(mid.x - w * 0.4, mid.x + w * 0.4, front.y + 2 - h, mid.y, b.owner === state.myId ? 0.4 : 1);
       offer('bldg', b, b.x, b.y, d, front.y);
     }
@@ -1545,7 +1628,16 @@ if (window.NET) {
     onConnected: (role) => { document.getElementById('pvp-modal').style.display = 'none'; initGame(role, null, role === 'host' && hostCoop ? 'defense' : 'skirmish'); },
     onData: (msg) => {
       if (!state) return;
-      if (msg.type === 'SEED' && state.pvpMode === 'guest') { initGame('guest', msg.seed, msg.gameMode || curGameMode, msg.mapType); return; }
+      if (msg.type === 'SEED' && state.pvpMode === 'guest') { remoteStyle = String(msg.style || ''); initGame('guest', msg.seed, msg.gameMode || curGameMode, msg.mapType); return; }
+      if (msg.type === 'STYLE') {
+        remoteStyle = String(msg.s || '');
+        if (state.pvpMode === 'host') handleHostAction(data, state, ui, msg);
+        else if (state.pvpMode === 'guest') {
+          (state.styles ||= { 1: '', 2: '' })[1] = remoteStyle;
+          window.ART?.setPlayerStyles?.(state.styles);
+        }
+        return;
+      }
       if (msg.type === 'REMATCH_REQ') {
         rematch.op = true;
         if (rematch.me && state.pvpMode === 'host') { initGame('host', null, curGameMode); sendHostSnapshot(data, state, true); }
@@ -1557,6 +1649,7 @@ if (window.NET) {
       else if (state.pvpMode === 'guest' && msg.type === 'SNAP') applyGuestSnapshot(data, state, ui, msg, !!(dragCard && dragCard.started));
     },
     onClose: (reason) => {
+      remoteStyle = '';
       document.getElementById('pvp-status').textContent = reason;
       document.getElementById('pvp-code-box').style.display = 'none';
       if (state?.pvpMode) { showToast(reason, '#fb7185', '#fecdd3'); initGame(null, null, curGameMode); }
@@ -1776,7 +1869,8 @@ const toggleMute = () => { if (!window.SFX) return; window.SFX.toggleMute(); doc
 
 function rerollShop() {
   if (!state) return;
-  const rCost = getRerollCost(state.p[state.myId]);  if (state.gold[state.myId] < rCost) return;
+  const rCost = getRerollCost(state.p[state.myId]);
+  if (state.gold[state.myId] < rCost) return;
   sfxUI('reroll');
   document.getElementById('tip').style.display = 'none';
   if (state.pvpMode === 'guest') window.NET.send({ type:'REROLL' });
@@ -1935,6 +2029,8 @@ shareEl('b-share-load').onclick = async () => {
   if (SKIRMISH_DIFFS.includes(world.diff) && world.gameMode !== 'defense') setSkirmishDiff(world.diff);
   initGame(null, world.seed, world.gameMode === 'defense' ? 'defense' : 'skirmish', world.mapType || 'classic');
   state = world;
+  state.styles = { 1: myStyle, 2: '' };
+  window.ART?.setPlayerStyles?.(state.styles);
   terrainCvs = window.ART.buildTerrain(state.cols, state.rows, state.land, state.rocks, state.water, state.veins, state.roads, state.heights, state.depths);
   shareEl('share-modal').style.display = 'none';
   if (state.won) showWin(); // a saved won world still offers Play Again
@@ -2324,7 +2420,7 @@ document.body.appendChild(loadingEl);
 
 loadGameData()
   .then(async (loaded) => {
-    await window.ART.terrainReady;
+    await Promise.all([window.ART.terrainReady, cosmeticReady]);
     data = loaded; initGame(null, null, 'skirmish'); last = performance.now(); requestAnimationFrame(loop);
     requestAnimationFrame(() => loadingEl.remove());
   })

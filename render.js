@@ -1110,7 +1110,7 @@ function drawRallyLine(ctx, data, state, cam, b, to) {
   const ART = window.ART, z = getHeight(state, b.gx, b.gy);
   const mid = isoPos(b.gx + b.w / 2, b.gy + b.h / 2, z), front = isoPos(b.gx + b.w, b.gy + b.h, z);
   const dx = to.x - mid.x, dy = to.y - mid.y, wide = (b.w + b.h) * (ART.ISO_W / 2);
-  const aspect = ART.spriteAspect?.(getStructDef(data, b.cardId)?.sprite || b.cardId);
+const aspect = ART.spriteAspect?.(getStructDef(data, b.cardId)?.sprite || b.cardId, b.owner);
   const tall = aspect ? wide * 1.04 * aspect : front.y - mid.y + (b.w >= 4 ? 44 : 30);
   const top = mid.y - (front.y + 2 - tall); // sprite height above the tile centre
   const inTile = 1 / (Math.abs(dx) / (wide / 2) + Math.abs(dy) / Math.max(1, front.y - mid.y));

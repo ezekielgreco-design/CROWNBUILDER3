@@ -36,7 +36,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
   const me = 2, p2 = state.p[me]; // the guest's side (shared in co-op)
   const hasCrit = forceReliable || state.netEvents.some(e => ['boom','draw','chest','dust','crater','raise','flood','flat','propKill','pads','tier'].includes(e.t));
   window.NET.send({
-    type: 'SNAP', seed: state.seed, mapType: state.mapType, time: state.time, bns: state.bonuses, p2Peace: state.peaceful[me],
+    type: 'SNAP', seed: state.seed, mapType: state.mapType, time: state.time, bns: state.bonuses, p2Peace: state.peaceful[me], st1: state.styles?.[1] || '',
     hv: state.coop && state.view ? { x:Math.round(state.view.x), y:Math.round(state.view.y), w:Math.round(state.view.w), h:Math.round(state.view.h) } : undefined,
     td: state.coop ? (({ wave, tier, phase, phaseTimer, waveDur, portals }) => ({ wave, tier, phase, phaseTimer, waveDur, portals }))(state.td) : undefined,
     b: state.buildings.map(b => [b.id, b.owner, data.BLDG_IDX[b.cardId] ?? b.cardId, b.gx, b.gy, b.w, b.h, b.lvl, Math.round(b.hp), b.maxHp, Math.round(b.oh || 0), +(b.timer.toFixed(2)), +((b.cardTimer || 0).toFixed(2)), b.rot ? 1 : 0, b.isWave ? 1 : 0, b.rallyPoint ? [Math.round(b.rallyPoint.x), Math.round(b.rallyPoint.y), b.rallyPoint.bldgId || 0] : 0]),
@@ -63,6 +63,10 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
   if (m.hv) (state.views ||= {})[1] = m.hv;
   if (m.bns) state.bonuses = m.bns;
   if (m.p2Peace !== undefined) state.peaceful[me] = m.p2Peace;
+  if (m.st1 !== undefined) {
+    (state.styles ||= { 1: '', 2: '' })[1] = m.st1;
+    window.ART?.setPlayerStyles?.(state.styles);
+  }
 
   const oldBldgs = new Map(state.buildings.map(b => [b.id, b])), isWarm = state.time > 0.5 && oldBldgs.size > 0;
   state.buildings = m.b.map(([id, owner, cRef, gx, gy, w, h, lvl, hp, maxHp, oh, timer, cardTimer, rot, isWave, rp]) => {
@@ -254,7 +258,10 @@ export function handleHostAction(data, state, ui, msg) {
   } else if (msg.type === 'PEACE') state.peaceful[me] = !!msg.val;
   else if (msg.type === 'VIEW' && msg.v) (state.views ||= {})[me] = msg.v;
   else if (msg.type === 'HAND_PREF') p2.preferLeft = !!msg.left;
-  else if (msg.type === 'PING_POS') {
+  else if (msg.type === 'STYLE') {
+    (state.styles ||= { 1: '', 2: '' })[me] = String(msg.s || '');
+    window.ART?.setPlayerStyles?.(state.styles);
+  } else if (msg.type === 'PING_POS') {
     addPing(state, me, msg.x, msg.y, false);
     addRing(state, msg.x, msg.y, 2.2, '#a78bfa', false, 'rgba(167,139,250,0.28)', 0.65);
     ui.onSfxUI?.('order');
