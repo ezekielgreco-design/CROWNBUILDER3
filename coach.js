@@ -53,8 +53,8 @@ export function drawCoachTips(ctx, data, state, cam, viewW, viewH) {
     const mines = state.buildings.filter(b => b.owner === state.myId && (b.cardId === 'mine' || getStructDef(data, b.cardId)?.veinHalf));
     const key = v => `${v.gx},${v.gy}`;
     let vein = state.veins.find(v => key(v) === c.veinKey);
-    // done when a mine covers the highlighted vein (or they found a vein before this tip ever showed)
-    if (mines.some(b => vein ? mineOnVein({ veins:[vein] }, b) : mineOnVein(state, b))) c.vein = true;
+    // a mine on any vein means they've got it, not just the one being pointed at
+    if (mines.some(b => mineOnVein(state, b))) c.vein = true;
     else {
       // move on if something else has been built there
       if (!vein || state.buildings.some(b => mineOnVein({ veins:[vein] }, b))) {
