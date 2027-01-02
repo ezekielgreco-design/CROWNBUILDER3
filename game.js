@@ -28,7 +28,7 @@ const REF_W = 1625, REF_H = 1166;
 let uiScale = 1, baseScale = 1, uiMult = 1;
 try { const v = Number(localStorage.getItem('ui-scale')); if (v >= 0.6 && v <= 1.4) uiMult = v; } catch {}
 
-let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'defense';
+let data = null, state = null, terrainCvs = null, worldSz = { w:0, h:0 }, curGameMode = 'skirmish';
 let viewW = 1200, viewH = 600, cam = { x:0, y:0, zoom:2.1 }, speedMult = 1, paused = false;
 let snapTimer = 0, chestAutoTimer = 0, toastTimer = null, bannerTimer = null, rematch = { me:false, op:false }, pingT = 0;
 let keys = {}, dragCard = null, rightDrag = null, shopOpen = false, chestOpen = false;
@@ -307,6 +307,7 @@ const ui = {
   onChestOpen: (choices) => openChestModal(choices),
   onReseedGuest: (seed) => initGame('guest', seed, curGameMode),
   onGameOver: (won) => {
+    if (state?.won) { sfxUI('win'); showWin(); return; } // beat the CPU: keep playing
     closeBldgPanel();
     shopOpen = false; chestOpen = false;
     document.getElementById('shop-modal').style.display = 'none';
@@ -326,8 +327,11 @@ const ui = {
   }
 };
 
-const SKIRMISH_DIFFS = ['easy', 'normal', 'hard'];
-let skirmishDiff = 'normal';
+// display none -> flex restarts the fade each time
+function showWin() { document.getElementById('win-float').style.display = 'flex'; }
+
+const SKIRMISH_DIFFS = ['chill', 'easy', 'normal', 'hard'];
+let skirmishDiff = 'easy';
 try { const v = localStorage.getItem('skirmish-diff'); if (SKIRMISH_DIFFS.includes(v)) skirmishDiff = v; } catch {}
 function setSkirmishDiff(v) {
   skirmishDiff = v;
@@ -336,8 +340,7 @@ function setSkirmishDiff(v) {
 
 function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   curGameMode = mode && gameMode !== 'defense' ? 'skirmish' : gameMode;
-  const isChill = curGameMode === 'chill';
-  const diff = isChill ? 'chill' : (!mode && curGameMode === 'skirmish' ? skirmishDiff : 'normal');
+  const diff = !mode && curGameMode === 'skirmish' ? skirmishDiff : 'normal';
   dragCard = null; shopOpen = false; chestOpen = false; paused = false; speedMult = 1;
   hoveredFriendly = false; showUnitHoverHint = false;
   closeBldgPanel();
@@ -351,7 +354,6 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   againBtn.textContent = mode ? 'Play Again (Rematch)' : 'Play Again';
 
   ['b-pause'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = !!mode; });
-  document.getElementById('b-chill').classList.toggle('selected', isChill);
   document.getElementById('b-share').style.display = mode ? 'none' : '';
   document.getElementById('share-modal').style.display = 'none';
   document.getElementById('b-skirmish').classList.toggle('selected', !mode && curGameMode === 'skirmish');
@@ -366,11 +368,11 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   document.getElementById('b-pvp').textContent = mode && curGameMode !== 'defense' ? `⚔ PvP (${window.NET.getCode()})` : '⚔ PvP';
   document.getElementById('b-coop').textContent = mode && curGameMode === 'defense' ? `Co-op (${window.NET.getCode()})` : 'Co-op';
   document.getElementById('b-pvp-leave').style.display = mode ? 'inline-block' : 'none';
-  ['ghost','drag-card-float','shop-modal','chest-modal','overlay'].forEach(id => document.getElementById(id).style.display = 'none');
+  ['ghost','drag-card-float','shop-modal','chest-modal','overlay','win-float'].forEach(id => document.getElementById(id).style.display = 'none');
 
-  const res = initMatch(data, ui, { mode, diff, seedOverride, gameMode: isChill ? 'skirmish' : curGameMode });
+  const res = initMatch(data, ui, { mode, diff, seedOverride, gameMode: curGameMode });
   state = res.state;
-  if (isChill) state.peaceful[2] = true;
+  if (diff === 'chill') state.peaceful[2] = true; // Peaceful: the CPU holds fire
   terrainCvs = res.terrainCvs;
   if (mode === 'host') window.NET.send({ type:'SEED', seed: state.seed, gameMode: curGameMode });
 
@@ -1785,10 +1787,6 @@ document.getElementById('b-defense').onclick = () => {
   if (state?.pvpMode) window.NET.close();
   initGame(null, null, 'defense');
 };
-document.getElementById('b-chill').onclick = () => {
-  if (state?.pvpMode) window.NET.close();
-  initGame(null, null, 'chill');
-};
 let shopPopping = false;
 document.getElementById('b-shop').onpointerdown = (e) => { if (e.button === 0 && !shopPopping) sfxUI('shopOpen'); };
 document.getElementById('b-shop').onclick = (e) => {
@@ -1926,14 +1924,16 @@ shareEl('b-share-load').onclick = async () => {
   catch { shareSay("That code didn't work. Make sure you pasted all of it."); return; }
   if (state.pvpMode) window.NET.close();
   if (SKIRMISH_DIFFS.includes(world.diff) && world.gameMode !== 'defense') setSkirmishDiff(world.diff);
-  initGame(null, world.seed, world.gameMode === 'defense' ? 'defense' : (world.diff === 'chill' ? 'chill' : 'skirmish'));
+  initGame(null, world.seed, world.gameMode === 'defense' ? 'defense' : 'skirmish');
   state = world;
   terrainCvs = window.ART.buildTerrain(state.cols, state.rows, state.land, state.rocks, state.water, state.veins, state.roads, state.heights, state.depths);
   shareEl('share-modal').style.display = 'none';
+  if (state.won) showWin(); // a saved won world still offers Play Again
   renderHUD();
 };
 
 document.getElementById('b-reset').onclick = () => { if (state?.pvpMode) window.NET.close(); initGame(null, null, curGameMode); };
+document.getElementById('b-win-again').onclick = () => initGame(null, null, curGameMode);
 document.getElementById('b-again').onclick = () => {
   if (!state?.pvpMode) { initGame(null, null, curGameMode); return; }
   rematch.me = true; document.getElementById('b-again').disabled = true;
@@ -2129,7 +2129,7 @@ function dragEarth(e, kind, idx) {
   move(e);
 }
 
-let gemSig = '', gemHeld = null;
+let gemSig = '', gemHeld = null, floatId = null;
 function gemIcon(type) {
   const img = new Image();
   img.draggable = false; img.alt = `${type} gem`;
@@ -2141,7 +2141,19 @@ function gemIcon(type) {
   img.src = `assets/${type}gem.png`;
   return img;
 }
+// the overflowed gem, hovering over the tray until it casts
+function renderFloat() {
+  const float = state.gemFloat?.[state.myId], id = float?.id ?? null;
+  if (id === floatId) return;
+  floatId = id;
+  const box = document.getElementById('gem-float');
+  if (!float) return box.replaceChildren();
+  const wrap = document.createElement('i');
+  wrap.appendChild(gemIcon(float.t));
+  box.replaceChildren(wrap);
+}
 function renderGems() {
+  renderFloat();
   const stacks = state.gems?.[state.myId] || [];
   const sig = JSON.stringify([stacks, gemHeld]);
   if (sig === gemSig) return;
@@ -2304,7 +2316,7 @@ document.body.appendChild(loadingEl);
 loadGameData()
   .then(async (loaded) => {
     await window.ART.terrainReady;
-    data = loaded; initGame(null, null, 'defense'); last = performance.now(); requestAnimationFrame(loop);
+    data = loaded; initGame(null, null, 'skirmish'); last = performance.now(); requestAnimationFrame(loop);
     requestAnimationFrame(() => loadingEl.remove());
   })
   .catch((err) => {

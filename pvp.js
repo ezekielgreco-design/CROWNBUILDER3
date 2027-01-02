@@ -48,7 +48,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
     g: state.gold[me], inc: state.income[me], wh: state.wheat[me], whi: state.wheatInc[me],
     st: state.stone[me], sti: state.stoneInc[me], lb: state.lumber[me], lbi: state.lumberInc[me], fd: state.food[me], fdi: state.foodInc[me], gm: state.gem[me], gmi: state.gemInc[me], fa: state.faith[me], fai: state.faithInc[me], sl: state.steel[me], sli: state.steelInc[me], gu: p2.gemsUsed || 0, tb: state.towerBonus[me], kg: state.kingdom?.[me] || 0,
     p2: { h:p2.hand, hl:p2.hl || 0, la:p2.la || 0, dc:p2.drawPile.length, ds:p2.discardPile.length, dl:[...p2.drawPile].sort(), xl:p2.discardPile, dt:p2.drawTimer, gb:p2.gemsBanked || 0, sh:p2.shop, jt:p2.jit, rt:p2.rerollTier || 0 },
-    shd: SHARDS.map(t => [state[`${t}shard`]?.[me] || 0, state[`${t}shardInc`]?.[me] || 0]), gst: state.gems?.[me] || [], er: state.earth?.[me] || [],
+    shd: SHARDS.map(t => [state[`${t}shard`]?.[me] || 0, state[`${t}shardInc`]?.[me] || 0]), gst: state.gems?.[me] || [], gfl: state.gemFloat?.[me] || null, er: state.earth?.[me] || [],
     up: packUps(data, state),
     ev: state.netEvents, over: state.over ? (state.coop || state.buildings.some(b => b.owner === 1) ? 1 : 2) : 0
   }, !hasCrit);
@@ -134,6 +134,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     (state[key] ||= { 1: 0, 2: 0 })[me] = have; (state[`${key}Inc`] ||= { 1: 0, 2: 0 })[me] = rate;
   });
   if (m.gst && !state.gemDrag) (state.gems ||= { 1: [], 2: [] })[me] = m.gst;
+  if (m.gfl !== undefined) (state.gemFloat ||= { 1: null, 2: null })[me] = m.gfl;
 
   if (m.er && !state.earthDrag) (state.earth ||= { 1: [], 2: [] })[me] = m.er;
 

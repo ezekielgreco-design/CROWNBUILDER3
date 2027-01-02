@@ -2056,6 +2056,47 @@ export function castGem(data, state, ui, owner, type, wx, wy, idx = -1) {
   return true;
 }
 
+// A full gem row overflows: the leftmost gem floats free, then casts itself at the
+// highest-HP enemy in its owner's view. The waiting gem takes a slot straight away.
+const GEM_FLOAT = 1; // seconds
+
+function viewedTarget(state, owner) {
+  const view = owner === state.myId ? state.view : state.views?.[owner];
+  if (!view) return null;
+  let best = null, bestHp = 0;
+  for (const u of state.units) {
+    if (u.hp <= 0 || u.landed === false || !foe(u.owner, owner) || (u.owner === 3 && !u.isWave)) continue; // wildlife is left alone
+    const hp = u.hp + (u.oh || 0);
+    if (hp <= bestHp) continue;
+    const gx = u.x / TILE, gy = u.y / TILE, p = isoPos(gx, gy, getHeight(state, Math.floor(gx), Math.floor(gy)));
+    if (p.x >= view.x && p.x <= view.x + view.w && p.y >= view.y && p.y <= view.y + view.h) { best = u; bestHp = hp; }
+  }
+  return best;
+}
+
+function stepOverflow(data, state, ui, dt) {
+  state.gemFloat ||= { 1: null, 2: null };
+  // people only: the AI has no screen to aim from
+  for (const ow of state.pvpMode === 'host' ? [1, 2] : [state.myId]) {
+    const stacks = state.gems[ow], float = state.gemFloat[ow];
+    if (float) {
+      // with no target in view (or in peace mode) it keeps floating until there is one
+      if ((float.age += dt) < GEM_FLOAT || state.peaceful[ow]) continue;
+      const tgt = viewedTarget(state, ow);
+      if (tgt && deployCard(data, state, ui, ow, data.GEM_CARDS[float.t], tgt.x, tgt.y)) state.gemFloat[ow] = null;
+      continue;
+    }
+    // one floater at a time; never pull gems out from under a drag
+    if (stacks.length < GEM_STACKS || (ow === state.myId && state.gemDrag) || !data.GEM_CARDS[stacks[0].t]) continue;
+    const next = SHARDS.filter(t => state[`${t}shard`][ow] >= SHARD_COST)
+      .sort((a, b) => state[`${b}shard`][ow] - state[`${a}shard`][ow])[0];
+    if (!next) continue;
+    state.gemFloat[ow] = { t: stacks.shift().t, age: 0, id: state.nextId++ };
+    addGem(state, ow, next);
+    state[`${next}shard`][ow] -= SHARD_COST;
+  }
+}
+
 function cardForBuilding(data, b) {
   const builds = id => data.CARDS[id]?.kind === 'building' && (data.CARDS[id].structure || id) === b.cardId;
   return [b.graveCard?.cardId, b.cardId].find(builds) || Object.keys(data.CARDS).find(builds) || null;
@@ -3042,6 +3083,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   state.gemInc = gmInc; state.gem[1] += gmInc[1] * dt; state.gem[2] += gmInc[2] * dt;
   state.faithInc = faInc; state.faith[1] = Math.min(FAITH_MAX, Math.max(0, state.faith[1] + faInc[1] * dt)); state.faith[2] = Math.min(FAITH_MAX, Math.max(0, state.faith[2] + faInc[2] * dt));
   stepShards(state, shInc, dt);
+  stepOverflow(data, state, ui, dt);
   state.steelInc = slInc; state.steel[1] += slInc[1] * dt; state.steel[2] += slInc[2] * dt;
   stepRipples(data, state, dt);
   state.lumberInc = lbInc; state.lumber[1] += lbInc[1] * dt; state.lumber[2] += lbInc[2] * dt;
@@ -3917,11 +3959,12 @@ state.projectiles.splice(i, 1);
   } else {
     if (!state.pvpMode) updateAI(data, state, ui, dt);
     const p1C = state.buildings.filter(b => b.owner === 1).length, p2C = state.buildings.filter(b => b.owner === 2).length;
-    const aiSafe = !state.pvpMode && state.diff === 'chill';
-    const p2Out = p2C === 0 && !aiSafe;
-    if (p1C === 0 || p2Out) {
-      state.over = true;
+    const p2Out = p2C === 0; // on Peaceful too: the win shows, and the CPU still rebuilds
+    // once the CPU is beaten the match stays open, so nothing else can end it
+    if (!state.won && (p1C === 0 || p2Out)) {
       const won = (state.myId === 1 ? p2Out : p1C === 0);
+      if (won && !state.pvpMode) state.won = true;
+      else state.over = true;
       ui.onGameOver?.(won);
     }
   }
