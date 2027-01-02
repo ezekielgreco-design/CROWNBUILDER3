@@ -177,6 +177,7 @@ export function applyGuestSnapshot(data, state, ui, m, isDragging) {
     else if (ev.t === 'flat') flattenFootprint(state, ev.gx, ev.gy, ev.w, ev.h, ev.z, false);
     else if (ev.t === 'propKill') killPropById(state, ev.id, 0, false, true);
     else if (ev.t === 'txt') addText(state, ev.x, ev.y, ev.s, ev.col, false);
+    else if (ev.t === 'shot') (state.shots ||= []).push({ ...ev.s, born:performance.now() / 1000 });
     else if (ev.t === 'boom') (state.booms ||= []).push({ uid:ev.u, o:ev.o, a:ev.a, born:performance.now() / 1000 });
     else if (ev.t === 'rtxt') addResText(state, ev.x, ev.y, ev.s, ev.col, state.myId, ev.oy || 0, false);
     else if (ev.t === 'dust') spawnDust(state, ev.x, ev.y, false, ev.c ?? 7, ev.s ?? 7);

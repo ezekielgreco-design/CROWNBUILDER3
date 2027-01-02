@@ -2,6 +2,7 @@
 import { TILE, MAX_HEIGHT } from './data.js';
 import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
 import { RARITY, unitDef, boomPos } from './upgrades.js';
+import { drawAbilities } from './abilities.js';
 import { earthCells } from './earth.js';
 import { drawCoachTips } from './coach.js';
 
@@ -721,6 +722,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
         ART.drawUnit(ctx, u, def, p.x, p.y);
         drawOrbits(ctx, data, state, u, def, p);
         drawBooms(ctx, state, u, p);
+        drawAbilities(ctx, state, u, p);
         if (u.isBoss || u.hp < u.maxHp || u.oh > 0 || u.ups?.length || def.titan || def.flying) {
           const w = u.isBoss ? 52 : (def.r * 2 + 2), barH = u.isBoss ? 4.5 : 3, barX = p.x - w / 2;
           const hpY = p.y - (u.unitId === 'airship' ? def.sz * 1.06 : def.sz * (u.isBoss ? 0.72 : 0.95));

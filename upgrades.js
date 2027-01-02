@@ -1,4 +1,5 @@
 // upgrades.js — per-card-copy upgrades: card instances, picks, stats and the pick tray
+import { shotSets } from './abilities.js';
 import { RES_INFO, RES_ALIAS, FAITH_MAX } from './data.js';
 export const RARITY = { common:'#cbd5e1', rare:'#60a5fa', epic:'#c084fc', legendary:'#f5c451' };
 const base = id => String(id).split('#')[0];
@@ -97,6 +98,7 @@ export function unitDef(data, u) {
   }
   out._orbits = orbitRings(data, u.ups);
   out._booms = boomSets(data, u.ups);
+  out._shots = shotSets(data, u.ups);
   out._onDeaths = odList;
   out._alts = altList;
   out.altDmg = altList.reduce((s, a) => s + (a.dmg || 0), 0);

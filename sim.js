@@ -3,6 +3,7 @@
 import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, REROLL_BASE, TOWER_DEFS, AI_PROFILES, FAITH_MAX, parseSpellEffects, RES_INFO, SHARDS } from './data.js';
 import { mulberry32, shuffle, generateProceduralMap, ensurePortalTerrain } from './mapgen.js';
 import { unitDef, mintCard, onDeploy, boomPos } from './upgrades.js';
+import { stepAbilities } from './abilities.js';
 import { stepEarth } from './earth.js';
 
 export const FAITH_DMG_PER = 0.01; // +1% unit damage per Faith
@@ -3142,6 +3143,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   sc.wetDirty = false;
   stepOrbits(data, state, dt);
   stepBooms(data, state);
+  stepAbilities(data, state, forEachUnitInRadius, foe, (e, dmg, u) => applyDmg(data, state, e, dmg, false, false, u.owner, false, u));
 
   for (const u of state.units) {
     const def = unitDef(data, u); if (!def) continue;
