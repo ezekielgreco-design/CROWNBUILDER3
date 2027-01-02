@@ -204,6 +204,9 @@ let isoVis = new Uint8Array(0);
 let isoBoxPos = new Int32Array(0);
 const isoOut = [];
 
+// anything with its own income, whichever resource it is
+const makesResources = d => !!d && (d.bType === 'econ' || Object.keys(d).some(k => k !== 'income' && k.endsWith('Income') && d[k] > 0));
+
 // green adjacency text floating over a footprint
 function drawBonusTag(ctx, tags, p) {
   ctx.save();
@@ -800,7 +803,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
         const near = adjBldgs(state, { owner: state.myId, gx, gy, w, h }); // fresh object, so nothing stale is cached
         const sum = k => near.reduce((t, o) => t + (getStructDef(data, o.cardId)?.[k] || 0), 0);
         const gold = sum('adjGold'), spawn = sum('adjSpawn'), dmg = sum('adjDmg'), armor = sum('adjArmor'), tags = [];
-        if (gold > 0 && sc.bType === 'econ') tags.push(`+${Math.round(gold * 100)}% Gold`);
+        if (gold > 0 && makesResources(sc)) tags.push(`+${Math.round(gold * 100)}% Output`);
         if (spawn > 0 && sc.bType === 'barracks') tags.push(`+${Math.round(spawn * 100)}% Spawn`);
         if (dmg > 0 && (sc.bType === 'barracks' || sc.range > 0)) tags.push(`+${Math.round(dmg * 100)}% DMG`);
         if (armor > 0 && sc.bType === 'barracks') tags.push(`+${armor} Armor`);
@@ -811,7 +814,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
           if (ob.owner !== state.myId) continue;
           if (!(gx <= ob.gx + ob.w + 1 && gx + w - 1 >= ob.gx - 2 && gy <= ob.gy + ob.h + 1 && gy + h - 1 >= ob.gy - 2)) continue;
           const oDef = getStructDef(data, ob.cardId), tags = [];
-          if (sc.adjGold > 0 && oDef?.bType === 'econ') tags.push(`+${Math.round(sc.adjGold * 100)}% Gold`);
+          if (sc.adjGold > 0 && makesResources(oDef)) tags.push(`+${Math.round(sc.adjGold * 100)}% Output`);
           if (sc.adjSpawn > 0 && oDef?.bType === 'barracks') tags.push(`+${Math.round(sc.adjSpawn * 100)}% Spawn`);
           if (sc.adjDmg > 0 && (oDef?.bType === 'barracks' || oDef?.range > 0)) tags.push(`+${Math.round(sc.adjDmg * 100)}% DMG`);
           if (sc.adjArmor > 0 && oDef?.bType === 'barracks') tags.push(`+${sc.adjArmor} Armor`);
