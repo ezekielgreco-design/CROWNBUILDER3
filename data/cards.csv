@@ -94,4 +94,4 @@ planargate,Planar Gate,building,barracks,1000,,,,,,,,,,0,0,0,0,0,0,0.5,0,planarg
 gem_shop,Gem Imporium,building,econ,150,,,,,,,,,,0,0,0,0,0,0,4,0,gem_shop,Produces elemental shards.,,,Common,,,,,,,,,,,,,
 archer_statue,Statue of the Hunt,building,econ,100,,,,,,,,,,0,0,0,0,0,0,4,0,archer_statue,Empowers your arrows.,,,Common,,,,,,,,,,,,,
 orchard,Apple Orchard,building,econ,105,,,,,,,,,,0,0,0,0,0,0,4,0,orchard,Produces apples.,,,Common,,,,,,,,,,,,,
-appleharvest,Apple Harvest,spell,spell,25,,,,,,,,,gain,0,0,0,0,0,3,4,0,appleharvest,Gain 25 apples. ,,,Common,,,,,,food:25,,,,,,,
+appleharvest,Apple Harvest,spell,spell,25,,,,,,,,,gain,0,0,0,0,0,0,4,0,appleharvest,Gain 25 apples. ,,,Common,,,,,,food:25,,,,,,,
