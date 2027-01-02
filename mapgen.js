@@ -18,13 +18,14 @@ export function shuffle(arr, rng = Math.random) {
 
 // 'classic' keeps its id so old saves still load; players see it as Shattered
 export const MAP_TYPES = { lanes:'Three lanes', classic:'Shattered', ring:'Ring', twin:'Twin continents', forest:'Dense forest', badlands:'Badlands', isles:'Archipelago', split:'Two islands' };
-// Of random maps, Three lanes is 40%, Two islands is 3% and the rest share what's left. Comes from the seed, so a seed always gives the same map.
-export function pickMapType(seed) {
+// Of random maps, Three lanes is 40%, Two islands is 3% (PvP skirmish only) and the rest share what's left. Comes from the seed, so a seed always gives the same map.
+export function pickMapType(seed, allowSplit = false) {
   const r = mulberry32(seed ^ 0x51ed270b)();
   const others = Object.keys(MAP_TYPES).filter(k => k !== 'lanes' && k !== 'split');
   if (r < 0.4) return 'lanes';
-  if (r < 0.43) return 'split';
-  return others[Math.min(others.length - 1, Math.floor((r - 0.43) / 0.57 * others.length))];
+  const splitShare = allowSplit ? 0.03 : 0;
+  if (r < 0.4 + splitShare) return 'split';
+  return others[Math.min(others.length - 1, Math.floor((r - 0.4 - splitShare) / (0.6 - splitShare) * others.length))];
 }
 
 export function generateProceduralMap(seed, COLS = 262, ROWS = 216, gameMode = 'skirmish', type = 'classic') {

@@ -357,7 +357,9 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
   const prof = AI_PROFILES[diff] || AI_PROFILES.chill;
   const seed = seedOverride !== null ? seedOverride : Math.floor(Math.random() * 2147483647);
   const cols = 326, rows = 216;
-  const type = mapType === 'random' ? pickMapType(seed) : mapType;
+  // nothing on foot crosses Two islands, so only a PvP skirmish gets it
+  const allowSplit = !!mode && !coop;
+  const type = mapType === 'random' || (mapType === 'split' && !allowSplit) ? pickMapType(seed, allowSplit) : mapType;
   const map = generateProceduralMap(seed, cols, rows, activeMode, type);
   const { land, rocks, water, roads, heights, depths, veins, towers: rawTowers, props, crystals, p1: p1Start, p2: p2Start } = map;
 
