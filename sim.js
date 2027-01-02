@@ -1,7 +1,7 @@
 
 // sim.js — Core Simulation, Defense Wave Director, Shop Reroll Economy, Card Buffs, Terrain Modifiers & AI
 import { TILE, SOFT_HAND, MAX_HAND, DRAW_INT, MAX_HEIGHT, REROLL_BASE, TOWER_DEFS, AI_PROFILES, FAITH_MAX, parseSpellEffects, RES_INFO, SHARDS } from './data.js';
-import { mulberry32, shuffle, generateProceduralMap, ensurePortalTerrain } from './mapgen.js';
+import { mulberry32, shuffle, generateProceduralMap, pickMapType, ensurePortalTerrain } from './mapgen.js';
 import { unitDef, mintCard, onDeploy, boomPos } from './upgrades.js';
 import { stepAbilities } from './abilities.js';
 import { stepEarth } from './earth.js';
@@ -347,7 +347,7 @@ export function rerollShopCards(data, state, ui, owner) {
   return true;
 }
 
-export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride = null, gameMode = 'defense' } = {}) {
+export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride = null, gameMode = 'defense', mapType = 'random' } = {}) {
   const coop = !!mode && gameMode === 'defense';
   const activeMode = mode && !coop ? 'skirmish' : gameMode;
   const myId = mode === 'guest' ? 2 : 1, opId = coop ? 3 : (myId === 1 ? 2 : 1);
@@ -357,7 +357,8 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
   const prof = AI_PROFILES[diff] || AI_PROFILES.chill;
   const seed = seedOverride !== null ? seedOverride : Math.floor(Math.random() * 2147483647);
   const cols = 326, rows = 216;
-  const map = generateProceduralMap(seed, cols, rows, activeMode);
+  const type = mapType === 'random' ? pickMapType(seed) : mapType;
+  const map = generateProceduralMap(seed, cols, rows, activeMode, type);
   const { land, rocks, water, roads, heights, depths, veins, towers: rawTowers, props, crystals, p1: p1Start, p2: p2Start } = map;
 
   const mapRng = mulberry32(seed ^ 0x9e3779b9);
@@ -370,7 +371,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
   const state = {
     cols, rows, ww: cols * TILE, wh: rows * TILE,
     pvpMode: mode, coop, gameMode: activeMode, myId, opId, netEvents: [],
-    time: 0, over: false, diff, seed, land, rocks, water, roads, heights, depths,
+    time: 0, over: false, diff, mapType: type, seed, land, rocks, water, roads, heights, depths,
     props, destroyedProps: new Set(), bldgVer: 1, _gridVer: 1,
     gold: { 1: 75, 2: mode ? 75 : prof.startGold },
     income: { 1: 0.6, 2: mode ? 0.6 : prof.baseInc },
@@ -424,9 +425,7 @@ export function initMatch(data, ui, { mode = null, diff = 'chill', seedOverride 
       if (stE) { placeNear(data, state, 1, stE, p1Start.gx - 5, p1Start.gy - 8); placeNear(data, state, 2, stE, p2Start.gx + 5, p2Start.gy - 8); }
       if (stT) { placeNear(data, state, 1, stT, p1Start.gx + 8, p1Start.gy + 1); if (mode === 'host' || prof.startTower) placeNear(data, state, 2, stT, p2Start.gx - 6, p2Start.gy + 1); }
     }
-    if (data.UNITS.deer)  for (let i = 0; i < 8; i++) spawnWildlife(data, state, 'deer');
-    if (data.UNITS.bear)  for (let i = 0; i < 5; i++) spawnWildlife(data, state, 'bear');
-    if (data.UNITS.dryad) for (let i = 0; i < 4; i++) spawnWildlife(data, state, 'dryad');
+    for (const kind of wildKinds(data)) for (let i = 0; i < (WILD_START[kind] || 4); i++) spawnWildlife(data, state, kind);
   }
 
   if (window.ART.setHeights) window.ART.setHeights(heights, depths);
@@ -1248,14 +1247,24 @@ function transformUnit(data, state, u, to) {
   return true;
 }
 
-function spawnWildlife(data, state, kind) {
+const WILD_START = { deer:8, bear:5, dryad:4 }; // how many of each a match opens with; new kinds get 4
+
+// anything marked wild in the unit data roams the map, as do these by id
+const wildKinds = data => Object.keys(data.UNITS).filter(id =>
+  data.UNITS[id].wild || data.UNITS[id].cls === 'wild' || ['deer', 'bear', 'dryad', 'treant', 'slime'].includes(id));
+
+function spawnWildlife(data, state, kind, guardAt = null) {
   const def = data.UNITS[kind]; if (!def) return;
+  const open = (x, y) => state.land[y]?.[x] && !state.rocks[y][x] && !state.water[y][x] && !getBldgAt(state, x, y) && !getTowerAt(state, x, y);
   for (let i = 0; i < 40; i++) {
-    const gx = 12 + Math.floor(Math.random() * Math.max(10, state.cols - 24)), gy = 12 + Math.floor(Math.random() * Math.max(10, state.rows - 24));
-    if (state.land[gy]?.[gx] && !state.rocks[gy][gx] && !state.water[gy][gx] && !getBldgAt(state, gx, gy) && !getTowerAt(state, gx, gy)) {
-      const wx = (gx + 0.5) * TILE, wy = (gy + 0.5) * TILE;
+    const gx = guardAt?.gx ?? 12 + Math.floor(Math.random() * Math.max(10, state.cols - 24)), gy = guardAt?.gy ?? 12 + Math.floor(Math.random() * Math.max(10, state.rows - 24));
+    if (!open(gx, gy)) continue;
+    // deer arrive as a herd of three, which counts as one spawn
+    const herd = state.nextId;
+    for (const [dx, dy] of kind === 'deer' && !guardAt ? [[0, 0], [2, 1], [-1, 2]] : [[0, 0]]) {
+      const ok = open(gx + dx, gy + dy), wx = (gx + (ok ? dx : 0) + 0.5) * TILE, wy = (gy + (ok ? dy : 0) + 0.5) * TILE;
       const wu = {
-        id: state.nextId++, owner: 3, unitId: kind, x: wx, y: wy, homeX: wx, homeY: wy,
+        id: state.nextId++, herd, guard: !!guardAt, owner: 3, unitId: kind, x: wx, y: wy, homeX: wx, homeY: wy,
         hp: def.hp, maxHp: def.hp, baseMaxHp: def.hp, totemHpMult: 1, oh: 0, dmg: def.dmg, armor: def.armor,
         atkCd: 0, bannerTimer: 0, slowTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0, burnOwner: 0,
         charmTimer: 0, charmOrigOwner: 0, inWater: false, onRoad: false,
@@ -1265,8 +1274,8 @@ function spawnWildlife(data, state, kind) {
       };
       state.units.push(wu);
       insertUnitInGrid(state, wu);
-      return;
     }
+    return;
   }
 }
 
@@ -2883,9 +2892,11 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
   }
   if ((state.wildTimer -= dt) <= 0) {
     state.wildTimer = 35;
-    let wildCount = 0; for (const u of state.units) if (u.owner === 3 && !u.isWave) wildCount++;
-    const wildKinds = ['deer','deer','bear','dryad'].filter(k => data.UNITS[k]);
-    if (wildCount < 16 && wildKinds.length) spawnWildlife(data, state, wildKinds[Math.floor(Math.random() * wildKinds.length)]);
+    // a herd takes one slot for as long as any of it is alive
+    const wildCount = new Set(state.units.filter(u => u.owner === 3 && !u.isWave && !u.guard).map(u => u.herd || u.id)).size;
+    const kinds = wildKinds(data), pool = data.UNITS.deer ? [...kinds, 'deer'] : kinds; // deer twice as often
+    const cap = kinds.reduce((n, k) => n + (WILD_START[k] || 4), -1);
+    if (wildCount < cap && pool.length) spawnWildlife(data, state, pool[Math.floor(Math.random() * pool.length)]);
   }
 
   buildSpatialGrid(state);
@@ -3335,7 +3346,7 @@ export function stepSimulation(data, state, ui, rawDt, speedMult) {
         continue;
       }
       let wTgt = null;
-      if (u.unitId === 'bear') {
+      if (u.unitId === 'bear' || u.guard) {
         const cand = findNearestEnemyUnit(state, u.x, u.y, 155, 3, true);
         if (cand && Math.hypot(cand.x - u.homeX, cand.y - u.homeY) <= 260) wTgt = cand;
         else if (u.aggroId) { const ag = uById.get(u.aggroId); if (ag && Math.hypot(ag.x - u.homeX, ag.y - u.homeY) <= 260) wTgt = ag; else u.aggroId = null; }

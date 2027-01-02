@@ -36,7 +36,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
   const me = 2, p2 = state.p[me]; // the guest's side (shared in co-op)
   const hasCrit = forceReliable || state.netEvents.some(e => ['boom','draw','chest','dust','crater','raise','flood','flat','propKill','pads','tier'].includes(e.t));
   window.NET.send({
-    type: 'SNAP', seed: state.seed, time: state.time, bns: state.bonuses, p2Peace: state.peaceful[me],
+    type: 'SNAP', seed: state.seed, mapType: state.mapType, time: state.time, bns: state.bonuses, p2Peace: state.peaceful[me],
     hv: state.coop && state.view ? { x:Math.round(state.view.x), y:Math.round(state.view.y), w:Math.round(state.view.w), h:Math.round(state.view.h) } : undefined,
     td: state.coop ? (({ wave, tier, phase, phaseTimer, waveDur, portals }) => ({ wave, tier, phase, phaseTimer, waveDur, portals }))(state.td) : undefined,
     b: state.buildings.map(b => [b.id, b.owner, data.BLDG_IDX[b.cardId] ?? b.cardId, b.gx, b.gy, b.w, b.h, b.lvl, Math.round(b.hp), b.maxHp, Math.round(b.oh || 0), +(b.timer.toFixed(2)), +((b.cardTimer || 0).toFixed(2)), b.rot ? 1 : 0, b.isWave ? 1 : 0, b.rallyPoint ? [Math.round(b.rallyPoint.x), Math.round(b.rallyPoint.y), b.rallyPoint.bldgId || 0] : 0]),
@@ -56,7 +56,7 @@ export function sendHostSnapshot(data, state, forceReliable = false) {
 }
 
 export function applyGuestSnapshot(data, state, ui, m, isDragging) {
-  if (m.seed !== undefined && state.seed !== m.seed) { ui.onReseedGuest?.(m.seed); return; }
+  if (m.seed !== undefined && state.seed !== m.seed) { ui.onReseedGuest?.(m.seed, m.mapType); return; }
   const me = state.myId;
   state.time = m.time;
   if (m.td) Object.assign(state.td, m.td);

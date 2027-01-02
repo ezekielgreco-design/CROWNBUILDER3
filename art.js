@@ -12,7 +12,7 @@ window.ART = (() => {
   const KEYS = [
     ...TERRAIN_KEYS,
     'militia','crossbow','knight','catapult','assassin','colossus','wyvern','paladin','ranger','eclipse',
-    'airship','blacksmith','farmer','miner','deer','bear','dryad','wizard','ghost','shadowdragon',
+    'airship','blacksmith','farmer','miner','deer','bear','dryad','treant','slime','wizard','ghost','shadowdragon',
     'farm','mine','quarry','windmill','wall','barracks','range','stable','siegeworks','airship_yard',
     'forge','clockwork','watchtower','shrine','estate','spire','maptower','sanctum','monolith','midas','chest',
     'crystal','portal','wizardhome','hauntedtree','barrage','banner','repair','frost_nova','chronomancer','pot_of_greed','change',

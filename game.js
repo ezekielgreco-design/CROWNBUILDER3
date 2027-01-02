@@ -305,7 +305,7 @@ const ui = {
     if (pair) { showToast(pair[0], '#f5c451', '#fef08a', pair[1], 4200); sfxUI('chest'); }
   },
   onChestOpen: (choices) => openChestModal(choices),
-  onReseedGuest: (seed) => initGame('guest', seed, curGameMode),
+  onReseedGuest: (seed, mapType) => initGame('guest', seed, curGameMode, mapType),
   onGameOver: (won) => {
     if (state?.won) { sfxUI('win'); showWin(); return; } // beat the CPU: keep playing
     closeBldgPanel();
@@ -338,7 +338,12 @@ function setSkirmishDiff(v) {
   try { localStorage.setItem('skirmish-diff', v); } catch {}
 }
 
-function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
+// 'random' follows the odds; anything else forces that layout on new matches
+let mapPref = 'random';
+try { mapPref = localStorage.getItem('map-type') || 'random'; } catch {}
+
+// a PvP/co-op guest is always told the type by the host
+function initGame(mode = null, seedOverride = null, gameMode = curGameMode, mapType = mapPref) {
   curGameMode = mode && gameMode !== 'defense' ? 'skirmish' : gameMode;
   const diff = !mode && curGameMode === 'skirmish' ? skirmishDiff : 'normal';
   dragCard = null; shopOpen = false; chestOpen = false; paused = false; speedMult = 1;
@@ -370,11 +375,11 @@ function initGame(mode = null, seedOverride = null, gameMode = curGameMode) {
   document.getElementById('b-pvp-leave').style.display = mode ? 'inline-block' : 'none';
   ['ghost','drag-card-float','shop-modal','chest-modal','overlay','win-float'].forEach(id => document.getElementById(id).style.display = 'none');
 
-  const res = initMatch(data, ui, { mode, diff, seedOverride, gameMode: curGameMode });
+  const res = initMatch(data, ui, { mode, diff, seedOverride, gameMode: curGameMode, mapType });
   state = res.state;
   if (diff === 'chill') state.peaceful[2] = true; // Peaceful: the CPU holds fire
   terrainCvs = res.terrainCvs;
-  if (mode === 'host') window.NET.send({ type:'SEED', seed: state.seed, gameMode: curGameMode });
+  if (mode === 'host') window.NET.send({ type:'SEED', seed: state.seed, gameMode: curGameMode, mapType: state.mapType });
 
   worldSz = window.ART.getWorldSize(state.cols, state.rows);
   needResize = true;
@@ -1540,7 +1545,7 @@ if (window.NET) {
     onConnected: (role) => { document.getElementById('pvp-modal').style.display = 'none'; initGame(role, null, role === 'host' && hostCoop ? 'defense' : 'skirmish'); },
     onData: (msg) => {
       if (!state) return;
-      if (msg.type === 'SEED' && state.pvpMode === 'guest') { initGame('guest', msg.seed, msg.gameMode || curGameMode); return; }
+      if (msg.type === 'SEED' && state.pvpMode === 'guest') { initGame('guest', msg.seed, msg.gameMode || curGameMode, msg.mapType); return; }
       if (msg.type === 'REMATCH_REQ') {
         rematch.op = true;
         if (rematch.me && state.pvpMode === 'host') { initGame('host', null, curGameMode); sendHostSnapshot(data, state, true); }
@@ -1576,6 +1581,10 @@ const showSpeed = () => { document.getElementById('set-wasd-val').textContent = 
 speedIn.value = camSpeed * 100; showSpeed();
 speedIn.oninput = () => { camSpeed = speedIn.value / 100; showSpeed(); try { localStorage.setItem('cam-speed', camSpeed); } catch {} };
 speedIn.onchange = () => speedIn.blur();
+const mapIn = document.getElementById('set-map');
+mapIn.value = mapPref;
+if (!mapIn.value) mapIn.value = mapPref = 'random'; // saved choice no longer exists
+mapIn.onchange = () => { mapPref = mapIn.value; mapIn.blur(); try { localStorage.setItem('map-type', mapPref); } catch {} };
 const perfIn = document.getElementById('set-perf');
 try { perfIn.checked = localStorage.getItem('perf-mode') === '1'; } catch {}
 const applyPerf = () => { window.PERF_MODE = perfIn.checked; document.documentElement.classList.toggle('perf', perfIn.checked); };
@@ -1924,7 +1933,7 @@ shareEl('b-share-load').onclick = async () => {
   catch { shareSay("That code didn't work. Make sure you pasted all of it."); return; }
   if (state.pvpMode) window.NET.close();
   if (SKIRMISH_DIFFS.includes(world.diff) && world.gameMode !== 'defense') setSkirmishDiff(world.diff);
-  initGame(null, world.seed, world.gameMode === 'defense' ? 'defense' : 'skirmish');
+  initGame(null, world.seed, world.gameMode === 'defense' ? 'defense' : 'skirmish', world.mapType || 'classic');
   state = world;
   terrainCvs = window.ART.buildTerrain(state.cols, state.rows, state.land, state.rocks, state.water, state.veins, state.roads, state.heights, state.depths);
   shareEl('share-modal').style.display = 'none';

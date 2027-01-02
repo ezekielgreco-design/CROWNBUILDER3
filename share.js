@@ -24,7 +24,7 @@ function unpack(key, v) {
 
 // The seed rebuilds the original map, so a code only carries what has changed since
 const GRIDS = ['land', 'rocks', 'water', 'roads', 'heights', 'depths'];
-const baseMap = s => generateProceduralMap(s.seed, s.cols, s.rows, s.gameMode);
+const baseMap = s => generateProceduralMap(s.seed, s.cols, s.rows, s.gameMode, s.mapType);
 // catches codes made with a different version of the map generator
 const stamp = map => GRIDS.reduce((h, k) => map[k].flat().reduce((a, v) => (Math.imul(a, 31) + Number(v)) | 0, h), 7);
 
