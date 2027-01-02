@@ -1,6 +1,6 @@
 // render.js — Isometric World Renderer, Pruned Topological Sort, Sparse Sparkles, Glyph Atlas & Offscreen Alerts
 import { TILE, MAX_HEIGHT } from './data.js';
-import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot } from './sim.js';
+import { getStructDef, getCardBuffs, getHeight, getBldgAt, isoPos, canPlace, mineOnVein, findOpenSpot, adjBldgs } from './sim.js';
 import { RARITY, unitDef, boomPos } from './upgrades.js';
 import { drawAbilities } from './abilities.js';
 import { earthCells } from './earth.js';
@@ -203,6 +203,17 @@ function drawOverhealthBars(ctx, x, barY, barH, baseY, w, oh, step) {
 let isoVis = new Uint8Array(0);
 let isoBoxPos = new Int32Array(0);
 const isoOut = [];
+
+// green adjacency text floating over a footprint
+function drawBonusTag(ctx, tags, p) {
+  ctx.save();
+  ctx.holdText?.(true);
+  ctx.font = 'bold 9px "Quantico", monospace'; ctx.textAlign = 'center';
+  ctx.fillStyle = '#060a0d'; ctx.fillText(tags.join(' '), Math.round(p.x + 1), Math.round(p.y - 31));
+  ctx.fillStyle = '#4ade80'; ctx.fillText(tags.join(' '), Math.round(p.x), Math.round(p.y - 32));
+  ctx.holdText?.(false);
+  ctx.restore();
+}
 
 function isoSort(items) {
   const n = items.length;
@@ -785,6 +796,16 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
         ART.drawIsoPoly(ctx, gx - 2, gy - 2, w + 4, h + 4, null, 'rgba(74,222,128,0.65)', 1.5);
       }
       ctx.restore();
+      if (chk.ok) {
+        const near = adjBldgs(state, { owner: state.myId, gx, gy, w, h }); // fresh object, so nothing stale is cached
+        const sum = k => near.reduce((t, o) => t + (getStructDef(data, o.cardId)?.[k] || 0), 0);
+        const gold = sum('adjGold'), spawn = sum('adjSpawn'), dmg = sum('adjDmg'), armor = sum('adjArmor'), tags = [];
+        if (gold > 0 && sc.bType === 'econ') tags.push(`+${Math.round(gold * 100)}% Gold`);
+        if (spawn > 0 && sc.bType === 'barracks') tags.push(`+${Math.round(spawn * 100)}% Spawn`);
+        if (dmg > 0 && (sc.bType === 'barracks' || sc.range > 0)) tags.push(`+${Math.round(dmg * 100)}% DMG`);
+        if (armor > 0 && sc.bType === 'barracks') tags.push(`+${armor} Armor`);
+        if (tags.length) drawBonusTag(ctx, tags, isoPos(gx + w / 2, gy + h / 2, gz));
+      }
       if ((sc.adjGold || sc.adjDmg || sc.adjArmor || sc.adjSpawn) > 0) {
         for (const ob of state.buildings) {
           if (ob.owner !== state.myId) continue;
@@ -796,13 +817,7 @@ export function draw({ ctx, data, state, cam, viewW, viewH, dragCard, mouse, pau
           if (sc.adjArmor > 0 && oDef?.bType === 'barracks') tags.push(`+${sc.adjArmor} Armor`);
           if (!tags.length) continue;
           const oz = getHeight(state, ob.gx, ob.gy), op = isoPos(ob.gx + ob.w / 2, ob.gy + ob.h / 2, oz);
-          ctx.save();
-          ctx.holdText?.(true);
-          ctx.font = 'bold 9px "Quantico", monospace'; ctx.textAlign = 'center';
-          ctx.fillStyle = '#060a0d'; ctx.fillText(tags.join(' '), Math.round(op.x + 1), Math.round(op.y - 31));
-          ctx.fillStyle = '#4ade80'; ctx.fillText(tags.join(' '), Math.round(op.x), Math.round(op.y - 32));
-          ctx.holdText?.(false);
-          ctx.restore();
+          drawBonusTag(ctx, tags, op);
         }
       }
     } else {

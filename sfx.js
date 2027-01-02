@@ -160,6 +160,25 @@ window.SFX = (() => {
     src.start(t0);
   }
 
+  // a card flicked off the deck: noise through a band that sweeps upward, swelling then cutting off
+  function thwip(vol) {
+    if (!ensure()) return;
+    const t0 = ac.currentTime, dur = 0.11, j = 0.92 + Math.random() * 0.16;
+    const buf = ac.createBuffer(1, Math.floor(ac.sampleRate * dur), ac.sampleRate), data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const src = ac.createBufferSource(); src.buffer = buf;
+    const flt = ac.createBiquadFilter(); flt.type = 'bandpass'; flt.Q.value = 1.4;
+    flt.frequency.setValueAtTime(900 * j, t0);
+    flt.frequency.exponentialRampToValueAtTime(5200 * j, t0 + 0.085);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.01, t0);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.065);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    src.connect(flt); flt.connect(g); g.connect(master);
+    src.start(t0);
+    noise(0.016, 6500 * j, 1, vol * 0.3, 0, 0.078); // the snap as it leaves
+  }
+
   function trigger(kind, vol, pan) {
     const jitter = 0.88 + Math.random() * 0.24;
     if (kind === 'hit') {
@@ -231,8 +250,7 @@ window.SFX = (() => {
   function playUI(kind) {
     if (muted) return;
     if (kind === 'draw') {
-      noise(0.06, 2600, 1, 0.12, 0);
-      tone(420, 620, 0.06, 'sine', 0.12, 0);
+      thwip(0.47);
     } else if (kind === 'buy') {
       tone(784, 784, 0.07, 'sine', 0.20, 0);
       tone(1046, 1175, 0.14, 'sine', 0.22, 0, 0.06);
